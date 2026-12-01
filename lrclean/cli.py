@@ -414,6 +414,11 @@ def _stale_catalogs(run: _Run) -> list[str]:
                                        c["wal_bytes"] or 0, c["has_lock"] or 0, run.stat))
 
 
+def _catalog_scans(conn) -> list[dict]:
+    return [{"kind": "catalogs", "id": s["id"], "root": s["root"], "status": s["status"],
+             "finished": s["finished"]} for s in store.latest_scans(conn, "catalogs")]
+
+
 def _coverage(run: _Run, stale: list[str], unseen: list[str]) -> tuple[dict, classify.Coverage]:
     cfg = run.cfg
     skip = {paths.norm(p) for p in cfg["excluded_catalogs"]}
@@ -430,12 +435,12 @@ def _coverage(run: _Run, stale: list[str], unseen: list[str]) -> tuple[dict, cla
                             unseen_catalogs=unseen)
     roots = [{"root": s.root, "status": s.status}
              for s in classify.root_states(run.conn, _scan_roots(run))]
-    wanted = {"catalogs": {paths.norm(r) for r in cfg["catalog_roots"]},
-              "files": {paths.norm(r) for r in _scan_roots(run)}}
-    scans = [{"kind": kind, "id": s["id"], "root": s["root"], "status": s["status"],
-              "finished": s["finished"]}
-             for kind in wanted for s in store.latest_scans(run.conn, kind)
-             if paths.norm(s["root"]) in wanted[kind]]
+    wanted = {paths.norm(r) for r in _scan_roots(run)}
+    scans = _catalog_scans(run.conn) + [
+        {"kind": "files", "id": s["id"], "root": s["root"], "status": s["status"],
+         "finished": s["finished"]}
+        for s in store.latest_scans(run.conn, "files") if paths.norm(s["root"]) in wanted
+    ]
     return {"roots": roots, "catalogs": cats, "limiting": cov.limiting,
             "generated": run.now(), "scans": scans}, cov
 
@@ -519,8 +524,7 @@ def _prologue(run: _Run) -> _Prologue:
     live = cfg["live_catalog"]
     if live is not None and paths.norm(live) in {paths.norm(p) for p in cfg["excluded_catalogs"]}:
         raise ConfigError("excluded_catalogs", "the live catalog is excluded and could keep nothing")
-    scans = [{"kind": "catalogs", "id": s["id"], "root": s["root"], "status": s["status"],
-              "finished": s["finished"]} for s in store.latest_scans(run.conn, "catalogs")]
+    scans = _catalog_scans(run.conn)
     views = rejects.latest_views(run.conn, excluded_catalogs=cfg["excluded_catalogs"])
     stale = _stale_catalogs(run)
     expected = {paths.norm(v.source): catalogs.role_of(v.source, live, cfg["old_states"])
