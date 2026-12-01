@@ -320,7 +320,9 @@ Each rule gets one test that names it.
     a `dest` that, with links resolved (a junction or a symbolic link followed in the part of the path that
     exists, the `dest` itself included), is not inside its archive root or is inside a library root, both also
     with links resolved: the copy would be written where the link leads, and an existing `dest` that is a link
-    would have its modification time set on the file the link leads to.
+    would have its modification time set on the file the link leads to. A `dest` that, so resolved, is its archive
+    root itself (a junction inside the root that leads back to it) is refused too: a copy is a file below the root,
+    never the root.
 17. **Sources are read-only.** A source is opened for reading and nothing under a library root is created,
     changed, renamed or removed. The before-and-after listing of rule 15 holds for a backup run under the photo
     root; outside it, see Verification. This holds through links present when the manifest is checked: a

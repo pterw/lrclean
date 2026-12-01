@@ -18,6 +18,7 @@
     {"name": "part file name over the limit accepted", "edits": [{"file": "lrclean/backup.py", "old": "if paths.name_units(name + PART_SUFFIX) > paths.NAME_LIMIT:", "new": "if False:"}]},
     {"name": "link out of the archive root accepted", "edits": [{"file": "lrclean/backup.py", "old": "if not backup_plan.is_inside(real_dest, real_root) or any(backup_plan.is_inside(real_dest, library) for library in real_libraries):", "new": "if False:"}]},
     {"name": "a dest that is itself a link accepted", "edits": [{"file": "lrclean/backup.py", "old": "real_dest = os.path.realpath(paths.fs_path(os.path.normpath(row.dest)))", "new": "real_dest = os.path.realpath(paths.fs_path(os.path.dirname(os.path.normpath(row.dest))))"}]},
-    {"name": "a hard-linked dest gets its time set", "edits": [{"file": "lrclean/backup.py", "old": "if dest_st.st_nlink > 1:", "new": "if False:"}]}
+    {"name": "a hard-linked dest gets its time set", "edits": [{"file": "lrclean/backup.py", "old": "if dest_st.st_nlink > 1:", "new": "if False:"}]},
+    {"name": "dest resolving to its archive root accepted", "edits": [{"file": "lrclean/backup.py", "old": "if paths.norm(real_dest) == paths.norm(real_root):", "new": "if False:"}]}
   ]
 }

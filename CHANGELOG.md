@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- `backup-run` refuses a manifest whose destination, with links resolved, is its archive root itself, before anything
+  is written (rule 16, #42).
+
 ## 0.1.2 - 2026-11-28
 
 The mover and the backup. A row that `stage` or `purge` cannot check is held instead of dropped or stopping the run,
