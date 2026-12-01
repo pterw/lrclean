@@ -669,6 +669,16 @@ class CopyRowTest(unittest.TestCase):
             self.assertEqual(os.stat(other).st_mtime_ns, later)
             self.assertIn(row.dest, err.getvalue())
             self.assertIn("other hard links", err.getvalue())
+        with self.subTest("a hard-linked dest whose time already equals the source's stays silent"):
+            os.utime(other, ns=(row.mtime_ns, row.mtime_ns))
+            self.assertEqual(os.stat(row.dest).st_nlink, 2)
+            self.assertEqual(os.stat(row.dest).st_mtime_ns, row.mtime_ns)
+            self.assertNotEqual(norm(other), norm(row.dest))
+            unused = mock.Mock()
+            with mock.patch("sys.stderr", io.StringIO()) as err:
+                self.assertEqual(copy_row(row, utime=unused)[0], "already_there")
+            self.assertEqual(err.getvalue(), "")
+            unused.assert_not_called()
 
     def test_b15_a_tick_follows_every_block_read_and_brackets_the_fsync(self):
         row = self._row(bytes(range(256)) * (3 * MIB // 256), dest_data=bytes(3 * MIB))

@@ -231,7 +231,9 @@ class SidecarsTest(unittest.TestCase):
                                                    {"d:/lib/shoot-a/shoot.2019.xmp": "d:/lib/shoot-a/shoot.2019.xmp"}),
                  "photo-named jpeg is no sidecar of the raw": (P, P + ".jpg", {}),
                  "photo named with a photo extension, its base-name sidecar": (P + ".arw", P + ".xmp", {P + ".xmp": P + ".xmp"}),
-                 "photo, the sidecar named after its whole name": (P, P + ".xmp", {P + ".xmp": P + ".xmp"})}
+                 "photo, the sidecar named after its whole name": (P, P + ".xmp", {P + ".xmp": P + ".xmp"}),
+                 # A whole-name sidecar carries two stems (img_0001.arw and img_0001); SIDE matches the second.
+                 "reject that is a whole-name sidecar, its photo's base-name sidecar": (P + ".xmp", SIDE, {SIDE: SIDE})}
         for name, (photo, side, want) in cases.items():
             with self.subTest(name):
                 self.assertNotEqual(photo, side)
