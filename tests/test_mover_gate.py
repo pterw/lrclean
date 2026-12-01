@@ -509,6 +509,51 @@ class FreshnessTest(unittest.TestCase):
         fx.conn.execute('UPDATE "catalog" SET role = ? WHERE source_path = ?', ("old_state", fx.cats[1]))
         self.assertIsNone(fx.refusal("stage"))
 
+    def test_rule34_an_entry_that_matches_no_stored_catalog_is_exit_4(self):
+        fx = self.fx
+        bad1 = fx.cats[0] + ".missing"
+        bad2 = fx.cats[1] + ".missing"
+        self.assertNotEqual(paths.norm(bad1), paths.norm(bad2))
+        unmatched_cases = {
+            "live_catalog": ({"live_catalog": bad1}, "live_catalog", bad1),
+            "old_states single": ({"old_states": [bad1]}, "old_states", bad1),
+            "old_states second": ({"old_states": [fx.cats[1], bad1]}, "old_states", bad1),
+            "old_states first match": ({"old_states": [bad1, bad2]}, "old_states", bad1),
+            "live before old": ({"live_catalog": bad1, "old_states": [bad2]}, "live_catalog", bad1),
+        }
+        for name, (patch, key, entry) in unmatched_cases.items():
+            with self.subTest(name):
+                role1 = "old_state" if name == "old_states second" else "shoot"
+                fx.conn.execute('UPDATE "catalog" SET role = ? WHERE source_path = ?', (role1, fx.cats[1]))
+                fx.cfg["live_catalog"], fx.cfg["old_states"] = None, []
+                fx.cfg.update(patch)
+                refusal = fx.refusal("stage")
+                self.assertIsNotNone(refusal)
+                self.assertEqual(refusal.code, 4)
+                self.assertTrue(refusal.message.startswith(f"{key} names {entry}"), refusal.message)
+                self.assertNotIn("run catalogs and rejects again:", refusal.message)
+                self.assertIn("must not be acted on", refusal.message)
+                self.assertIn("run rejects again", refusal.message)
+                self.assertLess(refusal.message.index("correct it"), refusal.message.index("run rejects again"))
+                self.purge_passes()
+        with self.subTest("unmatched live_catalog reported before role mismatch"):
+            fx.conn.execute('UPDATE "catalog" SET role = ? WHERE source_path = ?', ("shoot", fx.cats[1]))
+            fx.conn.execute('UPDATE "catalog" SET role = ? WHERE source_path = ?', ("live", fx.cats[0]))
+            fx.cfg["live_catalog"], fx.cfg["old_states"] = bad1, []
+            refusal = fx.refusal("stage")
+            self.assertEqual(refusal.code, 4)
+            self.assertIn(bad1, refusal.message)
+            self.assertNotIn("the role of", refusal.message)
+        fx.conn.execute('UPDATE "catalog" SET role = ? WHERE source_path = ?', ("shoot", fx.cats[0]))
+        fx.conn.execute('UPDATE "catalog" SET role = ? WHERE source_path = ?', ("old_state", fx.cats[1]))
+        alt_sep = fx.cats[1].replace("\\", "/") if "\\" in fx.cats[1] else fx.cats[1].replace("/", "\\")
+        for label, spelling in (("upper", fx.cats[1].upper()), ("sep", alt_sep), ("trailing", fx.cats[1] + "/")):
+            with self.subTest(normalized=label):
+                self.assertNotEqual(spelling, fx.cats[1])
+                self.assertEqual(paths.norm(spelling), paths.norm(fx.cats[1]))
+                fx.cfg["live_catalog"], fx.cfg["old_states"] = None, [spelling]
+                self.assertIsNone(fx.refusal("stage"))
+
 
 if __name__ == "__main__":
     unittest.main()

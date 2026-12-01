@@ -153,10 +153,16 @@ def _freshness(cfg: dict, ctx, conn, cats, stale, list_sha256, listing) -> str:
         (f"the summary does not name the SHA-256 of this list, so the list is not the one {listing.command} wrote",
          not (list_sha256 and listed and listed.group(1) == list_sha256)),
         (f"a catalog changed since its snapshot: {stale[0] if stale else ''}", bool(stale)),
-        (f"the role of {changed} is not the one stored", bool(changed)),
     ]
     found = next((text for text, bad in problems if bad), "")
-    return f"{_RERUN.format(command=listing.command)} ({found})" if found else ""
+    if found:
+        return f"{_RERUN.format(command=listing.command)} ({found})"
+    unmatched = catalogs.unmatched_entry(live, old, [c["source_path"] for c in cats])
+    if unmatched:
+        return f"{unmatched}; the list must not be acted on, then run {listing.command} again"
+    if changed:
+        return f"{_RERUN.format(command=listing.command)} (the role of {changed} is not the one stored)"
+    return ""
 
 
 def gather(op: str, *, cfg: dict, ctx, conn, processes, stale, coverage, sources, list_sha256,

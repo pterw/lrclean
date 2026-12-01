@@ -18,7 +18,7 @@ import unittest
 from unittest import mock
 
 import synth
-from lrclean import backup, backup_plan, backup_verify, catalogs, classify, cli, mover_files, mover_journal, mover_purge, store
+from lrclean import backup, backup_plan, backup_verify, catalogs, classify, cli, mover_files, mover_journal, mover_purge, paths, store
 from mover_world import BATCH, World
 
 NOW = "2026-01-01T00:00:00Z"
@@ -412,6 +412,19 @@ class MixedInventoryTests(CliCase):
         )
         self.assertNotIn(f"catalogs scan {old_cat_id} of {other}", text)
         self.assertNotIn(f"files scan {files_id} of {other}", text)
+
+    def test_report_refuses_unmatched_role_entry_with_exit_four(self):
+        self.fresh_inventory()
+        bad = os.path.join(self.cats, "shoot-x.lrcat")
+        self.assertNotEqual(paths.norm(bad), paths.norm(self.catalog))
+        self.write_config({**self.config, "old_states": [bad]})
+        before_rows = self.rows("SELECT COUNT(*) FROM scan")[0][0]
+        code, err = self.run_cli("report")
+        self.assertEqual(code, 4)
+        self.assertIn("old_states", err)
+        self.assertIn(bad, err)
+        self.assertFalse(os.path.exists(self.out_dir()))
+        self.assertEqual(self.rows("SELECT COUNT(*) FROM scan")[0][0], before_rows)
 
     def test_report_does_not_refuse_a_root_never_scanned_or_not_connected(self):
         with self.subTest("a backup root never scanned"):
@@ -1668,6 +1681,39 @@ class RejectsRefusalTests(RejectsCase):
                 self.catalog_of(self.live, [(1, -1), (2, 0)])
                 if os.path.exists(self.live + ".lock"):
                     os.remove(self.live + ".lock")
+        # G5 (#22): unmatched live_catalog / old_states entries across rejects and copies.
+        typo = os.path.join(self.cats, "shoot-x.lrcat")
+        typo2 = os.path.join(self.cats, "shoot-y.lrcat")
+        trailing = self.catalog + " "
+        live_dot = self.live + "."
+        for entry in (typo, typo2, trailing, live_dot):
+            self.assertNotIn(paths.norm(entry), {paths.norm(self.live), paths.norm(self.catalog)})
+        unmatched_cases = {
+            "old_typo": (False, {"old_states": [typo]}, "old_states", typo),
+            "old_trailing_space": (False, {"old_states": [trailing]}, "old_states", trailing),
+            "live_typo": (False, {"live_catalog": live_dot}, "live_catalog", live_dot),
+            "old_second_unmatched": (True, {"old_states": [self.catalog, typo]}, "old_states", typo),
+            "old_two_unmatched": (False, {"old_states": [typo, typo2]}, "old_states", typo),
+            "both_unmatched": (False, {"live_catalog": live_dot, "old_states": [typo]}, "live_catalog", live_dot),
+        }
+        vol = {"volume_of": lambda p: self.volumes.get(p, "z:")}
+        for cmd in ("rejects", "copies"):
+            for name, (store_old, patch, want_key, want_entry) in unmatched_cases.items():
+                with self.subTest(cmd=cmd, case=name):
+                    base_cfg = {**self.config, "old_states": [self.catalog]} if store_old else self.config
+                    self.write_config(base_cfg)
+                    self.steps()
+                    self.assertEqual(self.run_cli("inventory")[0], 0)
+                    self.assertEqual(self.run_cli(cmd, **vol)[0], 0)
+                    before = self.snapshot()
+                    before_scans = self.rows("SELECT COUNT(*) FROM scan")[0][0]
+                    self.write_config({**base_cfg, **patch})
+                    code, err = self.run_cli(cmd, **vol)
+                    self.assertEqual((code, self.snapshot()), (4, before), err)
+                    self.assertEqual(self.rows("SELECT COUNT(*) FROM scan")[0][0], before_scans)
+                    self.assertIn("must not be acted on", err)
+                    self.assertIn(f"{want_key} names {want_entry}", err)
+                    self.write_config(self.config)
 
     def test_a_first_run_without_a_database_exits_four_and_leaves_no_row(self):
         before = self.snapshot()
@@ -1857,6 +1903,27 @@ class RejectsRunTests(RejectsCase):
         self.assertEqual(self.go()[0], 0)
         self.assertEqual(self.verdicts(), ["kept"])
         self.assertRegex(self.summary(), rf"- catalogs scan \d+ of {re.escape(old)}: ")
+
+    def test_old_states_under_a_removed_root_matches_through_paths_norm(self):
+        old = os.path.join(self.top, "cats-old")
+        os.makedirs(old)
+        moved = os.path.join(old, "shoot-a.lrcat")
+        self.catalog_of(self.catalog, [(1, 0)])
+        shutil.move(self.catalog, moved)
+        alt_sep = moved.replace("\\", "/") if "\\" in moved else moved.replace("/", "\\")
+        spellings = {
+            "upper case": moved.upper(),
+            "other separator": alt_sep,
+            "trailing separator": moved + "/",
+        }
+        for label, entry in spellings.items():
+            with self.subTest(label):
+                self.assertNotEqual(entry, moved)
+                self.assertEqual(paths.norm(entry), paths.norm(moved))
+                self.write_config({**self.config, "catalog_roots": [self.cats, old], "old_states": [entry]})
+                self.steps()
+                self.write_config({**self.config, "old_states": [entry]})
+                self.assertEqual(self.go()[0], 0)
 
 
 class RejectsLiftWiringTests(RejectsCase):
@@ -2348,6 +2415,23 @@ class StageCommandTests(MoverCase):
         self.assertEqual((code, err, self.tree()), (0, "", before))
         self.assertEqual(self.rows_in(out, "would_stage"), 2)
         self.assertIn(self.sha, out)
+
+    def test_rule34_stage_refuses_unmatched_role_entry_before_writing_journal_or_moving(self):
+        bad = os.path.join(self.w.tmp, "cats", "shoot-x.lrcat")
+        cfg_path = os.path.join(self.w.base, "work", "config.json")
+        with open(cfg_path, encoding="utf-8") as handle:
+            cfg = json.load(handle)
+        with open(cfg_path, "w", encoding="utf-8", newline="\n") as handle:
+            json.dump({**cfg, "old_states": [bad]}, handle)
+        out_before = sorted(os.listdir(self.out))
+        code, _out, err = self.stage()
+        self.assertEqual(code, 4)
+        self.assertTrue(err.startswith(f"old_states names {bad}"), err)
+        self.assertIn("must not be acted on", err)
+        self.assertFalse(os.path.exists(self.journal()))
+        self.assertFalse(os.path.exists(os.path.join(self.w.base, "work", "staging")))
+        self.assertEqual(sorted(os.listdir(self.out)), out_before)
+        self.assertTrue(os.path.exists(self.first[0]))
 
     def test_the_stage_dry_run_says_contents_are_hashed_only_with_apply(self):
         _code, out, _err = self.stage(apply=False)

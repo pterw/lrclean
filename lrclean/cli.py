@@ -371,6 +371,12 @@ def _check_fresh(run: _Run) -> None:
         if file_ids and catalog_ids and max(catalog_ids) > min(file_ids):
             raise StepMissing("run inventory again: the catalogs were scanned after the files")
         _check_one_inventory(run)
+        bad = catalogs.unmatched_entry(
+            run.cfg["live_catalog"], run.cfg["old_states"],
+            [c["source_path"] for c in _latest_catalogs(run.conn)],
+        )
+        if bad:
+            raise StepMissing(bad)
     except StepMissing as exc:
         raise StepMissing(f"{exc}{_old_report_note(run.base)}") from exc
 
@@ -526,6 +532,9 @@ def _prologue(run: _Run) -> _Prologue:
         raise ConfigError("excluded_catalogs", "the live catalog is excluded and could keep nothing")
     scans = _catalog_scans(run.conn)
     views = rejects.latest_views(run.conn, excluded_catalogs=cfg["excluded_catalogs"])
+    bad = catalogs.unmatched_entry(live, cfg["old_states"], [v.source for v in views])
+    if bad:
+        raise StepMissing(bad)
     stale = _stale_catalogs(run)
     expected = {paths.norm(v.source): catalogs.role_of(v.source, live, cfg["old_states"])
                 for v in views}
