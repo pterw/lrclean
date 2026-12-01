@@ -341,24 +341,83 @@ class PruneAndLinkTest(Base):
         self.assertIn(paths.norm(os.path.join(self.root, "skip2")), listed)
         self.assertEqual(sorted(self.names()), ["IMG_0003.ARW", "IMG_0004.ARW", "IMG_0005.ARW"])
 
+    def junction(self, link, target):
+        made = subprocess.run(["cmd", "/c", "mklink", "/J", link, target],
+                              capture_output=True, text=True, timeout=30)
+        self.assertEqual(made.returncode, 0, made.stdout + made.stderr)
+        self.addCleanup(os.rmdir, link)
+
     def test_links_are_not_entered_and_tree_is_unchanged(self):
         synth.make_tree(self.root, {"real/IMG_0001.ARW": b"a"})
-        target = os.path.join(self.root, "real")
-        made = 0
+        target = os.path.join(self.tmp, "elsewhere")
+        synth.make_tree(target, {"IMG_0009.ARW": b"b"})
+        junc = os.path.join(self.root, "junc")
+        self.junction(junc, target)
+        excluded_junc = os.path.join(self.root, "skip-junc")
+        self.junction(excluded_junc, target)
+        sym = os.path.join(self.root, "sym")
+        made_sym = False
         try:
-            os.symlink(target, os.path.join(self.root, "sym"), target_is_directory=True)
-            made += 1
+            os.symlink(target, sym, target_is_directory=True)
+            self.addCleanup(os.rmdir, sym)
+            made_sym = True
         except OSError:
             pass
-        junction = os.path.join(self.root, "junc")
-        made_junction = subprocess.run(["cmd", "/c", "mklink", "/J", junction, target],
-                                       capture_output=True, timeout=30).returncode == 0
-        if not made and not made_junction:
-            self.skipTest("cannot make a symlink or a junction")
+        forbidden = {paths.norm(p) for p in (junc, excluded_junc, sym, target)}
+
+        def scandir(path):
+            norm = paths.norm(path)
+            if any(norm == bad or norm.startswith(bad + "/") for bad in forbidden):
+                self.fail(f"scandir entered link or target: {path}")
+            return os.scandir(path)
+
         before = self.listing()
-        self.scan()
-        self.assertEqual(self.names(), ["IMG_0001.ARW"])
+        (sid,) = self.scan(exclude=[excluded_junc], scandir=scandir)
+        self.assertEqual(self.status(sid), "complete")
         self.assertEqual(self.listing(), before)
+        rows = self.rows()
+        links = [r for r in rows if r["ext"] == "<link>"]
+        expected_links = {paths.norm(junc)} | ({paths.norm(sym)} if made_sym else set())
+        self.assertEqual({r["path_norm"] for r in links}, expected_links)
+        self.assertTrue(all(r["size"] == 0 for r in links))
+        self.assertNotIn(paths.norm(excluded_junc), {r["path_norm"] for r in rows})
+        for prefix in (paths.norm(junc) + "/", paths.norm(sym) + "/", paths.norm(excluded_junc) + "/"):
+            self.assertFalse(any(r["path_norm"].startswith(prefix) for r in rows))
+        self.assertEqual([os.path.basename(r["path_orig"]) for r in rows if r["ext"] != "<link>"],
+                         ["IMG_0001.ARW"])
+
+    def test_link_in_storage_container_is_recorded_and_link_in_cache_is_not(self):
+        synth.make_tree(self.root, {
+            "Mobile Downloads.lrdata/IMG_0001.ARW": b"a",
+            "shoot-a previews.lrdata/x.jpg": b"1234",
+        })
+        target = os.path.join(self.tmp, "elsewhere")
+        synth.make_tree(target, {"IMG_0009.ARW": b"b"})
+        storage_link = os.path.join(self.root, "Mobile Downloads.lrdata", "IMG_0002.ARW")
+        cache_link = os.path.join(self.root, "shoot-a previews.lrdata", "junc")
+        self.junction(storage_link, target)
+        self.junction(cache_link, target)
+        forbidden = {paths.norm(p) for p in (storage_link, cache_link, target)}
+
+        def scandir(path):
+            norm = paths.norm(path)
+            if any(norm == bad or norm.startswith(bad + "/") for bad in forbidden):
+                self.fail(f"scandir entered link or target: {path}")
+            return os.scandir(path)
+
+        (sid,) = self.scan(scandir=scandir)
+        self.assertEqual(self.status(sid), "complete")
+        rows = self.rows()
+        containers = {os.path.basename(r["path_orig"]): r["container"] for r in rows if r["ext"] == "lrdata"}
+        storage_box = containers["Mobile Downloads.lrdata"]
+        cache_box = containers["shoot-a previews.lrdata"]
+        self.assertNotEqual(storage_box.split(":")[0], cache_box.split(":")[0])
+        self.assertEqual(storage_box.split(":")[0], "storage")
+        self.assertEqual(cache_box.split(":")[0], "cache")
+        links = [r for r in rows if r["ext"] == "<link>"]
+        self.assertEqual([(r["path_norm"], r["size"], r["container"]) for r in links],
+                         [(paths.norm(storage_link), 0, storage_box)])
+        self.assertNotIn(paths.norm(cache_link), {r["path_norm"] for r in rows})
 
     def listing(self):
         out = []

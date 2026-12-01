@@ -184,7 +184,8 @@ Each rule gets one test that names it.
 14. **Own folder.** The tool's folder is pruned before the walk descends into it, so two runs find the same
     original catalogs and never a snapshot.
 15. **Read-only.** A listing of path, size and time under every walked root is equal before and after a run.
-    Links and junctions are not followed.
+    Links and junctions are not followed. The files scan records each one it does not enter (when it inventories
+    that folder) as a row that no verdict reads, and the scan stays complete; section 11 names it.
 
 ### Report sections
 
@@ -218,7 +219,7 @@ Each rule gets one test that names it.
    count toward reclaimable space.
 10. **Loose photos.** Raw and camera JPEG files on a library root outside the photo root. Application, program
     and repository folders are counted, not listed.
-11. **Not read.** Placeholders, unreadable folders, partial or unconnected roots, catalogs that limit coverage.
+11. **Not read.** Placeholders, unreadable folders, links and junctions not followed, partial or unconnected roots, catalogs that limit coverage.
 
 Every section states its totals and what it could not see. The summary opens with coverage: which roots and
 catalogs the run could and could not read. It says when it was written (`Generated:`) and names the scans it
