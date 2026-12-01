@@ -4,6 +4,8 @@
 
 - `backup-run` refuses a manifest whose destination, with links resolved, is its archive root itself, before anything
   is written (rule 16, #42).
+- `purge` prints the staged path under a held row whose file is in staging; the row keeps its original path as its
+  name (#41).
 
 ## 0.1.2 - 2026-11-28
 

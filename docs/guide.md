@@ -212,7 +212,9 @@ the full text.
   and `rejects` if the message asks.
 - **A row held at `stage` or `purge`**: the file, a sidecar, an archive copy or the twin changed, is gone or could
   not be read (`read_error`: another program holds it, a bad sector, a drive removed during the read). The row stays
-  where it is and the other rows go on; read the named file and reason.
+  where it is and the other rows go on; read the named file and reason. The line under a held row names that file;
+  for a `purge` row held on a file in staging (`family_incomplete`, for example) it is the staged path, while the row
+  keeps its original path as its name.
 - **A photo you expected on the list is kept**: `out/rejects.csv` says which catalog keeps it and why. Develop
   settings changed in Lightroom (even by opening a photo in Develop) can end a twin's match.
 
