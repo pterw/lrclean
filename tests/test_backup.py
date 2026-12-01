@@ -207,6 +207,17 @@ class CheckManifestTest(unittest.TestCase):
             self._file_link(file_link, target)
             self.assertNotEqual(norm(file_link), norm(target))
             self._check([self._row(file_link)])
+        with self.subTest("dest is a junction to its own archive root"):
+            jroot = os.path.join(self.arc, "jroot")
+            self._junction(jroot, self.arc)
+            self.assertTrue(backup_plan.is_inside(jroot, self.arc, below_only=True))
+            self.assertNotEqual(norm(jroot), norm(self.arc))
+            self.assertEqual(norm(os.path.realpath(jroot)), norm(os.path.realpath(self.arc)))
+            before = sorted(os.listdir(self.arc))
+            with self.assertRaises(ManifestError) as caught:
+                self._check([self._row(jroot)])
+            self.assertIn(jroot, str(caught.exception))
+            self.assertEqual(sorted(os.listdir(self.arc)), before)
 
     def test_rule16_free_space_boundary_equal_passes_one_above_raises(self):
         rows = [
