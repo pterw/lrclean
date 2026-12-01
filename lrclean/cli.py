@@ -806,7 +806,7 @@ def _undo(run: _Run) -> int:
     apply = run.args.apply
     results = _say_never_moved(mover_undo.run_undo(entries, ctx=ctx, journal=journal, start={}, apply=apply),
                                entries, ctx)
-    _show(results, {(entry.row, entry.original): entry.staged for entry in entries})
+    _show(results, _staged_map(entries))
     todo = any(result.state in ("would_restore", "restored") for result in results)
     if not todo and not any(_is_staged(ctx, entry.staged) for entry in entries):
         print(f"nothing to undo: no file of batch {run.args.batch} is staged any more")
@@ -815,6 +815,20 @@ def _undo(run: _Run) -> int:
     elif todo:
         print("dry run: nothing was changed; --apply would restore the rows marked would_restore")
     return _held(results)
+
+
+def _staged_map(entries) -> dict[tuple[int, str], str]:
+    return {(entry.row, entry.original): entry.staged for entry in entries}
+
+
+def _held_at_staged(results: list, looked: list) -> list:
+    """Output only: for a `family_incomplete` held purge row whose implicated file is confirmed in staging,
+    show its staged path under the row while keeping the row's original name."""
+    staged = _staged_map([*mover_purge.purge_set(looked),
+                          *(entry for entry, look in looked if (entry.state, look) in mover_purge.OPEN_IN_STAGING)])
+    return [result._replace(files=tuple(staged.get((result.index, path), path) for path in result.files))
+            if result.state == "held" and result.reason == "family_incomplete" else result
+            for result in results]
 
 
 def _say_never_moved(results: list, entries: list, ctx) -> list:
@@ -839,7 +853,7 @@ def _purge(run: _Run) -> int:
                                     start={"purge_sha256": computed}, stall_seconds=args.stall_seconds,
                                     apply=args.apply)
     print(f"SHA-256 of the purge set: {computed}")
-    _show(results)
+    _show(_held_at_staged(results, looked))
     if any((entry.state, look) in mover_purge.OPEN_IN_STAGING for entry, look in looked):
         print("an open stage or restore step remains in staging; undo places it")
     if ctx.stop.is_set():

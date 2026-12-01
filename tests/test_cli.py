@@ -2577,9 +2577,10 @@ class UndoPurgeCommandTests(MoverCase):
 
     def test_rule44_an_unplaced_row_is_held_by_purge_and_the_other_row_is_purged(self):
         self.unplace_second()
+        self.assertNotEqual(self.second[0], self.staged(self.second[0]))
         code, out, _err = self.w.main("purge", BATCH, "--apply", "--approved-sha256", self.purge_sha())
         self.assertEqual(code, 6)
-        self.assertIn(f"held {self.second[0]} unplaced", out)
+        self.assertIn(f"held {self.second[0]} unplaced\n    {self.second[0]}\n", out)
         self.assertFalse(os.path.exists(self.staged(self.first[0])))
         self.assertEqual([(row["state"], row["reason"]) for row in self.csv_rows(f"purge-{BATCH}.csv")],
                          [("purged", ""), ("purged", ""), ("held", "unplaced")])
@@ -2682,13 +2683,14 @@ class UndoPurgeCommandTests(MoverCase):
 
         source = self.second[0]
         staged = self.staged(source)
+        self.assertNotEqual(staged, source)
         advice = "an open stage or restore step remains in staging; undo places it"
         for op in ("stage", "restore"):
             with self.subTest(op=op):
                 os.replace(source, staged)
                 code, out, err = self.w.main("purge", BATCH)
                 self.assertEqual(code, 6)
-                self.assertIn(f"held {source} family_incomplete", out)
+                self.assertIn(f"held {source} family_incomplete\n    {staged}\n", out)
                 self.assertEqual(out.splitlines().count(advice), 1)
                 self.assertLess(out.index(f"held {source}"), out.index(advice))
                 self.assertIn("1 row(s) held", err)
@@ -2702,6 +2704,7 @@ class UndoPurgeCommandTests(MoverCase):
         results_name = f"purge-{BATCH}.csv"
         code, out, err = self.w.main("purge", BATCH, "--apply", "--approved-sha256", self.purge_sha())
         self.assertEqual(code, 6)
+        self.assertIn(f"held {source} family_incomplete\n    {staged}\n", out)
         self.assertIn("1 row(s) held", err)
         self.assertTrue(os.path.exists(staged))
         self.assertFalse(os.path.exists(source))
@@ -2717,6 +2720,18 @@ class UndoPurgeCommandTests(MoverCase):
         code, out, _err = self.w.main("purge", BATCH)
         self.assertEqual(code, 0)
         self.assertIn(f"no file of batch {BATCH} is staged any more", out)
+
+        with self.subTest("family_incomplete with only sibling in staging keeps original"):
+            main, sidecar = self.first[0], self.first[3][0]
+            self.assertNotEqual(main, self.staged(main))
+            lines = self.journal_lines()
+            begin = next(line for line in lines if line["event"] == "begin" and line["original"] == sidecar)
+            self.write_journal(lines + [{**{k: v for k, v in begin.items() if k != "family"}, "op": "stage"}])
+            os.replace(sidecar, self.staged(sidecar))
+            for argv in (["purge", BATCH], ["purge", BATCH, "--apply", "--approved-sha256", self.purge_sha()]):
+                code, out, _err = self.w.main(*argv)
+                self.assertEqual(code, 6)
+                self.assertIn(f"held {main} family_incomplete\n    {main}\n", out)
 
     def test_rule40_undo_of_a_stage_step_that_never_ran_skips_the_row_and_says_why(self):
         self.assertEqual(self.w.main("undo", BATCH, "--apply")[0], 0)
@@ -2937,6 +2952,7 @@ class MoverOutputTests(MoverCase):
         os.utime(self.staged(self.first[0]), ns=(MTIME, MTIME))  # row 1 is held: its staged file changed
         code, out, _err = self.w.main("purge", BATCH)
         self.assertEqual(code, 6)
+        self.assertIn(f"held {self.first[0]} staged_changed\n    {self.staged(self.first[0])}\n", out)
         kept = os.path.getsize(self.staged(self.second[0]))
         self.assertEqual(int(re.search(r"total (\d+) bytes", out).group(1)), kept)
         total_at = out.index("total ")
