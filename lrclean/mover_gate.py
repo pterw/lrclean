@@ -5,7 +5,7 @@ import re
 import stat as stat_module
 from typing import NamedTuple
 
-from lrclean import backup_plan, catalogs, mover_list, paths, store
+from lrclean import backup_plan, catalogs, classify, mover_list, paths, store
 
 _SCAN_LINE = re.compile(r"^- (\w+) scan (\d+) of ", re.MULTILINE)
 _LIST_LINE = re.compile(r"^## Removal list\r?\n\r?\n- SHA-256: ([0-9a-f]{64})\r?$", re.MULTILINE)
@@ -175,7 +175,7 @@ def gather(op: str, *, cfg: dict, ctx, conn, processes, stale, coverage, sources
     limits = "; ".join(coverage.limiting) or "unknown"
     return RunFacts(
         _config_problem(cfg, ctx.base, stat, sources), _lightroom(processes), _lock(cats, stat, excluded), fresh,
-        "" if coverage.complete else f"run catalogs again: catalog coverage is incomplete ({limits})")
+        "" if coverage.complete else f"catalog coverage is incomplete ({limits}): {classify.cure(coverage)}")
 
 
 def _refusal(code: int, message: str) -> Refusal | None:

@@ -302,22 +302,28 @@ class FreshTest(unittest.TestCase):
 
     def test_each_condition_refuses(self):
         live = self.live
+        unset = "set live_catalog to the working catalog"
+        open_whole = "can open it whole"
+        working = "names the working catalog"
+        flags = "flags in Lightroom"
+        self.assertEqual(len({unset, open_whole, working, flags}), 4)
         cases = {
-            "no live_catalog": {"live_catalog": None},
-            "live view absent": {"views": [self.shoot]},
-            "live view source absent": {"views": [live._replace(source="C:/cats/other.lrcat"), self.shoot]},
-            "partial": {"views": [live._replace(status="partial"), self.shoot]},
-            "unreadable": {"views": [live._replace(status="unreadable"), self.shoot]},
-            "stale": {"stale": ["C:/cats/LIVE.lrcat"]},
-            "no image row": {"views": [live._replace(picks={}, developed={}), self.shoot]},
-            "all picks None": {"views": [live._replace(picks={P: [None, None]}), self.shoot]},
-            "shoot role differs": {"expected_roles": {**self.roles, "c:/cats/a.lrcat": "old_state"}},
-            "old_state role differs": {"views": [live, self.shoot._replace(role="old_state")]},
-            "live role differs": {"expected_roles": {**self.roles, "c:/cats/live.lrcat": "shoot"}},
-            "unknown view": {"views": [live, self.shoot, view(source="C:/cats/new.lrcat")]},
+            "no live_catalog": ({"live_catalog": None}, unset),
+            "live view absent": ({"views": [self.shoot]}, "^run catalogs again: "),
+            "live view source absent": ({"views": [live._replace(source="C:/cats/other.lrcat"), self.shoot]}, "^run catalogs again: "),
+            "empty": ({"views": [live._replace(status="empty"), self.shoot]}, open_whole),
+            "partial": ({"views": [live._replace(status="partial"), self.shoot]}, open_whole),
+            "unreadable": ({"views": [live._replace(status="unreadable"), self.shoot]}, open_whole),
+            "stale": ({"stale": ["C:/cats/LIVE.lrcat"]}, "^run catalogs again: "),
+            "no image row": ({"views": [live._replace(picks={}, developed={}), self.shoot]}, working),
+            "all picks None": ({"views": [live._replace(picks={P: [None, None]}), self.shoot]}, flags),
+            "shoot role differs": ({"expected_roles": {**self.roles, "c:/cats/a.lrcat": "old_state"}}, "^run catalogs again: "),
+            "old_state role differs": ({"views": [live, self.shoot._replace(role="old_state")]}, "^run catalogs again: "),
+            "live role differs": ({"expected_roles": {**self.roles, "c:/cats/live.lrcat": "shoot"}}, "^run catalogs again: "),
+            "unknown view": ({"views": [live, self.shoot, view(source="C:/cats/new.lrcat")]}, "^run catalogs again: "),
         }
-        for name, over in cases.items():
-            with self.subTest(name), self.assertRaisesRegex(StaleFlags, "^run catalogs again: "):
+        for name, (over, want) in cases.items():
+            with self.subTest(name), self.assertRaisesRegex(StaleFlags, want):
                 self.check(**over)
 
 

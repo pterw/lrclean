@@ -199,18 +199,20 @@ def sidecars_of(views, path_norm: str, indexes=None, *,
 
 def check_fresh(views, *, live_catalog: str | None, stale: Collection[str],
                 expected_roles: Mapping[str, str]) -> None:
-    live_norm = paths.norm(live_catalog) if live_catalog else None
-    live = next((v for v in views if paths.norm(v.source) == live_norm), None) if live_norm else None
+    if live_catalog is None:
+        raise StaleFlags("live_catalog is not set in work/config.json: set live_catalog to the working catalog, then run catalogs again")
+    live_norm = paths.norm(live_catalog)
+    live = next((v for v in views if paths.norm(v.source) == live_norm), None)
     if live is None:
         raise StaleFlags("run catalogs again: the live catalog is not in the latest scan")
     if live.status != "ok":
-        raise StaleFlags(f"run catalogs again: the live catalog was read as {live.status}")
+        raise StaleFlags(f"the live catalog was read as {live.status}: run catalogs again once Lightroom can open it whole")
     if paths.norm(live.source) in {paths.norm(s) for s in stale}:
         raise StaleFlags("run catalogs again: the live catalog changed since its scan")
     if not live.picks:
-        raise StaleFlags("run catalogs again: the live catalog has no image rows")
+        raise StaleFlags("the live catalog has no image rows: check that live_catalog names the working catalog, then run catalogs again")
     if all(pick is None for picks in live.picks.values() for pick in picks):
-        raise StaleFlags("run catalogs again: every pick of the live catalog is empty")
+        raise StaleFlags("every pick of the live catalog is empty: set the flags in Lightroom, then run catalogs again")
     for view in views:
         if view.role != expected_roles.get(paths.norm(view.source)):
             raise StaleFlags(f"run catalogs again: the role of {view.source} changed")

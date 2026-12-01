@@ -12,7 +12,7 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import NamedTuple
 
-from lrclean import backup_plan, hashing, mover_files, mover_journal, paths, reject_archive, reject_twin, rejects
+from lrclean import backup_plan, classify, hashing, mover_files, mover_journal, paths, reject_archive, reject_twin, rejects
 
 REASONS = ("outside_photo_root", "placeholder", "recorded", "work", "sidecar", "twin_rejected", "changed",
            "no_archive_copy", "no_keeper")
@@ -243,7 +243,7 @@ def build(files, views, evidence, hashes, purged: Purged, *, photo_root: str, co
           attrs_of=None, hasher=hashing.full_hash) -> Built:
     if not coverage.complete:
         raise Incomplete("catalog coverage is incomplete: " + "; ".join(coverage.limiting)
-                         + "; run catalogs again, or add an unreadable catalog to excluded_catalogs")
+                         + "; " + classify.cure(coverage))
     recording = [v for v in views if v.role in _RECORDING_ROLES and v.status in ("ok", "partial") and not v.excluded]
     w = _World(views, recording, [v for v in views if v.role == "live"], [v for v in views if v.role == "shoot"],
                evidence, hashes, purged, photo_root, _sidecar_keys(files, views), _Stat(stat), attrs_of, hasher)

@@ -27,6 +27,24 @@ class Coverage(NamedTuple):
     kinds: tuple[str, ...] = ()
 
 
+CURES: dict[str, str] = {
+    "catalog_unreadable": "run catalogs again once the catalog can be read, or add it to excluded_catalogs",
+    "root_not_connected": "connect the drive of the catalog root, then run catalogs again",
+    "root_not_connected_now": "connect the drive of the catalog root, then run catalogs again",
+    "root_partial": "make every folder of the catalog root readable, then run catalogs again",
+    "folder_unlisted": "make every folder of the catalog root readable, then run catalogs again",
+    "removed_root_catalog_changed": "restore the catalog, re-add its root to catalog_roots and run catalogs again, or add it to excluded_catalogs",
+    "root_not_scanned": "run catalogs again",
+    "catalog_changed": "run catalogs again",
+    "catalog_appeared": "run catalogs again",
+}
+
+
+def cure(coverage: Coverage) -> str:
+    found = dict.fromkeys(CURES[kind] for kind in coverage.kinds)
+    return "; ".join(found) if found else "run catalogs again"
+
+
 class Verdict(NamedTuple):
     file_id: int
     path_orig: str

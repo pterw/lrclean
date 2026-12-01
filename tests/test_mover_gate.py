@@ -494,12 +494,22 @@ class FreshnessTest(unittest.TestCase):
                     fx.cfg[key] = None if key == "live_catalog" else []
 
     def test_rule34_incomplete_coverage_is_exit_4_at_stage_and_at_purge(self):
-        cov = Coverage(False, ["root R (not connected now)"])
-        for op in ("stage", "purge"):
-            with self.subTest(op=op):
-                refusal = self.fx.refusal(op, coverage=cov)
-                self.assertEqual(refusal.code, 4)
-                self.assertIn("root R", refusal.message)
+        cases = {
+            "root_not_connected_now": ("root R (not connected now)", "connect the drive", ("excluded_catalogs", "folder of the catalog root")),
+            "catalog_unreadable": ("C:/cats/bad.lrcat", "excluded_catalogs", ("connect the drive", "folder of the catalog root")),
+            "folder_unlisted": ("C:/cats/sub (could not be listed)", "folder of the catalog root", ("excluded_catalogs", "connect the drive")),
+            "removed_root_catalog_changed": ("C:/old/a.lrcat (changed since its snapshot)", "re-add its root", ("connect the drive", "folder of the catalog root")),
+        }
+        for kind, (limit, want, forbid) in cases.items():
+            cov = Coverage(False, [limit], (kind,))
+            for op in ("stage", "purge"):
+                with self.subTest(op=op, kind=kind):
+                    refusal = self.fx.refusal(op, coverage=cov)
+                    self.assertEqual(refusal.code, 4)
+                    self.assertIn(limit, refusal.message)
+                    self.assertIn(want, refusal.message)
+                    for bad in forbid:
+                        self.assertNotIn(bad, refusal.message)
 
     def test_rule34_stored_roles_that_match_now_are_fresh(self):
         fx = self.fx

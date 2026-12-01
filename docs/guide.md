@@ -213,6 +213,13 @@ the full text.
   `rejects`), then `purge` again.
 - **Exit 4, "run catalogs again"**: a catalog changed since its snapshot (you opened Lightroom). Run `catalogs`,
   and `rejects` if the message asks.
+- **Exit 4, "catalog coverage is incomplete"**: the message names each cause and its cure. Connect the drive, make
+  an unlistable folder readable, restore or re-add a removed root's changed catalog, add a catalog that cannot be
+  read to `excluded_catalogs`, or run `catalogs` again, as it says.
+- **Exit 4, unset or unusable `live_catalog`**: `rejects` and `copies` stop when `live_catalog` is not set in
+  `work/config.json`, was read as `empty`, `partial` or `unreadable`, holds no image rows, or has no flags set.
+  Follow the message: set `live_catalog` to the working catalog, open it whole in Lightroom, or set flags in
+  Lightroom, then run `catalogs` again.
 - **A row held at `stage` or `purge`**: the file, a sidecar, an archive copy or the twin changed, is gone or could
   not be read (`read_error`: another program holds it, a bad sector, a drive removed during the read). The row stays
   where it is and the other rows go on; read the named file and reason. The line under a held row names that file;

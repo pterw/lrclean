@@ -328,6 +328,41 @@ class CoverageTests(unittest.TestCase):
         self.assertEqual(scene.run(unseen=[OTHER], excluded=[OTHER.upper()])[key].klass,
                          "safe_candidate")
 
+    def test_rule5_each_cause_kind_names_a_cure_that_can_work(self):
+        unreadable = "run catalogs again once the catalog can be read, or add it to excluded_catalogs"
+        connect = "connect the drive of the catalog root, then run catalogs again"
+        readable = "make every folder of the catalog root readable, then run catalogs again"
+        removed = "restore the catalog, re-add its root to catalog_roots and run catalogs again, or add it to excluded_catalogs"
+        rerun = "run catalogs again"
+        distinct = (unreadable, connect, readable, removed, rerun)
+        self.assertEqual(len(set(distinct)), 5)
+        expected = {
+            "catalog_unreadable": unreadable,
+            "root_not_connected": connect,
+            "root_not_connected_now": connect,
+            "root_partial": readable,
+            "folder_unlisted": readable,
+            "removed_root_catalog_changed": removed,
+            "root_not_scanned": rerun,
+            "catalog_changed": rerun,
+            "catalog_appeared": rerun,
+        }
+        for kind, want in expected.items():
+            with self.subTest(kind=kind):
+                got = classify.cure(classify.Coverage(False, ["x"], (kind,)))
+                self.assertEqual(got, want)
+                for other in distinct:
+                    if other != want and other != rerun:
+                        self.assertNotIn(other, got)
+        with self.subTest("mixed deduplicates in first-seen order"):
+            cov = classify.Coverage(
+                False, ["a", "b", "c", "d"],
+                ("catalog_unreadable", "root_not_connected_now", "catalog_unreadable", "removed_root_catalog_changed"),
+            )
+            self.assertEqual(classify.cure(cov), f"{unreadable}; {connect}; {removed}")
+        with self.subTest("empty kinds defaults to run catalogs again"):
+            self.assertEqual(classify.cure(classify.Coverage(False, ["x"], ())), rerun)
+
 
 class IdenticalTests(unittest.TestCase):
     def test_rule8_identical_content_under_two_names_is_a_safe_candidate(self):
