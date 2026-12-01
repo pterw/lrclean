@@ -6,6 +6,8 @@
   is written (rule 16, #42).
 - `purge` prints the staged path under a held row whose file is in staging; the row keeps its original path as its
   name (#41).
+- `summary.md` of the report lists the scan of a catalog root removed from `catalog_roots`, as the reject and copies
+  summaries do; its catalogs still decide (#23).
 
 ## 0.1.2 - 2026-11-28
 

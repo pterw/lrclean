@@ -382,24 +382,36 @@ class MixedInventoryTests(CliCase):
         self.assertIn(self.backup, err)
         self.assertFalse(os.path.exists(self.out_dir()))
 
-    def test_report_lists_only_the_scans_of_configured_roots(self):
+    def test_report_lists_every_latest_catalogs_scan_and_only_the_files_scans_of_configured_roots(self):
         other = os.path.join(self.top, "other")
+        self.assertNotIn(other, (self.cats, self.lib, self.lib2, self.backup))
         self.fresh_inventory()
         conn = store.connect(os.path.join(self.base, "work", "lrclean.sqlite"))
         try:
-            for kind in ("files", "catalogs"):
-                store.finish_scan(conn, store.begin_scan(conn, other, kind, now=lambda: NOW),
-                                  "complete", now=lambda: NOW)
+            files_id = store.begin_scan(conn, other, "files", now=lambda: NOW)
+            store.finish_scan(conn, files_id, "complete", now=lambda: NOW)
+            old_cat_id = store.begin_scan(conn, other, "catalogs", now=lambda: "2026-01-01T00:00:00Z")
+            store.finish_scan(conn, old_cat_id, "partial", now=lambda: "2026-01-01T00:00:00Z")
+            new_cat_id = store.begin_scan(conn, other, "catalogs", now=lambda: "2026-01-02T00:00:00Z")
+            store.finish_scan(conn, new_cat_id, "complete", now=lambda: "2026-01-02T00:00:00Z")
         finally:
             conn.close()
+        self.assertEqual(len({files_id, old_cat_id, new_cat_id}), 3)
         self.assertEqual(self.run_cli("report"), (0, ""))
         text = pathlib.Path(self.out_dir(), "summary.md").read_text(encoding="utf-8")
-        listed = re.findall(r"^- (\w+) scan (\d+) of (.+?): ", text.split("## Scans")[1], re.M)
-        expected = {("catalogs", self.cats), ("files", self.lib), ("files", self.lib2),
-                    ("files", self.backup)}
-        ids = {(kind, root): str(scan_id) for scan_id, kind, root in
-               self.rows("SELECT id, kind, root FROM scan ORDER BY id")}
-        self.assertEqual(sorted(listed), sorted((k, ids[(k, r)], r) for k, r in expected))
+        listed = re.findall(r"^- (\w+) scan (\d+) of (.+?): (\w+), finished (\S+)$",
+                            text.split("## Scans")[1], re.M)
+        expected_roots = {("catalogs", self.cats), ("catalogs", other), ("files", self.lib),
+                          ("files", self.lib2), ("files", self.backup)}
+        latest = {(kind, root): (str(scan_id), status, finished)
+                  for scan_id, kind, root, status, finished in
+                  self.rows("SELECT id, kind, root, status, finished FROM scan ORDER BY id")}
+        self.assertEqual(
+            sorted(listed),
+            sorted((k, *latest[(k, r)][:1], r, *latest[(k, r)][1:]) for k, r in expected_roots),
+        )
+        self.assertNotIn(f"catalogs scan {old_cat_id} of {other}", text)
+        self.assertNotIn(f"files scan {files_id} of {other}", text)
 
     def test_report_does_not_refuse_a_root_never_scanned_or_not_connected(self):
         with self.subTest("a backup root never scanned"):

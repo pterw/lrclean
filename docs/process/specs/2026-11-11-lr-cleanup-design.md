@@ -219,7 +219,9 @@ Each rule gets one test that names it.
 
 Every section states its totals and what it could not see. The summary opens with coverage: which roots and
 catalogs the run could and could not read. It says when it was written (`Generated:`) and names the scans it
-rests on: kind, id, root, status and finished time. A refused report changes nothing in `out/`; when an older
+rests on: kind, id, root, status and finished time. These are every latest `catalogs` scan, also of a root no
+longer in `catalog_roots`, whose catalogs still decide (RC-21), and the latest `files` scan of each configured
+library and backup root. A refused report changes nothing in `out/`; when an older
 report is there, the refusal says that it is older than the latest scans and must not be acted on.
 
 ### Verification
