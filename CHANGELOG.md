@@ -8,6 +8,8 @@
   name (#41).
 - `summary.md` of the report lists the scan of a catalog root removed from `catalog_roots`, as the reject and copies
   summaries do; its catalogs still decide (#23).
+- `report`, `rejects`, `copies` and `stage` refuse a `live_catalog` or `old_states` entry that matches no stored
+  catalog, naming it (exit 4), instead of treating that copy as a shoot catalog (#22).
 
 ## 0.1.2 - 2026-11-28
 

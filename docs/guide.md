@@ -49,7 +49,10 @@ scanned, staged from or backed up. Make it outside the photo folders.
 | `exclude` | Folders skipped during walks. An unreadable path makes its root's scan `partial`: add the unreadable subfolder (for a file, the folder that holds it) here and run `inventory` again. Excluding a root does not help; `inventory` says what to do instead. |
 | `group_depth` | How many folder levels under `photo_root` make one group (a year folder) in the report |
 
-A catalog's role is always given here, never guessed from its name or folder.
+A catalog's role is always given here, never guessed from its name or folder. An entry of `live_catalog` or
+`old_states` that matches no catalog in the latest stored `catalogs` scans (including a previously configured root)
+stops `report`, `rejects`, `copies` and `stage` with exit 4, naming it: correct it, or remove it if you deleted that
+catalog on purpose.
 
 The first nine keys (all but `archive_roots`) are required by every command. `archive_roots` is read only by
 `backup-plan`, `backup-run`, `backup-verify`, `rejects`, `copies`, `stage` and `purge`; add it before `backup-plan`.

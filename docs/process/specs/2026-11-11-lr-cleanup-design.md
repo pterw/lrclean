@@ -467,7 +467,10 @@ role. No configuration key is added.
     catalog in the latest scans differs from the one `live_catalog` and `old_states` give now. A flag set after the
     last `catalogs` run is never read as "not rejected". A refusal changes nothing in `out/` and says that any
     reject report and removal list there are older than the latest scans and must not be acted on. A shoot
-    catalog whose source changed since its snapshot is covered by rule 5: coverage is incomplete.
+    catalog whose source changed since its snapshot is covered by rule 5: coverage is incomplete. It also refuses
+    with exit 4, naming the entry, a `live_catalog` or `old_states` entry that matches no catalog of the latest
+    `catalogs` scans (paths compared as in rule 3, as roles are); the message says to remove the entry of a catalog
+    deleted on purpose. `copies`, `report` and `stage` (rule 34) refuse it the same way.
 26. **Kept (R13, R17).** A reject is kept while a catalog with status `ok` or `partial`, not in `excluded_catalogs`
     and not in `old_states`, keeps it (rule 24, paths compared as in rule 3). It is also kept, as work (R18), while
     any catalog read with status `ok` or `partial` and not in `excluded_catalogs`, whatever its role and the
@@ -736,7 +739,8 @@ to 27, 29 and 30) are not repeated here; B2 checks their result again but does n
     the latest `catalogs` scans now; the summary's last section, `## Removal list`, to name in its one line `-
     SHA-256: <64 lower-case hex>` the SHA-256 of the list `stage` read (the reject check writes the SHA-256 of the
     list's bytes as written); no catalog source to have changed since its snapshot (size, time, `-wal` size, a new
-    `.lock`); the roles stored for the catalogs to be the ones `live_catalog` and `old_states` give now; and catalog
+    `.lock`); the roles stored for the catalogs to be the ones `live_catalog` and `old_states` give now; every
+    `live_catalog` and `old_states` entry to match a catalog of those scans; and catalog
     coverage to be complete (rule 5, built as `rejects` builds it). Any failure is exit 4 ("run catalogs and rejects
     again"), except a new `.lock`, which rule 33 refuses first with exit 3; it says that the list is older than the
     latest scans and must not be acted on. The decision of the reject check is not made again: the same scans give
