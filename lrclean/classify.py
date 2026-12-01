@@ -10,7 +10,7 @@ from collections import Counter, defaultdict
 from collections.abc import Collection
 from typing import NamedTuple
 
-from lrclean import paths, store
+from lrclean import inventory, paths, store
 
 NOT_RECORDED = "not recorded by the catalogs that could be read; coverage incomplete: "
 
@@ -137,8 +137,8 @@ def inventoried_files(conn, roots: list[str], *, photos_only: bool = False) -> l
     if not ids:
         return []
     sql = (f'SELECT * FROM "file" WHERE scan_id IN ({",".join("?" * len(ids))})'
-           ' AND ext NOT IN (?, ?) AND COALESCE(container, \'\') NOT LIKE ? ORDER BY id')
-    rows = conn.execute(sql, [*ids, "lrdata", "<unreadable>", "cache:%"]).fetchall()
+           ' AND ext NOT IN (?, ?, ?) AND COALESCE(container, \'\') NOT LIKE ? ORDER BY id')
+    rows = conn.execute(sql, [*ids, "lrdata", inventory.UNREADABLE, inventory.LINK, "cache:%"]).fetchall()
     if photos_only:
         rows = [r for r in rows if r["ext"] in paths.PHOTO_EXTS]
     return rows

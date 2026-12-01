@@ -116,8 +116,10 @@ class RootStateTests(unittest.TestCase):
         scene.file(f"{LIB}/shoot-a/store.lrdata", container="storage:c:/lib/shoot-a/store.lrdata")
         scene.file(f"{LIB}/shoot-a/other.lrdata", container="unknown:c:/lib/shoot-a/other.lrdata")
         scene.file(f"{LIB}/shoot-c", ext="<unreadable>", size=0)
+        scene.file(f"{LIB}/shoot-d", ext="<link>", size=0)
         names = [r["path_orig"] for r in classify.eligible_files(scene.conn, library_roots=[LIB])]
         self.assertEqual(names, [f"{LIB}/shoot-a/IMG_0001.ARW"])
+        self.assertEqual(len(classify.inventoried_files(scene.conn, [LIB])), 2)
         everything = classify.inventoried_files(scene.conn, [LIB])
         self.assertEqual(len(everything), 2)
 

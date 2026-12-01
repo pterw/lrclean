@@ -14,6 +14,8 @@
   and `purge`. No file is then a safe candidate, and section 11 names the root (#27).
 - `stage`, `purge`, `copies` and `rejects`: a refusal for incomplete coverage or for an unset or unusable live
   catalog names a cure that can work for its cause, not only "run catalogs again" (R5).
+- `inventory`: a link or junction it does not enter is recorded, and `11_not_read.csv` lists it as
+  `link_not_followed`; it reaches no verdict (#20).
 
 ## 0.1.2 - 2026-11-28
 

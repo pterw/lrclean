@@ -49,8 +49,8 @@ class Base(unittest.TestCase):
                          is_sidecar=int(ext in paths.SIDECAR_EXTS))
         self.conn.commit()
 
-    def file(self, root, path, mtime_ns=0):
-        ext = path.rsplit(".", 1)[-1].lower()
+    def file(self, root, path, mtime_ns=0, ext=None):
+        ext = ext if ext is not None else path.rsplit(".", 1)[-1].lower()
         store.insert_row(self.conn, "file", scan_id=self.scans[root], volume=paths.volume(path),
                          path_norm=paths.norm(path), path_orig=path, ext=ext, size=10,
                          mtime_ns=mtime_ns, attrs=0, placeholder=0, container="", file_index=0,
@@ -248,7 +248,12 @@ class MissingTest(Base):
         self.record(self.live, f"{LIB}/a/IMG_0003.xmp")
         self.record(self.live, f"{LIB}/a/clip.mp4")
         self.record(self.live, f"{LIB}/a/scan.tif")
+        self.file(LIB, f"{LIB}/a/IMG_0001.ARW", ext="<link>")
         self.file(LIB, f"{LIB}/c/x/IMG_0002.ARW")
+        link_norm = self.conn.execute('SELECT path_norm FROM "file" WHERE ext = ?', ("<link>",)).fetchone()[0]
+        rec_norm = self.conn.execute(
+            'SELECT path_norm FROM "record" WHERE path_orig = ?', (f"{LIB}/a/IMG_0001.ARW",)).fetchone()[0]
+        self.assertEqual(link_norm, rec_norm)
         rows = self.rows()
         self.assertEqual(set(rows), {f"{LIB}/a/IMG_0001.ARW", f"{LIB}/a/IMG_0003.xmp"})
         self.assertEqual((rows[f"{LIB}/a/IMG_0001.ARW"]["state"],
