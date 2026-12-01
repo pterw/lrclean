@@ -10,6 +10,8 @@
   summaries do; its catalogs still decide (#23).
 - `report`, `rejects`, `copies` and `stage` refuse a `live_catalog` or `old_states` entry that matches no stored
   catalog, naming it (exit 4), instead of treating that copy as a shoot catalog (#22).
+- `report`: a catalog root that is not connected now limits coverage, as it does for `rejects`, `copies`, `stage`
+  and `purge`. No file is then a safe candidate, and section 11 names the root (#27).
 
 ## 0.1.2 - 2026-11-28
 

@@ -24,6 +24,7 @@ class RootState(NamedTuple):
 class Coverage(NamedTuple):
     complete: bool
     limiting: list[str]
+    kinds: tuple[str, ...] = ()
 
 
 class Verdict(NamedTuple):
@@ -67,18 +68,42 @@ def _latest_catalogs(conn, statuses: tuple[str, ...], excluded: list[str]) -> li
 
 def coverage(conn, *, catalog_roots: list[str], excluded_catalogs: list[str],
              stale_catalogs: Collection[str] = (),
-             unseen_catalogs: Collection[str] = ()) -> Coverage:
-    limiting = [r["source_path"] for r in
-                _latest_catalogs(conn, ("unreadable", "partial"), excluded_catalogs)]
+             unseen_catalogs: Collection[str] = (),
+             unlisted_folders: Collection[str] = (),
+             gone_roots: Collection[str] = ()) -> Coverage:
+    limiting: list[str] = []
+    kinds: list[str] = []
+
+    def add(kind: str, text: str) -> None:
+        limiting.append(text)
+        kinds.append(kind)
+
+    for row in _latest_catalogs(conn, ("unreadable", "partial"), excluded_catalogs):
+        add("catalog_unreadable", row["source_path"])
     for state in _states(conn, catalog_roots, "catalogs"):
         if state.status != "complete":
-            limiting.append(f"{state.root} ({state.status.replace('_', ' ')})")
+            add(f"root_{state.status}", f"{state.root} ({state.status.replace('_', ' ')})")
     skip = {paths.norm(p) for p in excluded_catalogs}
-    limiting += [f"{p} (changed since its snapshot)" for p in stale_catalogs
-                 if paths.norm(p) not in skip]
-    limiting += [f"{p} (appeared since the catalogs scan)" for p in unseen_catalogs
-                 if paths.norm(p) not in skip]
-    return Coverage(not limiting, limiting)
+    configured = {paths.norm(r) for r in catalog_roots}
+    scan_roots = {s["id"]: paths.norm(s["root"]) for s in store.latest_scans(conn, "catalogs")}
+    removed_sources = {
+        paths.norm(row["source_path"])
+        for row in _latest_catalogs(conn, ("ok", "partial", "empty", "unreadable"), [])
+        if scan_roots.get(row["scan_id"]) not in configured
+    }
+    for p in stale_catalogs:
+        if paths.norm(p) not in skip:
+            kind = "removed_root_catalog_changed" if paths.norm(p) in removed_sources else "catalog_changed"
+            add(kind, f"{p} (changed since its snapshot)")
+    for p in unseen_catalogs:
+        if paths.norm(p) not in skip:
+            add("catalog_appeared", f"{p} (appeared since the catalogs scan)")
+    for p in unlisted_folders:
+        if paths.norm(p) not in skip:
+            add("folder_unlisted", f"{p} (could not be listed)")
+    for root in gone_roots:
+        add("root_not_connected_now", f"{root} (not connected now)")
+    return Coverage(not limiting, limiting, tuple(kinds))
 
 
 def recorded_norms(conn, *, excluded_catalogs: list[str]) -> set[str]:
@@ -229,9 +254,8 @@ def _decide(f, c: _Ctx):
     return _ungrouped(f, c)
 
 
-def verdicts(conn, *, library_roots: list[str], catalog_roots: list[str],
-             excluded_catalogs: list[str], stale_catalogs: Collection[str] = (),
-             unseen_catalogs: Collection[str] = (), stat=os.stat) -> list[Verdict]:
+def verdicts(conn, *, library_roots: list[str], excluded_catalogs: list[str],
+             coverage: Coverage, stat=os.stat) -> list[Verdict]:
     files = eligible_files(conn, library_roots=library_roots)
     hashes = _valid_hashes(conn, files)
     by_sample = defaultdict(list)
@@ -242,8 +266,7 @@ def verdicts(conn, *, library_roots: list[str], catalog_roots: list[str],
                        if f["placeholder"] or not (f["id"] in hashes and hashes[f["id"]].sample))
     ctx = _Ctx(
         recorded_norms(conn, excluded_catalogs=excluded_catalogs),
-        coverage(conn, catalog_roots=catalog_roots, excluded_catalogs=excluded_catalogs,
-                 stale_catalogs=stale_catalogs, unseen_catalogs=unseen_catalogs),
+        coverage,
         stat, hashes, _aliases(files), _identity_groups(files, hashes), by_sample,
         {_stem(f) for f in files if _kind(f) == "raw"}, unhashed, {})
     out = []

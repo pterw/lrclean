@@ -66,11 +66,14 @@ class Scene:
             raise FileNotFoundError(path)
         return self.live[path]
 
-    def run(self, excluded=(), stale=(), unseen=(), stat=None):
+    def run(self, excluded=(), stale=(), unseen=(), unlisted=(), gone=(), stat=None):
+        cov = classify.coverage(
+            self.conn, catalog_roots=list(self.catalog_roots), excluded_catalogs=list(excluded),
+            stale_catalogs=stale, unseen_catalogs=unseen, unlisted_folders=unlisted, gone_roots=gone,
+        )
         found = classify.verdicts(
-            self.conn, library_roots=[LIB], catalog_roots=list(self.catalog_roots),
-            excluded_catalogs=list(excluded), stale_catalogs=stale, unseen_catalogs=unseen,
-            stat=stat or self.stat)
+            self.conn, library_roots=[LIB], excluded_catalogs=list(excluded),
+            coverage=cov, stat=stat or self.stat)
         return {v.path_orig.rsplit("/", 1)[-1] + "@" + v.path_orig.rsplit("/", 2)[-2]: v
                 for v in found}
 
@@ -196,15 +199,19 @@ class CoverageTests(unittest.TestCase):
         self.assertEqual(scene.run(excluded=[OTHER.upper()])[key].klass, "safe_candidate")
 
     def test_rule5_a_catalog_root_not_read_whole_limits_coverage(self):
-        for status in ["partial", "not_connected", "running", None]:
+        for status in ["partial", "not_connected", "running", None, "gone"]:
             with self.subTest(status):
-                scene = Scene(cat_status=status or "complete")
+                scene = Scene(cat_status="complete" if status in (None, "gone") else status)
                 if status is None:
                     scene.catalog_roots = (CAT, "C:/never")
-                found = pair(scene)
+                scene.file(f"{LIB}/shoot-a/IMG_0001.ARW")
+                scene.file(f"{LIB}/shoot-b/IMG_0001.ARW")
+                scene.catalog(SHOOT, [f"{LIB}/shoot-b/IMG_0001.ARW"])
+                found = scene.run(gone=[CAT] if status == "gone" else ())["IMG_0001.ARW@shoot-a"]
                 self.assertEqual(found.klass, "coverage_incomplete")
                 label = {"partial": "partial", "running": "partial",
-                         "not_connected": "not connected", None: "not scanned"}[status]
+                         "not_connected": "not connected", None: "not scanned",
+                         "gone": "not connected now"}[status]
                 root = "C:/never" if status is None else CAT
                 self.assertIn(f"{root} ({label})", found.how_decided)
 
@@ -221,7 +228,92 @@ class CoverageTests(unittest.TestCase):
         self.assertEqual(scene.run(stale=[OTHER], excluded=[OTHER])[key].klass, "safe_candidate")
         cover = classify.coverage(scene.conn, catalog_roots=[CAT], excluded_catalogs=[OTHER.upper()],
                                   stale_catalogs=[OTHER])
-        self.assertEqual((cover.complete, cover.limiting), (True, []))
+        self.assertEqual((cover.complete, cover.limiting, cover.kinds), (True, [], ()))
+
+        # Natural producer cases for all 9 coverage kinds plus a mixed-cause ordering check.
+        removed_root = "C:/removed-cats"
+        removed_cat = f"{removed_root}/old.lrcat"
+        unseen_cat = f"{CAT}/late.lrcat"
+        unlisted_dir = f"{CAT}/locked"
+        gone_root = "C:/cats2"
+        self.assertNotEqual(gone_root, CAT)
+        cases = {
+            "catalog_unreadable": (
+                lambda s: s.catalog(OTHER, [], status="unreadable"),
+                {},
+                [("catalog_unreadable", OTHER)],
+            ),
+            "root_not_scanned": (
+                lambda s: None,
+                {"catalog_roots": [CAT, "C:/never"]},
+                [("root_not_scanned", "C:/never (not scanned)")],
+            ),
+            "root_not_connected": (
+                lambda s: store.finish_scan(s.conn, store.begin_scan(s.conn, "C:/off", "catalogs"), "not_connected"),
+                {"catalog_roots": [CAT, "C:/off"]},
+                [("root_not_connected", "C:/off (not connected)")],
+            ),
+            "root_partial": (
+                lambda s: store.finish_scan(s.conn, store.begin_scan(s.conn, "C:/part", "catalogs"), "partial"),
+                {"catalog_roots": [CAT, "C:/part"]},
+                [("root_partial", "C:/part (partial)")],
+            ),
+            "catalog_changed": (
+                lambda s: s.catalog(OTHER, []),
+                {"stale_catalogs": [OTHER]},
+                [("catalog_changed", f"{OTHER} (changed since its snapshot)")],
+            ),
+            "removed_root_catalog_changed": (
+                lambda s: (
+                    lambda sid: store.insert_row(
+                        s.conn, "catalog", scan_id=sid, source_path=removed_cat, snapshot_path="",
+                        role="shoot", status="ok", size=1, mtime_ns=1, db_version="1", wal_bytes=0, has_lock=0,
+                    )
+                )(store.insert_row(s.conn, "scan", root=removed_root, kind="catalogs", started="t",
+                                   finished="t", status="complete")),
+                {"stale_catalogs": [removed_cat]},
+                [("removed_root_catalog_changed", f"{removed_cat} (changed since its snapshot)")],
+            ),
+            "catalog_appeared": (
+                lambda s: None,
+                {"unseen_catalogs": [unseen_cat]},
+                [("catalog_appeared", f"{unseen_cat} (appeared since the catalogs scan)")],
+            ),
+            "folder_unlisted": (
+                lambda s: None,
+                {"unlisted_folders": [unlisted_dir]},
+                [("folder_unlisted", f"{unlisted_dir} (could not be listed)")],
+            ),
+            "root_not_connected_now": (
+                lambda s: None,
+                {"gone_roots": [gone_root]},
+                [("root_not_connected_now", f"{gone_root} (not connected now)")],
+            ),
+        }
+        for name, (setup, kw, want) in cases.items():
+            with self.subTest(kind=name):
+                s = Scene()
+                setup(s)
+                s.conn.commit()
+                cov = classify.coverage(s.conn, catalog_roots=kw.pop("catalog_roots", [CAT]),
+                                        excluded_catalogs=[], **kw)
+                self.assertFalse(cov.complete)
+                self.assertEqual(list(zip(cov.kinds, cov.limiting)), want)
+        with self.subTest("mixed causes preserve order"):
+            mixed = classify.coverage(
+                scene.conn, catalog_roots=[CAT], excluded_catalogs=[],
+                stale_catalogs=[OTHER], unseen_catalogs=[unseen_cat],
+                unlisted_folders=[unlisted_dir], gone_roots=[gone_root],
+            )
+            self.assertEqual(
+                list(zip(mixed.kinds, mixed.limiting)),
+                [
+                    ("catalog_changed", f"{OTHER} (changed since its snapshot)"),
+                    ("catalog_appeared", f"{unseen_cat} (appeared since the catalogs scan)"),
+                    ("folder_unlisted", f"{unlisted_dir} (could not be listed)"),
+                    ("root_not_connected_now", f"{gone_root} (not connected now)"),
+                ],
+            )
 
     def test_rule5_unseen_catalogs_limit_unless_the_owner_excluded_them(self):
         scene = Scene()
@@ -401,8 +493,8 @@ class ResumeTests(unittest.TestCase):
                 st = os.stat(paths.fs_path(path.replace("/", "\\")))
                 scene.file(path, size=st.st_size, mtime=st.st_mtime_ns, index=paths.signed64(st.st_ino))
             scene.catalog(SHOOT, [deep[1]])
-            found = classify.verdicts(scene.conn, library_roots=[LIB], catalog_roots=[CAT],
-                                      excluded_catalogs=[])
+            cov = classify.coverage(scene.conn, catalog_roots=[CAT], excluded_catalogs=[])
+            found = classify.verdicts(scene.conn, library_roots=[LIB], excluded_catalogs=[], coverage=cov)
             self.assertEqual([v.klass for v in found], ["safe_candidate", "recorded"])
 
 
@@ -468,8 +560,9 @@ class GroupTests(unittest.TestCase):
         scene.file(f"{LIB}/shoot-a/IMG_0005.ARW", content="Z")
         scene.catalog(SHOOT, [f"{LIB}/shoot-a/IMG_0005.ARW"])
         norms = classify.recorded_norms(scene.conn, excluded_catalogs=[])
-        found = classify.verdicts(scene.conn, library_roots=[LIB], catalog_roots=[CAT],
-                                  excluded_catalogs=[], stat=scene.stat)
+        cov = classify.coverage(scene.conn, catalog_roots=[CAT], excluded_catalogs=[])
+        found = classify.verdicts(scene.conn, library_roots=[LIB], excluded_catalogs=[],
+                                  coverage=cov, stat=scene.stat)
         self.assertEqual(len(found), 5)
         for v in found:
             self.assertTrue(v.how_decided)

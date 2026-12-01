@@ -403,15 +403,16 @@ def _old_report_note(base: str) -> str:
     return f"\nthe report in {os.path.dirname(summary)} is older than the latest scans and must not be acted on ({when})"
 
 
-def _unseen_catalogs(run: _Run) -> list[str]:
-    """Catalogs a listing of the catalog roots finds now that the latest catalogs scan did not store."""
+def _unseen_catalogs(run: _Run) -> tuple[list[str], list[str]]:
+    """Catalogs found now that the latest catalogs scan did not store, and folders that could not be listed."""
     stored = {paths.norm(c["source_path"]) for c in _latest_catalogs(run.conn)}
-    unseen = []
+    unseen, unlisted = [], []
     for root in run.cfg["catalog_roots"]:
         if os.path.isdir(paths.fs_path(root)):
-            found, unlisted = catalogs.find_catalogs(root, run.base, _exclude(run), run.scandir)
-            unseen += [p for p in found if paths.norm(p) not in stored] + unlisted
-    return unseen
+            found, failed = catalogs.find_catalogs(root, run.base, _exclude(run), run.scandir)
+            unseen += [p for p in found if paths.norm(p) not in stored]
+            unlisted += failed
+    return unseen, unlisted
 
 
 def _stale_catalogs(run: _Run) -> list[str]:
@@ -425,7 +426,16 @@ def _catalog_scans(conn) -> list[dict]:
              "finished": s["finished"]} for s in store.latest_scans(conn, "catalogs")]
 
 
-def _coverage(run: _Run, stale: list[str], unseen: list[str]) -> tuple[dict, classify.Coverage]:
+def _coverage_of(run: _Run, stale: list[str], unseen: list[str], unlisted: list[str]) -> classify.Coverage:
+    cfg = run.cfg
+    gone = [root for root in cfg["catalog_roots"] if not os.path.isdir(paths.fs_path(root))]
+    return classify.coverage(
+        run.conn, catalog_roots=cfg["catalog_roots"], excluded_catalogs=cfg["excluded_catalogs"],
+        stale_catalogs=stale, unseen_catalogs=unseen, unlisted_folders=unlisted, gone_roots=gone,
+    )
+
+
+def _coverage(run: _Run, stale: list[str], cov: classify.Coverage) -> dict:
     cfg = run.cfg
     skip = {paths.norm(p) for p in cfg["excluded_catalogs"]}
     stale_set = set(stale)
@@ -436,9 +446,6 @@ def _coverage(run: _Run, stale: list[str], unseen: list[str]) -> tuple[dict, cla
                               or cat["source_path"] in stale_set)
         cats.append({"catalog": cat["source_path"], "status": cat["status"],
                      "reason": cat["reason"] or "", "limits_coverage": limits})
-    cov = classify.coverage(run.conn, catalog_roots=cfg["catalog_roots"],
-                            excluded_catalogs=cfg["excluded_catalogs"], stale_catalogs=stale,
-                            unseen_catalogs=unseen)
     roots = [{"root": s.root, "status": s.status}
              for s in classify.root_states(run.conn, _scan_roots(run))]
     wanted = {paths.norm(r) for r in _scan_roots(run)}
@@ -448,20 +455,20 @@ def _coverage(run: _Run, stale: list[str], unseen: list[str]) -> tuple[dict, cla
         for s in store.latest_scans(run.conn, "files") if paths.norm(s["root"]) in wanted
     ]
     return {"roots": roots, "catalogs": cats, "limiting": cov.limiting,
-            "generated": run.now(), "scans": scans}, cov
+            "generated": run.now(), "scans": scans}
 
 
 def _report(run: _Run) -> int:
     _check_fresh(run)
     cfg, conn = run.cfg, run.conn
     stale = _stale_catalogs(run)
-    unseen = _unseen_catalogs(run)
-    coverage, cov = _coverage(run, stale, unseen)
+    unseen, unlisted = _unseen_catalogs(run)
+    cov = _coverage_of(run, stale, unseen, unlisted)
+    coverage = _coverage(run, stale, cov)
     library, backup = cfg["library_roots"], cfg["backup_roots"]
     excluded = cfg["excluded_catalogs"]
     verdicts = classify.verdicts(
-        conn, library_roots=library, catalog_roots=cfg["catalog_roots"],
-        excluded_catalogs=excluded, stale_catalogs=stale, unseen_catalogs=unseen, stat=run.stat)
+        conn, library_roots=library, excluded_catalogs=excluded, coverage=cov, stat=run.stat)
     sections = {
         1: catalog_views.catalog_inventory_rows(conn, excluded_catalogs=excluded),
         2: catalog_views.shoot_catalog_rows(
@@ -480,10 +487,7 @@ def _report(run: _Run) -> int:
             backup_roots=backup, drive_exists=run.exists),
         9: file_views.container_rows(conn, library_roots=library, coverage_complete=cov.complete),
         10: file_views.loose_rows(conn, library_roots=library, photo_root=cfg["photo_root"]),
-        11: file_views.not_read_rows(
-            conn, library_roots=library, backup_roots=backup,
-            catalog_roots=cfg["catalog_roots"], excluded_catalogs=excluded,
-            stale_catalogs=stale, unseen_catalogs=unseen),
+        11: file_views.not_read_rows(conn, library_roots=library, backup_roots=backup, coverage=cov),
     }
     out_dir = os.path.join(run.base, "out")
     report.write_report(out_dir, sections, coverage, LIMITS)
@@ -499,16 +503,6 @@ def _old_rejects_note(base: str, name: str) -> str:
     when = f"Generated: {generated}" if generated else "it carries no generation time"
     return (f"\nthe reports in {os.path.dirname(summary)} are older than the latest scans and must not be "
             f"acted on (out/{name}; {when})")
-
-
-def _rejects_coverage(run: _Run, stale: list[str]) -> classify.Coverage:
-    cfg = run.cfg
-    cov = classify.coverage(run.conn, catalog_roots=cfg["catalog_roots"],
-                            excluded_catalogs=cfg["excluded_catalogs"], stale_catalogs=stale,
-                            unseen_catalogs=_unseen_catalogs(run))
-    gone = [f"{root} (not connected now)" for root in cfg["catalog_roots"]
-            if not os.path.isdir(paths.fs_path(root))]
-    return classify.Coverage(False, [*cov.limiting, *gone]) if gone else cov
 
 
 class _Prologue(NamedTuple):
@@ -542,7 +536,7 @@ def _prologue(run: _Run) -> _Prologue:
         rejects.check_fresh(views, live_catalog=live, stale=stale, expected_roles=expected)
     except rejects.StaleFlags as exc:
         raise StepMissing(str(exc)) from exc
-    cov = _rejects_coverage(run, stale)
+    cov = _coverage_of(run, stale, *_unseen_catalogs(run))
     out_dir = os.path.join(run.base, "out")
     try:
         evidence = reject_archive.load_evidence(out_dir, roots, exists=run.exists, stat=run.stat)
@@ -769,8 +763,8 @@ def _refusals(run: _Run, op: str, ctx, sources: list, approval, list_sha256: str
               listing=mover_list.REJECTS) -> None:
     stale = _stale_catalogs(run)
     facts = mover_gate.gather(op, cfg=run.cfg, ctx=ctx, conn=run.conn, processes=run.processes, stale=stale,
-                              coverage=_rejects_coverage(run, stale), sources=sources, list_sha256=list_sha256,
-                              listing=listing)
+                              coverage=_coverage_of(run, stale, *_unseen_catalogs(run)),
+                              sources=sources, list_sha256=list_sha256, listing=listing)
     _refuse(mover_gate.first_refusal(op, facts, approval))
 
 
