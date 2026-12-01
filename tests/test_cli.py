@@ -805,7 +805,7 @@ class WiringTests(CliCase):
                 items = [r["item"] for r in csv.DictReader(handle)]
             return safe, summary, items
 
-        sub = f"{os.path.join(self.cats, 'sub')} (appeared since the catalogs scan)"
+        sub = f"{os.path.join(self.cats, 'sub')} (could not be listed)"
         late_cause = f"{late} (appeared since the catalogs scan)"
         with self.subTest("no new catalog"):
             self.assertEqual(reported()[0], 1)
@@ -826,6 +826,31 @@ class WiringTests(CliCase):
             self.assertEqual(safe, 0)
             self.assertIn(f"- {sub}", summary)
             self.assertEqual(items, [sub])
+        with self.subTest("a catalog root not connected now"):
+            empty = os.path.join(self.top, "cats-empty")
+            self.assertNotEqual(paths.norm(empty), paths.norm(self.cats))
+            os.makedirs(empty)
+            self.write_config({**self.config, "catalog_roots": [self.cats, empty]})
+            for step in ("catalogs", "inventory", "hash"):
+                self.assertEqual(self.run_cli(step)[0], 0)
+            self.assertFalse(any(paths.norm(r[0]).startswith(paths.norm(empty) + "/")
+                                 for r in self.rows("SELECT source_path FROM catalog")))
+            safe, summary, items = reported()
+            self.assertEqual((safe, items), (1, []))
+            self.assertIn("## 11. Not read (11_not_read.csv)\n\nRows: 0\n", summary)
+            away = empty + "-away"
+            os.rename(empty, away)
+            try:
+                safe, summary, items = reported()
+                self.assertEqual(safe, 0)
+                self.assertIn(f"- {empty} (not connected now)", summary)
+                self.assertIn("## 11. Not read (11_not_read.csv)\n\nRows: 1\n", summary)
+                self.assertEqual(items, [f"{empty} (not connected now)"])
+            finally:
+                os.rename(away, empty)
+            safe, summary, items = reported()
+            self.assertEqual((safe, items), (1, []))
+            self.assertIn("## 11. Not read (11_not_read.csv)\n\nRows: 0\n", summary)
 
     def test_catalogs_prints_how_many_are_unreadable(self):
         synth.make_unreadable(os.path.join(self.cats, "bad.lrcat"))

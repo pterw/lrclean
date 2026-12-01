@@ -216,11 +216,13 @@ class LooseTests(unittest.TestCase):
 
 
 class NotReadTests(unittest.TestCase):
-    def rows(self, s, stale=(), unseen=()):
+    def rows(self, s, stale=(), unseen=(), unlisted=(), gone=()):
+        cov = classify.coverage(
+            s.conn, catalog_roots=[CAT], excluded_catalogs=[f"{CAT}/skip.lrcat"],
+            stale_catalogs=stale, unseen_catalogs=unseen, unlisted_folders=unlisted, gone_roots=gone,
+        )
         return file_views.not_read_rows(
-            s.conn, library_roots=[LIB], backup_roots=[BAK, "C:/bak2", "C:/bak3"],
-            catalog_roots=[CAT], excluded_catalogs=[f"{CAT}/skip.lrcat"], stale_catalogs=stale,
-            unseen_catalogs=unseen)
+            s.conn, library_roots=[LIB], backup_roots=[BAK, "C:/bak2", "C:/bak3"], coverage=cov)
 
     def test_each_cause_gives_one_row_of_its_kind(self):
         """Rule 7: placeholder, unreadable folder, partial, not connected, not scanned, limiting."""
@@ -235,24 +237,29 @@ class NotReadTests(unittest.TestCase):
         s.catalog(f"{CAT}/bad.lrcat", status="unreadable")
         s.catalog(f"{CAT}/empty.lrcat", status="empty")
         s.catalog(f"{CAT}/skip.lrcat", status="unreadable")
+        self.assertNotEqual("C:/cats2", CAT)
         got = sorted((r["kind"], r["item"]) for r in self.rows(
-            s, stale=[f"{CAT}/old.lrcat"], unseen=[f"{CAT}/new.lrcat", f"{CAT}/skip.lrcat"]))
+            s, stale=[f"{CAT}/old.lrcat"], unseen=[f"{CAT}/new.lrcat", f"{CAT}/skip.lrcat"],
+            unlisted=[f"{CAT}/unlisted"], gone=["C:/cats2"]))
         self.assertEqual(got, sorted([
             ("placeholder", f"{LIB}/a/IMG_0001.ARW"), ("unreadable_folder", f"{LIB}/locked"),
             ("placeholder", f"{BAK}/p/IMG_0009.ARW"), ("partial_root", BAK), ("not_connected_root", "C:/bak2"),
             ("not_scanned_root", "C:/bak3"),
             ("limiting_catalog", f"{CAT}/bad.lrcat"),
             ("limiting_catalog", f"{CAT}/old.lrcat (changed since its snapshot)"),
-            ("limiting_catalog", f"{CAT}/new.lrcat (appeared since the catalogs scan)")]))
+            ("limiting_catalog", f"{CAT}/new.lrcat (appeared since the catalogs scan)"),
+            ("limiting_catalog", f"{CAT}/unlisted (could not be listed)"),
+            ("limiting_catalog", "C:/cats2 (not connected now)")]))
         new = next(r for r in self.rows(s, unseen=[f"{CAT}/new.lrcat"]) if "new.lrcat" in r["item"])
         self.assertIn("not stored by the catalogs scan", new["how_decided"])
+        unlisted = next(r for r in self.rows(s, unlisted=[f"{CAT}/unlisted"]) if "unlisted" in r["item"])
+        self.assertIn("could not be listed", unlisted["how_decided"])
 
     def test_unscanned_catalog_root_is_limiting_and_unscanned_library_is_silent(self):
         """Rule 7: a not-scanned catalog root limits coverage; no library row for it."""
         s = Scene(self)
-        rows = file_views.not_read_rows(s.conn, library_roots=[LIB], backup_roots=[],
-                                        catalog_roots=[CAT], excluded_catalogs=[],
-                                        stale_catalogs=[], unseen_catalogs=[])
+        cov = classify.coverage(s.conn, catalog_roots=[CAT], excluded_catalogs=[])
+        rows = file_views.not_read_rows(s.conn, library_roots=[LIB], backup_roots=[], coverage=cov)
         self.assertEqual([(r["kind"], r["item"]) for r in rows],
                          [("limiting_catalog", f"{CAT} (not scanned)")])
 

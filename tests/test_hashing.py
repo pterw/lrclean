@@ -312,8 +312,9 @@ class HashFilesTest(Fixture):
             self.assertNotEqual(one["id"], two["id"])
 
             def classes():
-                found = classify.verdicts(self.conn, library_roots=[twin_lib], catalog_roots=[],
-                                          excluded_catalogs=[])
+                cov = classify.coverage(self.conn, catalog_roots=[], excluded_catalogs=[])
+                found = classify.verdicts(self.conn, library_roots=[twin_lib], excluded_catalogs=[],
+                                          coverage=cov)
                 return {v.file_id: (v.klass, v.how_decided) for v in found}
 
             self.run_all([twin_lib])
