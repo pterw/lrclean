@@ -349,10 +349,23 @@ class ClassTest(unittest.TestCase):
 
 class RefusalTest(unittest.TestCase):
     def test_incomplete_coverage_is_refused_before_any_stat(self):
-        scene = base()
-        with self.assertRaises(copies.Incomplete):
-            scene.build(coverage=Coverage(False, ["C:/lib has no complete scan"]))
-        self.assertEqual(scene.calls, [])
+        cases = {
+            "root_not_connected_now": ("C:/cats-off (not connected now)", "connect the drive", ("excluded_catalogs", "folder of the catalog root")),
+            "catalog_unreadable": ("C:/cats/bad.lrcat", "excluded_catalogs", ("connect the drive", "folder of the catalog root")),
+            "folder_unlisted": ("C:/cats/sub (could not be listed)", "folder of the catalog root", ("excluded_catalogs", "connect the drive")),
+            "removed_root_catalog_changed": ("C:/old/a.lrcat (changed since its snapshot)", "re-add its root", ("connect the drive", "folder of the catalog root")),
+        }
+        for kind, (limit, want, forbid) in cases.items():
+            with self.subTest(kind=kind):
+                scene = base()
+                with self.assertRaises(copies.Incomplete) as caught:
+                    scene.build(coverage=Coverage(False, [limit], (kind,)))
+                msg = str(caught.exception)
+                self.assertIn(limit, msg)
+                self.assertIn(want, msg)
+                for bad in forbid:
+                    self.assertNotIn(bad, msg)
+                self.assertEqual(scene.calls, [])
 
     def test_a_file_that_fails_to_read_is_counted_under_changed(self):
         scene = Scene()

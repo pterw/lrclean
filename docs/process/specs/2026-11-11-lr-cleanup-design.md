@@ -125,7 +125,10 @@ Each rule gets one test that names it.
    scanned, is not connected, or had a folder that could not be listed; a catalog's source has changed since its
    snapshot; a catalog is found in a catalog root when the report is written that the catalogs scan did not
    store, or a folder of a catalog root cannot be listed then. While one holds, no file is a safe candidate: the same rows are reported in section 4 as "not
-   recorded by the catalogs that could be read; coverage incomplete", with the cause named. An `empty` catalog
+   recorded by the catalogs that could be read; coverage incomplete", with the cause named. A refusal for
+   incomplete coverage names, for each cause, a cure that can work for it. Connect the drive of a root that is not
+   connected, add a catalog that cannot be read to `excluded_catalogs`, make a folder that cannot be listed
+   readable, restore or re-add a removed root's changed catalog, or run `catalogs` again. An `empty` catalog
    (no tables) does not count against coverage. A `partial` catalog still adds the records it yielded.
 6. **Catalog snapshots.** A catalog is copied with its `-wal` and `-shm` into its own folder under
    `work/catalogs/`, named from the source path so that catalogs sharing a file name never collide. The
@@ -461,7 +464,7 @@ role. No configuration key is added.
     catalog-relative form counts for keeping, develop work and picks, because a moved catalog's relative form can
     point at another file. The tool does not ask who set a flag: the owner, Lightroom's own tools, or the model when
     the owner asks for it (R16).
-25. **Fresh flags.** `rejects` refuses with exit 4 ("run catalogs again") when no latest `catalogs` scan holds the
+25. **Fresh flags.** `rejects` refuses with exit 4, naming a cure that can work for the cause (most often "run catalogs again"), when no latest `catalogs` scan holds the
     live catalog (by `live_catalog`), its status is not `ok`, its source has changed since its snapshot (size,
     time, `-wal` size, a new `.lock`), it has no `image` row, every pick of it is empty, or the role stored for any
     catalog in the latest scans differs from the one `live_catalog` and `old_states` give now. A flag set after the
@@ -1124,7 +1127,7 @@ rule it could not reuse.
     does. The summary is written last and removed first (rule 34), so a run that stopped half way leaves none.
     `copies` writes `.tmp` files and replaces them as `write_outputs` does. Not rule 30: the reject check's
     `rejects.csv`, verdicts and sidecar columns have no counterpart here.
-50. **Refusals and exit codes of `copies`.** Exit 4 ("run catalogs again"), with nothing in `out/` changed and the
+50. **Refusals and exit codes of `copies`.** Exit 4 (naming a cure that can work for the cause, rule 5), with nothing in `out/` changed and the
     message of rule 25 about older lists, naming `out/copies-summary.md`, when rule 25 holds (no fresh live
     catalog, a changed source, a changed role) or when catalog coverage is incomplete (rule 5, built as `rejects`
     builds it), because no copy can be called unrecorded then. Exit 2 when `archive_roots` names fewer than two
