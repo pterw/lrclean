@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.1.3 - 2026-12-01
+
+Catalog roles, coverage limits and skipped links. `report`, `rejects`, `copies`, `stage` and `purge` share one
+coverage and stale-cause decision, unmatched catalog entries are refused, and skipped child links are recorded.
 
 - `backup-run` refuses a manifest whose destination, with links resolved, is its archive root itself, before anything
   is written (rule 16, #42).
