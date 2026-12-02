@@ -12,10 +12,12 @@
   catalog, naming it (exit 4), instead of treating that copy as a shoot catalog (#22).
 - `report`: a catalog root that is not connected now limits coverage, as it does for `rejects`, `copies`, `stage`
   and `purge`. No file is then a safe candidate, and section 11 names the root (#27).
-- `stage`, `purge`, `copies` and `rejects`: a refusal for incomplete coverage or for an unset or unusable live
-  catalog names a cure that can work for its cause, not only "run catalogs again" (R5).
-- `inventory`: a link or junction it does not enter is recorded, and `11_not_read.csv` lists it as
-  `link_not_followed`; it reaches no verdict (#20).
+- `stage`, `purge`, `copies` and `rejects`: incomplete-coverage refusals (in `stage`, `purge` and `copies`) and
+  unset, unusable or disconnected-root `live_catalog` refusals (in `rejects` and `copies`) name a cure that can
+  work for each cause, not only "run catalogs again" (R5).
+- `inventory`: an unexcluded child link or junction it does not enter in an inventoried folder (excluding
+  sizing-only preview caches) is recorded, and `11_not_read.csv` lists it as `link_not_followed`; it reaches no
+  verdict (#20).
 
 ## 0.1.2 - 2026-11-28
 
