@@ -351,46 +351,45 @@ class RefusalTest(unittest.TestCase):
     def test_incomplete_coverage_is_refused_before_any_stat(self):
         cases = {
             "root_not_connected_now": (
-                "C:/cats-off (not connected now)",
+                ["C:/cats-off (not connected now)"],
+                ("root_not_connected_now",),
                 "catalog coverage is incomplete: C:/cats-off (not connected now); connect the drive of the catalog root, then run catalogs again",
             ),
             "root_not_a_directory": (
-                "C:/cats-file (not a folder)",
+                ["C:/cats-file (not a folder)"],
+                ("root_not_a_directory",),
                 "catalog coverage is incomplete: C:/cats-file (not a folder); restore the catalog root folder or update catalog_roots, then run catalogs again",
             ),
             "catalog_unreadable": (
-                "C:/cats/bad.lrcat",
+                ["C:/cats/bad.lrcat"],
+                ("catalog_unreadable",),
                 "catalog coverage is incomplete: C:/cats/bad.lrcat; run catalogs again once the catalog can be read, or add it to excluded_catalogs",
             ),
             "folder_unlisted": (
-                "C:/cats/sub (could not be listed)",
+                ["C:/cats/sub (could not be listed)"],
+                ("folder_unlisted",),
                 "catalog coverage is incomplete: C:/cats/sub (could not be listed); make every folder of the catalog root readable, then run catalogs again",
             ),
             "removed_root_catalog_changed": (
-                "C:/old/a.lrcat (changed since its snapshot)",
+                ["C:/old/a.lrcat (changed since its snapshot)"],
+                ("removed_root_catalog_changed",),
                 "catalog coverage is incomplete: C:/old/a.lrcat (changed since its snapshot); restore the catalog, re-add its root to catalog_roots and run catalogs again, or add it to excluded_catalogs",
             ),
-        }
-        for kind, (limit, want_full) in cases.items():
-            with self.subTest(kind=kind):
-                scene = base()
-                with self.assertRaises(copies.Incomplete) as caught:
-                    scene.build(coverage=Coverage(False, [limit], (kind,)))
-                self.assertEqual(str(caught.exception), want_full)
-                self.assertEqual(scene.calls, [])
-        with self.subTest(kind="mixed"):
-            scene = base()
-            mixed = Coverage(False, ["C:/cats/bad.lrcat", "C:/cats-off (not connected now)"],
-                             ("catalog_unreadable", "root_not_connected_now"))
-            want_mixed = (
+            "mixed": (
+                ["C:/cats/bad.lrcat", "C:/cats-off (not connected now)"],
+                ("catalog_unreadable", "root_not_connected_now"),
                 "catalog coverage is incomplete: C:/cats/bad.lrcat; C:/cats-off (not connected now); "
                 "run catalogs again once the catalog can be read, or add it to excluded_catalogs; "
-                "connect the drive of the catalog root, then run catalogs again"
-            )
-            with self.assertRaises(copies.Incomplete) as caught:
-                scene.build(coverage=mixed)
-            self.assertEqual(str(caught.exception), want_mixed)
-            self.assertEqual(scene.calls, [])
+                "connect the drive of the catalog root, then run catalogs again",
+            ),
+        }
+        for name, (limits, kinds, want_full) in cases.items():
+            with self.subTest(kind=name):
+                scene = base()
+                with self.assertRaises(copies.Incomplete) as caught:
+                    scene.build(coverage=Coverage(False, limits, kinds))
+                self.assertEqual(str(caught.exception), want_full)
+                self.assertEqual(scene.calls, [])
 
     def test_a_file_that_fails_to_read_is_counted_under_changed(self):
         scene = Scene()

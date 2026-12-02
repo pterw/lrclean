@@ -1588,9 +1588,16 @@ class RejectsCase(CliCase):
             os.remove(path)
         synth.make_catalog(path, entries)
 
+    def vol(self):
+        return {"volume_of": lambda p: self.volumes.get(p, "z:")}
+
+    def approved_list(self):
+        list_path = os.path.join(self.out_dir(), "reject-removal-list.csv")
+        with open(list_path, "rb") as handle:
+            return list_path, hashlib.sha256(handle.read()).hexdigest()
+
     def go(self, **injected):
-        injected = {"volume_of": lambda p: self.volumes.get(p, "z:"), **injected}
-        return self.run_cli("rejects", **injected)
+        return self.run_cli("rejects", **{**self.vol(), **injected})
 
     def append(self, path, data):
         with open(path, "ab") as handle:
@@ -1753,8 +1760,8 @@ class RejectsRefusalTests(RejectsCase):
         self.assertEqual(sum(counts), 0)
         self.assertNotIn("must not be acted on", err)
 
-    def test_f2_removed_root_stale_catalog_stage_cure_and_exclusion_sequence(self):
-        vol = {"volume_of": lambda p: self.volumes.get(p, "z:")}
+    def test_rule34_removed_root_stale_catalog_stage_cure_and_exclusion_sequence(self):
+        vol = self.vol()
         old_dir = os.path.join(self.top, "cats-old")
         os.makedirs(old_dir)
         old_cat = os.path.join(old_dir, "shoot-old.lrcat")
@@ -1764,9 +1771,7 @@ class RejectsRefusalTests(RejectsCase):
         for step in ("catalogs", "inventory", "hash"):
             self.assertEqual(self.run_cli(step)[0], 0)
         self.assertEqual(self.go()[0], 0)
-        list_path = os.path.join(self.out_dir(), "reject-removal-list.csv")
-        with open(list_path, "rb") as handle:
-            approved = hashlib.sha256(handle.read()).hexdigest()
+        list_path, approved = self.approved_list()
         # Remove old_dir from catalog_roots and modify old_cat.
         self.write_config(self.config)
         self.append(old_cat, b"x")
@@ -1779,8 +1784,7 @@ class RejectsRefusalTests(RejectsCase):
         self.steps()
         self.assertEqual(self.go()[0], 0)
         self.assertEqual(self.verdicts(), ["on_list"])
-        with open(list_path, "rb") as handle:
-            reapproved = hashlib.sha256(handle.read()).hexdigest()
+        list_path, reapproved = self.approved_list()
         source = os.path.join(self.lib, "shoot-a", "IMG_0001.ARW")
         sha_photo = hashlib.sha256(b"a" * 100).hexdigest()
         for n, arch in enumerate(self.arch, start=1):
@@ -1805,69 +1809,62 @@ class RejectsRefusalTests(RejectsCase):
             stat=stage_stat, **vol,
         )
         self.assertEqual((code, err), (0, ""), self.stdout)
-        self.assertFalse(os.path.exists(os.path.join(self.lib, "shoot-a", "IMG_0001.ARW")))
+        self.assertFalse(os.path.exists(source))
 
-    def test_f3_disconnected_live_root_names_connect_drive_across_commands(self):
-        vol = {"volume_of": lambda p: self.volumes.get(p, "z:")}
+    def test_rule5_25_catalog_root_absent_or_non_directory_gives_matching_cure(self):
+        vol = self.vol()
         live_dir = os.path.join(self.top, "cats-live")
+        file_dir = os.path.join(self.top, "cats-file")
         os.makedirs(live_dir)
+        os.makedirs(file_dir)
         live = os.path.join(live_dir, "live.lrcat")
         shutil.move(self.live, live)
-        self.write_config({**self.config, "catalog_roots": [self.cats, live_dir], "live_catalog": live})
+        self.write_config({**self.config, "catalog_roots": [self.cats, live_dir, file_dir], "live_catalog": live})
         for step in ("catalogs", "inventory", "hash"):
             self.assertEqual(self.run_cli(step)[0], 0)
         self.assertEqual(self.run_cli("rejects", **vol)[0], 0)
-        list_path = os.path.join(self.out_dir(), "reject-removal-list.csv")
-        with open(list_path, "rb") as handle:
-            approved = hashlib.sha256(handle.read()).hexdigest()
-        away = live_dir + "-away"
-        os.rename(live_dir, away)
-        try:
-            for cmd_args in (["rejects"], ["copies"], ["stage", list_path, "--approved-sha256", approved]):
-                code, err = self.run_cli(*cmd_args, **vol)
-                self.assertEqual(code, 4, (cmd_args, err))
-                self.assertIn("connect the drive of the catalog root, then run catalogs again", err)
-                self.assertNotIn("changed since its scan", err)
-                self.assertNotIn("a catalog changed since its snapshot", err)
-            # PR#55 Codex P1: if a connected catalog also changed, stage keeps the rerun freshness refusal.
-            self.append(self.catalog, b"x")
-            code, err = self.run_cli("stage", list_path, "--approved-sha256", approved, **vol)
-            self.assertEqual(code, 4, err)
-            self.assertIn("run catalogs and rejects again", err)
-            self.assertIn("must not be acted on", err)
-            self.assertIn(self.catalog, err)
-        finally:
-            os.rename(away, live_dir)
-        self.assertEqual(self.run_cli("rejects", **vol)[0], 0)
+        list_path, approved = self.approved_list()
 
-    def test_f4_regular_file_at_catalog_root_names_restore_folder_not_connect_drive(self):
-        vol = {"volume_of": lambda p: self.volumes.get(p, "z:")}
-        with open(os.path.join(self.lib, "shoot-a", "IMG_0003.ARW"), "wb") as handle:
-            handle.write(b"a" * 100)
-        empty = os.path.join(self.top, "cats-empty")
-        os.makedirs(empty)
-        self.write_config({**self.config, "catalog_roots": [self.cats, empty]})
-        for step in ("catalogs", "inventory", "hash"):
-            self.assertEqual(self.run_cli(step)[0], 0)
-        self.assertEqual(self.go()[0], 0)
-        list_path = os.path.join(self.out_dir(), "reject-removal-list.csv")
-        with open(list_path, "rb") as handle:
-            approved = hashlib.sha256(handle.read()).hexdigest()
-        os.rmdir(empty)
-        with open(empty, "wb") as handle:
-            handle.write(b"not a directory")
-        try:
-            self.assertEqual(self.run_cli("report")[0], 0)
-            self.assertEqual(self.table("03_safe_candidates.csv"), [])
-            self.assertEqual([r["item"] for r in self.table("11_not_read.csv")], [f"{empty} (not a folder)"])
-            for cmd_args in (["copies"], ["stage", list_path, "--approved-sha256", approved]):
-                code, err = self.run_cli(*cmd_args, **vol)
-                self.assertEqual(code, 4, (cmd_args, err))
-                self.assertIn("restore the catalog root folder or update catalog_roots, then run catalogs again", err)
-                self.assertNotIn("connect the drive", err)
-        finally:
-            os.remove(empty)
-            os.makedirs(empty)
+        with self.subTest("disconnected live root"):
+            away = live_dir + "-away"
+            os.rename(live_dir, away)
+            try:
+                for cmd_args in (["rejects"], ["copies"], ["stage", list_path, "--approved-sha256", approved]):
+                    code, err = self.run_cli(*cmd_args, **vol)
+                    self.assertEqual(code, 4, (cmd_args, err))
+                    self.assertIn("connect the drive of the catalog root, then run catalogs again", err)
+                    self.assertNotIn("changed since its scan", err)
+                    self.assertNotIn("a catalog changed since its snapshot", err)
+                with self.subTest("connected catalog changed alongside disconnected live root"):
+                    self.append(self.catalog, b"x")
+                    code, err = self.run_cli("stage", list_path, "--approved-sha256", approved, **vol)
+                    self.assertEqual(code, 4, err)
+                    self.assertIn("run catalogs and rejects again", err)
+                    self.assertIn("must not be acted on", err)
+                    self.assertIn(self.catalog, err)
+            finally:
+                os.rename(away, live_dir)
+                for step in ("catalogs", "inventory", "hash"):
+                    self.assertEqual(self.run_cli(step)[0], 0)
+                self.assertEqual(self.run_cli("rejects", **vol)[0], 0)
+                list_path, approved = self.approved_list()
+
+        with self.subTest("regular file at catalog root"):
+            os.rmdir(file_dir)
+            with open(file_dir, "wb") as handle:
+                handle.write(b"not a directory")
+            try:
+                self.assertEqual(self.run_cli("report")[0], 0)
+                self.assertEqual(self.table("03_safe_candidates.csv"), [])
+                self.assertEqual([r["item"] for r in self.table("11_not_read.csv")], [f"{file_dir} (not a folder)"])
+                for cmd_args in (["copies"], ["stage", list_path, "--approved-sha256", approved]):
+                    code, err = self.run_cli(*cmd_args, **vol)
+                    self.assertEqual(code, 4, (cmd_args, err))
+                    self.assertIn("restore the catalog root folder or update catalog_roots, then run catalogs again", err)
+                    self.assertNotIn("connect the drive", err)
+            finally:
+                os.remove(file_dir)
+                os.makedirs(file_dir)
 
 
 class RejectsRunTests(RejectsCase):
@@ -1992,9 +1989,7 @@ class RejectsRunTests(RejectsCase):
         for step in ("catalogs", "inventory", "hash"):
             self.assertEqual(self.run_cli(step)[0], 0)
         self.assertEqual(self.go()[0], 0)
-        list_path = os.path.join(self.out_dir(), "reject-removal-list.csv")
-        with open(list_path, "rb") as handle:
-            approved = hashlib.sha256(handle.read()).hexdigest()
+        list_path, approved = self.approved_list()
         self.assertEqual(self.run_cli("report")[0], 0)
         self.assertEqual(len(self.table("03_safe_candidates.csv")), 1)
         hidden = os.path.join(self.cats, "hidden")
@@ -2013,7 +2008,7 @@ class RejectsRunTests(RejectsCase):
                       [r["item"] for r in self.table("11_not_read.csv")])
         code, err = self.run_cli(
             "stage", list_path, "--approved-sha256", approved, "--apply",
-            scandir=unlistable, volume_of=lambda p: self.volumes.get(p, "z:"),
+            scandir=unlistable, **self.vol(),
         )
         self.assertEqual(code, 4, err)
         self.assertIn("make every folder of the catalog root readable", err)

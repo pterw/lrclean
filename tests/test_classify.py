@@ -331,19 +331,13 @@ class CoverageTests(unittest.TestCase):
             self.assertEqual(list(zip(cov.kinds, cov.limiting)),
                              [("folder_unlisted", f"{unlisted_dir} (could not be listed)")])
         with self.subTest("stale catalog under gone or non-directory root does not duplicate catalog_changed"):
-            stale_gone = SHOOT
-            cov_gone = classify.coverage(
-                scene.conn, catalog_roots=[CAT], excluded_catalogs=[],
-                stale_catalogs=[stale_gone], gone_roots=[CAT],
-            )
-            self.assertEqual(list(zip(cov_gone.kinds, cov_gone.limiting)),
-                             [("root_not_connected_now", f"{CAT} (not connected now)")])
-            cov_nondir = classify.coverage(
-                scene.conn, catalog_roots=[CAT], excluded_catalogs=[],
-                stale_catalogs=[stale_gone], non_dir_roots=[CAT],
-            )
-            self.assertEqual(list(zip(cov_nondir.kinds, cov_nondir.limiting)),
-                             [("root_not_a_directory", f"{CAT} (not a folder)")])
+            for kw_name, kind, label in (("gone_roots", "root_not_connected_now", "not connected now"),
+                                         ("non_dir_roots", "root_not_a_directory", "not a folder")):
+                cov = classify.coverage(
+                    scene.conn, catalog_roots=[CAT], excluded_catalogs=[],
+                    stale_catalogs=[SHOOT], **{kw_name: [CAT]},
+                )
+                self.assertEqual(list(zip(cov.kinds, cov.limiting)), [(kind, f"{CAT} ({label})")])
 
     def test_rule5_unseen_catalogs_limit_unless_the_owner_excluded_them(self):
         scene = Scene()

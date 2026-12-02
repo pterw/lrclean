@@ -516,7 +516,7 @@ class FreshnessTest(unittest.TestCase):
                     f"catalog coverage is incomplete ({stale_dir} (not connected now)): "
                     "connect the drive of the catalog root, then run catalogs again",
                 )
-                # PR#55 Codex P1: a connected changed catalog must keep its freshness refusal when another root is gone.
+                # Rule 34: a connected changed catalog keeps its freshness refusal when another root is gone.
                 both = Coverage(
                     False,
                     [f"{other_cat} (changed since its snapshot)", f"{stale_dir} (not connected now)"],
@@ -562,45 +562,45 @@ class FreshnessTest(unittest.TestCase):
     def test_rule34_incomplete_coverage_is_exit_4_at_stage_and_at_purge(self):
         cases = {
             "root_not_connected_now": (
-                "root R (not connected now)",
+                ["root R (not connected now)"],
+                ("root_not_connected_now",),
                 "catalog coverage is incomplete (root R (not connected now)): connect the drive of the catalog root, then run catalogs again",
             ),
             "root_not_a_directory": (
-                "C:/cats-file (not a folder)",
+                ["C:/cats-file (not a folder)"],
+                ("root_not_a_directory",),
                 "catalog coverage is incomplete (C:/cats-file (not a folder)): restore the catalog root folder or update catalog_roots, then run catalogs again",
             ),
             "catalog_unreadable": (
-                "C:/cats/bad.lrcat",
+                ["C:/cats/bad.lrcat"],
+                ("catalog_unreadable",),
                 "catalog coverage is incomplete (C:/cats/bad.lrcat): run catalogs again once the catalog can be read, or add it to excluded_catalogs",
             ),
             "folder_unlisted": (
-                "C:/cats/sub (could not be listed)",
+                ["C:/cats/sub (could not be listed)"],
+                ("folder_unlisted",),
                 "catalog coverage is incomplete (C:/cats/sub (could not be listed)): make every folder of the catalog root readable, then run catalogs again",
             ),
             "removed_root_catalog_changed": (
-                "C:/old/a.lrcat (changed since its snapshot)",
+                ["C:/old/a.lrcat (changed since its snapshot)"],
+                ("removed_root_catalog_changed",),
                 "catalog coverage is incomplete (C:/old/a.lrcat (changed since its snapshot)): restore the catalog, re-add its root to catalog_roots and run catalogs again, or add it to excluded_catalogs",
             ),
+            "mixed": (
+                ["C:/cats/bad.lrcat", "root R (not connected now)"],
+                ("catalog_unreadable", "root_not_connected_now"),
+                "catalog coverage is incomplete (C:/cats/bad.lrcat; root R (not connected now)): "
+                "run catalogs again once the catalog can be read, or add it to excluded_catalogs; "
+                "connect the drive of the catalog root, then run catalogs again",
+            ),
         }
-        for kind, (limit, want_full) in cases.items():
-            cov = Coverage(False, [limit], (kind,))
+        for name, (limits, kinds, want_full) in cases.items():
+            cov = Coverage(False, limits, kinds)
             for op in ("stage", "purge"):
-                with self.subTest(op=op, kind=kind):
+                with self.subTest(op=op, kind=name):
                     refusal = self.fx.refusal(op, coverage=cov)
                     self.assertEqual(refusal.code, 4)
                     self.assertEqual(refusal.message, want_full)
-        mixed = Coverage(False, ["C:/cats/bad.lrcat", "root R (not connected now)"],
-                         ("catalog_unreadable", "root_not_connected_now"))
-        want_mixed = (
-            "catalog coverage is incomplete (C:/cats/bad.lrcat; root R (not connected now)): "
-            "run catalogs again once the catalog can be read, or add it to excluded_catalogs; "
-            "connect the drive of the catalog root, then run catalogs again"
-        )
-        for op in ("stage", "purge"):
-            with self.subTest(op=op, kind="mixed"):
-                refusal = self.fx.refusal(op, coverage=mixed)
-                self.assertEqual(refusal.code, 4)
-                self.assertEqual(refusal.message, want_mixed)
 
     def test_rule34_stored_roles_that_match_now_are_fresh(self):
         fx = self.fx
