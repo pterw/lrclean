@@ -5,7 +5,7 @@ import re
 import stat as stat_module
 from typing import NamedTuple
 
-from lrclean import backup_plan, catalogs, mover_list, paths, store
+from lrclean import backup_plan, catalogs, classify, mover_list, paths, store
 
 _SCAN_LINE = re.compile(r"^- (\w+) scan (\d+) of ", re.MULTILINE)
 _LIST_LINE = re.compile(r"^## Removal list\r?\n\r?\n- SHA-256: ([0-9a-f]{64})\r?$", re.MULTILINE)
@@ -138,7 +138,7 @@ def _summary_text(ctx, listing) -> str | None:
         return None
 
 
-def _freshness(cfg: dict, ctx, conn, cats, stale, list_sha256, listing) -> str:
+def _freshness(cfg: dict, ctx, conn, cats, stale, list_sha256, listing, excluded, coverage) -> str:
     text = _summary_text(ctx, listing)
     named = None if text is None else {(kind, int(number)) for kind, number in _SCAN_LINE.findall(text)}
     listed = _LIST_LINE.search(text or "")
@@ -146,17 +146,36 @@ def _freshness(cfg: dict, ctx, conn, cats, stale, list_sha256, listing) -> str:
     live, old = cfg.get("live_catalog"), cfg.get("old_states") or []
     changed = next((c["source_path"] for c in cats
                     if c["role"] != catalogs.role_of(c["source_path"], live, old)), "")
+    active_stale = [s for s in stale if paths.norm(s) not in excluded]
+    gone, non_dir = classify.absent_catalog_roots(cfg.get("catalog_roots") or [], stat=ctx.seams.stat)
+    causes = classify.stale_causes(
+        conn, active_stale, catalog_roots=cfg.get("catalog_roots") or [],
+        gone_roots=gone, non_dir_roots=non_dir,
+    )
+    cov_kinds = frozenset(coverage.kinds)
+    stale_fresh = [
+        s for s in active_stale
+        if coverage.complete
+        or causes[paths.norm(s)] not in classify.DELEGATED_STALE_KINDS
+        or causes[paths.norm(s)] not in cov_kinds
+    ]
     problems = [
         ("there is no catalogs scan", not latest),
         (f"out/{listing.summary} is missing or unreadable", named is None),
         ("the scans the summary names are not the latest catalogs scans", named != latest),
         (f"the summary does not name the SHA-256 of this list, so the list is not the one {listing.command} wrote",
          not (list_sha256 and listed and listed.group(1) == list_sha256)),
-        (f"a catalog changed since its snapshot: {stale[0] if stale else ''}", bool(stale)),
-        (f"the role of {changed} is not the one stored", bool(changed)),
+        (f"a catalog changed since its snapshot: {stale_fresh[0] if stale_fresh else ''}", bool(stale_fresh)),
     ]
     found = next((text for text, bad in problems if bad), "")
-    return f"{_RERUN.format(command=listing.command)} ({found})" if found else ""
+    if found:
+        return f"{_RERUN.format(command=listing.command)} ({found})"
+    unmatched = catalogs.unmatched_entry(live, old, [c["source_path"] for c in cats])
+    if unmatched:
+        return f"{unmatched}; the list must not be acted on, then run {listing.command} again"
+    if changed:
+        return f"{_RERUN.format(command=listing.command)} (the role of {changed} is not the one stored)"
+    return ""
 
 
 def gather(op: str, *, cfg: dict, ctx, conn, processes, stale, coverage, sources, list_sha256,
@@ -164,12 +183,12 @@ def gather(op: str, *, cfg: dict, ctx, conn, processes, stale, coverage, sources
     """Read the facts of rules 33 and 34; `purge` does not read the freshness evidence (rule 33) and gets None."""
     cats = _latest_catalogs(conn)
     stat = ctx.seams.stat
-    fresh = "" if op == "purge" else _freshness(cfg, ctx, conn, cats, stale, list_sha256, listing)
     excluded = {paths.norm(p) for p in cfg.get("excluded_catalogs") or []}
+    fresh = "" if op == "purge" else _freshness(cfg, ctx, conn, cats, stale, list_sha256, listing, excluded, coverage)
     limits = "; ".join(coverage.limiting) or "unknown"
     return RunFacts(
         _config_problem(cfg, ctx.base, stat, sources), _lightroom(processes), _lock(cats, stat, excluded), fresh,
-        "" if coverage.complete else f"run catalogs again: catalog coverage is incomplete ({limits})")
+        "" if coverage.complete else f"catalog coverage is incomplete ({limits}): {classify.cure(coverage)}")
 
 
 def _refusal(code: int, message: str) -> Refusal | None:

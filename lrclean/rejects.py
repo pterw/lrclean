@@ -12,7 +12,7 @@ from collections.abc import Collection, Mapping
 from types import MappingProxyType
 from typing import NamedTuple
 
-from lrclean import paths, reject_archive, reject_twin, store
+from lrclean import classify, paths, reject_archive, reject_twin, store
 
 VERDICTS = ("on_list", "coverage_incomplete", "kept_in_live", "kept", "kept_for_work", "missing",
             "placeholder", "outside_backup", "changed_since_backup", "no_archive_copy")
@@ -197,20 +197,29 @@ def sidecars_of(views, path_norm: str, indexes=None, *,
     return out
 
 
+_LIVE_STALE = {
+    "root_not_connected_now": f"the live catalog's root is not connected: {classify.CURES['root_not_connected_now']}",
+    "root_not_a_directory": f"the live catalog's root is not a folder: {classify.CURES['root_not_a_directory']}",
+    "removed_root_catalog_changed": "the live catalog changed under a removed root: restore the catalog, re-add its root to catalog_roots and run catalogs again",
+}
+
+
 def check_fresh(views, *, live_catalog: str | None, stale: Collection[str],
-                expected_roles: Mapping[str, str]) -> None:
-    live_norm = paths.norm(live_catalog) if live_catalog else None
-    live = next((v for v in views if paths.norm(v.source) == live_norm), None) if live_norm else None
+                expected_roles: Mapping[str, str], live_stale_kind: str = "catalog_changed") -> None:
+    if live_catalog is None:
+        raise StaleFlags("live_catalog is not set in work/config.json: set live_catalog to the working catalog, then run catalogs again")
+    live_norm = paths.norm(live_catalog)
+    live = next((v for v in views if paths.norm(v.source) == live_norm), None)
     if live is None:
         raise StaleFlags("run catalogs again: the live catalog is not in the latest scan")
     if live.status != "ok":
-        raise StaleFlags(f"run catalogs again: the live catalog was read as {live.status}")
+        raise StaleFlags(f"the live catalog was read as {live.status}: run catalogs again once Lightroom can open it whole")
     if paths.norm(live.source) in {paths.norm(s) for s in stale}:
-        raise StaleFlags("run catalogs again: the live catalog changed since its scan")
+        raise StaleFlags(_LIVE_STALE.get(live_stale_kind, "run catalogs again: the live catalog changed since its scan"))
     if not live.picks:
-        raise StaleFlags("run catalogs again: the live catalog has no image rows")
+        raise StaleFlags("the live catalog has no image rows: check that live_catalog names the working catalog, then run catalogs again")
     if all(pick is None for picks in live.picks.values() for pick in picks):
-        raise StaleFlags("run catalogs again: every pick of the live catalog is empty")
+        raise StaleFlags("every pick of the live catalog is empty: set the flags in Lightroom, then run catalogs again")
     for view in views:
         if view.role != expected_roles.get(paths.norm(view.source)):
             raise StaleFlags(f"run catalogs again: the role of {view.source} changed")

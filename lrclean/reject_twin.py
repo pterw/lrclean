@@ -10,14 +10,15 @@ import os
 from collections.abc import Mapping, Sequence
 from typing import NamedTuple
 
-from lrclean import paths, store
+from lrclean import inventory, paths, store
 
 _COUNTING_ROWS = (
     'SELECT p.path_norm, p.path_orig, p.size, p.mtime_ns, p.file_index, '
     'f.volume AS hash_volume, p.volume, h.size AS h_size, h.mtime_ns AS h_mtime_ns, '
     'h.file_index AS h_file_index, h.full '
     'FROM "file" p JOIN "file" f ON f.path_norm = p.path_norm '
-    'JOIN "hash" h ON h.file_id = f.id WHERE p.scan_id = ?'
+    'JOIN "hash" h ON h.file_id = f.id WHERE p.scan_id = ? '
+    'AND p.ext NOT IN (?, ?, ?)'
 )
 
 
@@ -39,7 +40,7 @@ EMPTY = HashIndex({}, {})
 
 
 def _counted(conn, scan_id: int):
-    for row in conn.execute(_COUNTING_ROWS, (scan_id,)):
+    for row in conn.execute(_COUNTING_ROWS, (scan_id, "lrdata", inventory.UNREADABLE, inventory.LINK)):
         mine = (row["size"], row["mtime_ns"], row["file_index"])
         valid = (row["h_size"], row["h_mtime_ns"], row["h_file_index"]) == mine
         if row["full"] and valid and row["hash_volume"] == row["volume"]:

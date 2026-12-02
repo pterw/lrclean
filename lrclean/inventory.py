@@ -9,6 +9,7 @@ from lrclean import paths, store
 
 KEPT_EXTS = paths.PHOTO_EXTS | paths.SIDECAR_EXTS
 UNREADABLE = "<unreadable>"
+LINK = "<link>"
 LRDATA = ".lrdata"
 STORAGE_NAME = "mobile downloads.lrdata"
 CACHE_SUFFIX = "previews.lrdata"
@@ -127,6 +128,8 @@ def _walk(ctx, folder, container, inventory):
     for entry in entries:
         path = os.path.join(folder, entry.name)
         if entry.is_symlink() or entry.is_junction():
+            if inventory and paths.norm(path) not in ctx.pruned:
+                _row(ctx, path, LINK, 0, 0, 0, container, 0, 0)
             continue
         if entry.is_dir(follow_symlinks=False):
             if paths.norm(path) not in ctx.pruned:

@@ -122,10 +122,16 @@ Each rule gets one test that names it.
    `stat`, open and listing of a stored path goes through that one helper.
 5. **Catalog coverage.** Reference status is unknown, not "unreferenced", while any of these holds: a catalog is
    `unreadable` or `partial` and the owner has not excluded it by path; a configured catalog root was never
-   scanned, is not connected, or had a folder that could not be listed; a catalog's source has changed since its
+   scanned, is not connected, is not a folder, or had a folder that could not be listed; a catalog's source has changed since its
    snapshot; a catalog is found in a catalog root when the report is written that the catalogs scan did not
    store, or a folder of a catalog root cannot be listed then. While one holds, no file is a safe candidate: the same rows are reported in section 4 as "not
-   recorded by the catalogs that could be read; coverage incomplete", with the cause named. An `empty` catalog
+   recorded by the catalogs that could be read; coverage incomplete", with the cause named. A refusal for
+   incomplete coverage names, for each cause, a cure that can work for it. Connect the drive of a root that is not
+   connected, restore a catalog root folder that is not a folder (or update `catalog_roots`), add a catalog that
+   cannot be read to `excluded_catalogs`, make a folder that cannot be listed
+   readable, restore or re-add a removed root's changed catalog, or run `catalogs` again. `excluded_catalogs`
+   excludes catalog files only and never clears an unlistable folder (use `exclude` for folders intentionally
+   skipped during walks). An `empty` catalog
    (no tables) does not count against coverage. A `partial` catalog still adds the records it yielded.
 6. **Catalog snapshots.** A catalog is copied with its `-wal` and `-shm` into its own folder under
    `work/catalogs/`, named from the source path so that catalogs sharing a file name never collide. The
@@ -181,7 +187,8 @@ Each rule gets one test that names it.
 14. **Own folder.** The tool's folder is pruned before the walk descends into it, so two runs find the same
     original catalogs and never a snapshot.
 15. **Read-only.** A listing of path, size and time under every walked root is equal before and after a run.
-    Links and junctions are not followed.
+    Links and junctions are not followed. The files scan records each one it does not enter (when it inventories
+    that folder) as a row that no verdict reads, and the scan stays complete; section 11 names it.
 
 ### Report sections
 
@@ -215,11 +222,13 @@ Each rule gets one test that names it.
    count toward reclaimable space.
 10. **Loose photos.** Raw and camera JPEG files on a library root outside the photo root. Application, program
     and repository folders are counted, not listed.
-11. **Not read.** Placeholders, unreadable folders, partial or unconnected roots, catalogs that limit coverage.
+11. **Not read.** Placeholders, unreadable folders, links and junctions not followed, partial or unconnected roots, catalogs that limit coverage.
 
 Every section states its totals and what it could not see. The summary opens with coverage: which roots and
 catalogs the run could and could not read. It says when it was written (`Generated:`) and names the scans it
-rests on: kind, id, root, status and finished time. A refused report changes nothing in `out/`; when an older
+rests on: kind, id, root, status and finished time. These are every latest `catalogs` scan, also of a root no
+longer in `catalog_roots`, whose catalogs still decide (RC-21), and the latest `files` scan of each configured
+library and backup root. A refused report changes nothing in `out/`; when an older
 report is there, the refusal says that it is older than the latest scans and must not be acted on.
 
 ### Verification
@@ -320,7 +329,9 @@ Each rule gets one test that names it.
     a `dest` that, with links resolved (a junction or a symbolic link followed in the part of the path that
     exists, the `dest` itself included), is not inside its archive root or is inside a library root, both also
     with links resolved: the copy would be written where the link leads, and an existing `dest` that is a link
-    would have its modification time set on the file the link leads to.
+    would have its modification time set on the file the link leads to. A `dest` that, so resolved, is its archive
+    root itself (a junction inside the root that leads back to it) is refused too: a copy is a file below the root,
+    never the root.
 17. **Sources are read-only.** A source is opened for reading and nothing under a library root is created,
     changed, renamed or removed. The before-and-after listing of rule 15 holds for a backup run under the photo
     root; outside it, see Verification. This holds through links present when the manifest is checked: a
@@ -457,13 +468,19 @@ role. No configuration key is added.
     catalog-relative form counts for keeping, develop work and picks, because a moved catalog's relative form can
     point at another file. The tool does not ask who set a flag: the owner, Lightroom's own tools, or the model when
     the owner asks for it (R16).
-25. **Fresh flags.** `rejects` refuses with exit 4 ("run catalogs again") when no latest `catalogs` scan holds the
+25. **Fresh flags.** `rejects` refuses with exit 4, naming a cure that can work for the cause (most often "run catalogs again"), when no latest `catalogs` scan holds the
     live catalog (by `live_catalog`), its status is not `ok`, its source has changed since its snapshot (size,
     time, `-wal` size, a new `.lock`), it has no `image` row, every pick of it is empty, or the role stored for any
     catalog in the latest scans differs from the one `live_catalog` and `old_states` give now. A flag set after the
-    last `catalogs` run is never read as "not rejected". A refusal changes nothing in `out/` and says that any
+    last `catalogs` run is never read as "not rejected". When the live catalog appears changed only because its root
+    is disconnected, replaced by a file, or removed from `catalog_roots`, the refusal names the matching cure (connect
+    the drive, restore the folder or update `catalog_roots`, or restore and re-add the root) instead of `"run
+    catalogs again"`. A refusal changes nothing in `out/` and says that any
     reject report and removal list there are older than the latest scans and must not be acted on. A shoot
-    catalog whose source changed since its snapshot is covered by rule 5: coverage is incomplete.
+    catalog whose source changed since its snapshot is covered by rule 5: coverage is incomplete. It also refuses
+    with exit 4, naming the entry, a `live_catalog` or `old_states` entry that matches no catalog of the latest
+    `catalogs` scans (paths compared as in rule 3, as roles are); the message says to remove the entry of a catalog
+    deleted on purpose. `copies`, `report` and `stage` (rule 34) refuse it the same way.
 26. **Kept (R13, R17).** A reject is kept while a catalog with status `ok` or `partial`, not in `excluded_catalogs`
     and not in `old_states`, keeps it (rule 24, paths compared as in rule 3). It is also kept, as work (R18), while
     any catalog read with status `ok` or `partial` and not in `excluded_catalogs`, whatever its role and the
@@ -731,10 +748,13 @@ to 27, 29 and 30) are not repeated here; B2 checks their result again but does n
     replaces the list, so a run that stopped half way leaves none) and the scans it names (kind, id) to be exactly
     the latest `catalogs` scans now; the summary's last section, `## Removal list`, to name in its one line `-
     SHA-256: <64 lower-case hex>` the SHA-256 of the list `stage` read (the reject check writes the SHA-256 of the
-    list's bytes as written); no catalog source to have changed since its snapshot (size, time, `-wal` size, a new
-    `.lock`); the roles stored for the catalogs to be the ones `live_catalog` and `old_states` give now; and catalog
-    coverage to be complete (rule 5, built as `rejects` builds it). Any failure is exit 4 ("run catalogs and rejects
-    again"), except a new `.lock`, which rule 33 refuses first with exit 3; it says that the list is older than the
+    list's bytes as written); no unexcluded catalog source to have changed since its snapshot (size, time, `-wal`
+    size, a new `.lock`); the roles stored for the catalogs to be the ones `live_catalog` and `old_states` give now; every
+    `live_catalog` and `old_states` entry to match a catalog of those scans; and catalog
+    coverage to be complete (rule 5, built as `rejects` builds it). When coverage is incomplete only from a removed,
+    disconnected, or non-directory catalog root (and no list, summary, role, or connected-root catalog check failed),
+    `stage` delegates to the rule 5 refusal and its matching cure; otherwise a freshness failure is exit 4 ("run
+    catalogs and rejects again" or "run catalogs and copies again", or for an unmatched role entry naming the entry), except a new `.lock`, which rule 33 refuses first with exit 3; it says that the list is older than the
     latest scans and must not be acted on. The decision of the reject check is not made again: the same scans give
     the same decision, and any scan that differs is a stale run. `purge` makes the coverage test of this rule and
     not the others (rule 33). For `out/copy-removal-list.csv` the summary is `out/copies-summary.md` (rule 52).
@@ -1116,7 +1136,7 @@ rule it could not reuse.
     does. The summary is written last and removed first (rule 34), so a run that stopped half way leaves none.
     `copies` writes `.tmp` files and replaces them as `write_outputs` does. Not rule 30: the reject check's
     `rejects.csv`, verdicts and sidecar columns have no counterpart here.
-50. **Refusals and exit codes of `copies`.** Exit 4 ("run catalogs again"), with nothing in `out/` changed and the
+50. **Refusals and exit codes of `copies`.** Exit 4 (naming a cure that can work for the cause, rule 5), with nothing in `out/` changed and the
     message of rule 25 about older lists, naming `out/copies-summary.md`, when rule 25 holds (no fresh live
     catalog, a changed source, a changed role) or when catalog coverage is incomplete (rule 5, built as `rejects`
     builds it), because no copy can be called unrecorded then. Exit 2 when `archive_roots` names fewer than two

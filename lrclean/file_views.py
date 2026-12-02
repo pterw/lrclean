@@ -8,7 +8,7 @@ import re
 from collections import defaultdict
 from collections.abc import Collection
 
-from lrclean import classify, paths, store
+from lrclean import classify, inventory, paths, store
 
 APP_FOLDER_NAMES = frozenset({"program files", "program files (x86)", "programdata",
                               "appdata", "windows", "node_modules", ".git", "site-packages"})
@@ -106,7 +106,8 @@ def container_rows(conn, *, library_roots: list[str], coverage_complete: bool) -
     marks = ",".join("?" * len(ids))
     counts = {r[0]: r[1] for r in conn.execute(
         f'SELECT container, COUNT(*) FROM "file" WHERE scan_id IN ({marks}) AND container != \'\' '
-        "AND ext NOT IN ('lrdata', '<unreadable>') GROUP BY container", ids)}
+        'AND ext NOT IN (?, ?, ?) GROUP BY container',
+        [*ids, "lrdata", inventory.UNREADABLE, inventory.LINK])}
     by_parent = _catalogs_by_parent(conn)
     rows = []
     for f in conn.execute(f'SELECT * FROM "file" WHERE scan_id IN ({marks}) AND ext = \'lrdata\'', ids):
@@ -158,9 +159,7 @@ def loose_rows(conn, *, library_roots: list[str], photo_root: str) -> list[dict]
 
 
 def not_read_rows(conn, *, library_roots: list[str], backup_roots: list[str],
-                  catalog_roots: list[str], excluded_catalogs: list[str],
-                  stale_catalogs: Collection[str] = (),
-                  unseen_catalogs: Collection[str]) -> list[dict]:
+                  coverage: classify.Coverage) -> list[dict]:
     rows = []
 
     def add(kind, item, detail, how):
@@ -178,19 +177,23 @@ def not_read_rows(conn, *, library_roots: list[str], backup_roots: list[str],
             add("not_scanned_root", s.root, "not scanned", "no files scan exists for this backup root")
     if scan_ids:
         sql = ('SELECT path_orig, ext, placeholder FROM "file" WHERE scan_id IN '
-               f'({",".join("?" * len(scan_ids))}) AND (placeholder = 1 OR ext = \'<unreadable>\')')
-        for f in conn.execute(sql, scan_ids):
-            if f["ext"] == "<unreadable>":
+               f'({",".join("?" * len(scan_ids))}) AND (placeholder = 1 OR ext IN (?, ?))')
+        for f in conn.execute(sql, [*scan_ids, inventory.UNREADABLE, inventory.LINK]):
+            if f["ext"] == inventory.UNREADABLE:
                 add("unreadable_folder", f["path_orig"], "folder could not be read",
                     "the scan marked this folder unreadable")
+            elif f["ext"] == inventory.LINK:
+                add("link_not_followed", f["path_orig"], "link or junction not followed",
+                    "the scan does not enter links or junctions")
             else:
                 add("placeholder", f["path_orig"], "content not read",
                     "a cloud placeholder; the scan never read it")
-    cov = classify.coverage(conn, catalog_roots=catalog_roots, excluded_catalogs=excluded_catalogs,
-                            stale_catalogs=stale_catalogs, unseen_catalogs=unseen_catalogs)
-    for cause in cov.limiting:
-        if cause.endswith("(appeared since the catalogs scan)"):
+    kinds = coverage.kinds if len(coverage.kinds) == len(coverage.limiting) else ("",) * len(coverage.limiting)
+    for cause, kind in zip(coverage.limiting, kinds):
+        if kind == "catalog_appeared":
             add("limiting_catalog", cause, "", "found in a catalog root now; not stored by the catalogs scan")
+        elif kind == "folder_unlisted":
+            add("limiting_catalog", cause, "", "this folder under a catalog root could not be listed")
         else:
             add("limiting_catalog", cause, "", "this catalog or catalog root limits coverage")
     return sorted(rows, key=lambda r: (r["kind"], r["item"], r["detail"]))

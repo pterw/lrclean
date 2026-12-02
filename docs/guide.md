@@ -49,7 +49,10 @@ scanned, staged from or backed up. Make it outside the photo folders.
 | `exclude` | Folders skipped during walks. An unreadable path makes its root's scan `partial`: add the unreadable subfolder (for a file, the folder that holds it) here and run `inventory` again. Excluding a root does not help; `inventory` says what to do instead. |
 | `group_depth` | How many folder levels under `photo_root` make one group (a year folder) in the report |
 
-A catalog's role is always given here, never guessed from its name or folder.
+A catalog's role is always given here, never guessed from its name or folder. An entry of `live_catalog` or
+`old_states` that matches no catalog in the latest stored `catalogs` scans (including a previously configured root)
+stops `report`, `rejects`, `copies` and `stage` with exit 4, naming it: correct it, or remove it if you deleted that
+catalog on purpose.
 
 The first nine keys (all but `archive_roots`) are required by every command. `archive_roots` is read only by
 `backup-plan`, `backup-run`, `backup-verify`, `rejects`, `copies`, `stage` and `purge`; add it before `backup-plan`.
@@ -210,9 +213,21 @@ the full text.
   `rejects`), then `purge` again.
 - **Exit 4, "run catalogs again"**: a catalog changed since its snapshot (you opened Lightroom). Run `catalogs`,
   and `rejects` if the message asks.
+- **Exit 4, "catalog coverage is incomplete"**: the message names each cause and its cure. Connect the drive,
+  restore a catalog root folder (or update `catalog_roots`), make an unlistable folder readable, restore or re-add a
+  removed root's changed catalog, add a catalog that cannot be read to `excluded_catalogs`, or run `catalogs` again,
+  as it says (`stage` delegates removed, disconnected and non-folder root changes here too; `purge` checks coverage
+  only).
+- **Exit 4, unset or unusable `live_catalog`**: `rejects` and `copies` stop when `live_catalog` is not set in
+  `work/config.json`, was read as `empty`, `partial` or `unreadable`, holds no image rows, has no flags set, or sits
+  under a disconnected, non-folder or removed root. Follow the message: set `live_catalog` to the working catalog,
+  open it whole in Lightroom, set flags in Lightroom, connect the drive or restore its root folder, then run `catalogs`
+  again.
 - **A row held at `stage` or `purge`**: the file, a sidecar, an archive copy or the twin changed, is gone or could
   not be read (`read_error`: another program holds it, a bad sector, a drive removed during the read). The row stays
-  where it is and the other rows go on; read the named file and reason.
+  where it is and the other rows go on; read the named file and reason. The line under a held row names that file;
+  for a `purge` row held on a file in staging (`family_incomplete`, for example) it is the staged path, while the row
+  keeps its original path as its name.
 - **A photo you expected on the list is kept**: `out/rejects.csv` says which catalog keeps it and why. Develop
   settings changed in Lightroom (even by opening a photo in Develop) can end a twin's match.
 

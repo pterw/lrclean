@@ -207,6 +207,17 @@ class CheckManifestTest(unittest.TestCase):
             self._file_link(file_link, target)
             self.assertNotEqual(norm(file_link), norm(target))
             self._check([self._row(file_link)])
+        with self.subTest("dest is a junction to its own archive root"):
+            jroot = os.path.join(self.arc, "jroot")
+            self._junction(jroot, self.arc)
+            self.assertTrue(backup_plan.is_inside(jroot, self.arc, below_only=True))
+            self.assertNotEqual(norm(jroot), norm(self.arc))
+            self.assertEqual(norm(os.path.realpath(jroot)), norm(os.path.realpath(self.arc)))
+            before = sorted(os.listdir(self.arc))
+            with self.assertRaises(ManifestError) as caught:
+                self._check([self._row(jroot)])
+            self.assertIn(jroot, str(caught.exception))
+            self.assertEqual(sorted(os.listdir(self.arc)), before)
 
     def test_rule16_free_space_boundary_equal_passes_one_above_raises(self):
         rows = [
@@ -658,6 +669,16 @@ class CopyRowTest(unittest.TestCase):
             self.assertEqual(os.stat(other).st_mtime_ns, later)
             self.assertIn(row.dest, err.getvalue())
             self.assertIn("other hard links", err.getvalue())
+        with self.subTest("a hard-linked dest whose time already equals the source's stays silent"):
+            os.utime(other, ns=(row.mtime_ns, row.mtime_ns))
+            self.assertEqual(os.stat(row.dest).st_nlink, 2)
+            self.assertEqual(os.stat(row.dest).st_mtime_ns, row.mtime_ns)
+            self.assertNotEqual(norm(other), norm(row.dest))
+            unused = mock.Mock()
+            with mock.patch("sys.stderr", io.StringIO()) as err:
+                self.assertEqual(copy_row(row, utime=unused)[0], "already_there")
+            self.assertEqual(err.getvalue(), "")
+            unused.assert_not_called()
 
     def test_b15_a_tick_follows_every_block_read_and_brackets_the_fsync(self):
         row = self._row(bytes(range(256)) * (3 * MIB // 256), dest_data=bytes(3 * MIB))

@@ -7,6 +7,7 @@ import os
 import shutil
 import sqlite3
 import subprocess
+from collections.abc import Iterable
 from typing import NamedTuple
 
 from lrclean import paths, store
@@ -313,6 +314,19 @@ def role_of(source: str, live_catalog: str | None, old_states: list[str]) -> str
     if live_catalog and here == paths.norm(live_catalog):
         return "live"
     return "old_state" if here in {paths.norm(p) for p in old_states} else "shoot"
+
+
+def unmatched_entry(live_catalog: str | None, old_states: list[str], sources: Iterable[str]) -> str:
+    stored = {paths.norm(s) for s in sources}
+    named = ([("live_catalog", live_catalog)] if live_catalog is not None else []) + [
+        ("old_states", entry) for entry in old_states
+    ]
+    found = next(((key, entry) for key, entry in named if paths.norm(entry) not in stored), None)
+    if found is None:
+        return ""
+    key, entry = found
+    return (f"{key} names {entry}, which matches no catalog of the latest catalogs scans: "
+            "correct it and run catalogs again, or remove it if that catalog was deleted on purpose")
 
 
 def _store_catalog(conn, scan_id, source, role, processes, work_dir, stat=os.stat) -> int:

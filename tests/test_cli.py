@@ -18,7 +18,7 @@ import unittest
 from unittest import mock
 
 import synth
-from lrclean import backup, backup_plan, backup_verify, catalogs, classify, cli, mover_files, mover_journal, mover_purge, store
+from lrclean import backup, backup_plan, backup_verify, catalogs, classify, cli, mover_files, mover_journal, mover_purge, paths, store
 from mover_world import BATCH, World
 
 NOW = "2026-01-01T00:00:00Z"
@@ -382,24 +382,49 @@ class MixedInventoryTests(CliCase):
         self.assertIn(self.backup, err)
         self.assertFalse(os.path.exists(self.out_dir()))
 
-    def test_report_lists_only_the_scans_of_configured_roots(self):
+    def test_report_lists_every_latest_catalogs_scan_and_only_the_files_scans_of_configured_roots(self):
         other = os.path.join(self.top, "other")
+        self.assertNotIn(other, (self.cats, self.lib, self.lib2, self.backup))
         self.fresh_inventory()
         conn = store.connect(os.path.join(self.base, "work", "lrclean.sqlite"))
         try:
-            for kind in ("files", "catalogs"):
-                store.finish_scan(conn, store.begin_scan(conn, other, kind, now=lambda: NOW),
-                                  "complete", now=lambda: NOW)
+            files_id = store.begin_scan(conn, other, "files", now=lambda: NOW)
+            store.finish_scan(conn, files_id, "complete", now=lambda: NOW)
+            old_cat_id = store.begin_scan(conn, other, "catalogs", now=lambda: "2026-01-01T00:00:00Z")
+            store.finish_scan(conn, old_cat_id, "partial", now=lambda: "2026-01-01T00:00:00Z")
+            new_cat_id = store.begin_scan(conn, other, "catalogs", now=lambda: "2026-01-02T00:00:00Z")
+            store.finish_scan(conn, new_cat_id, "complete", now=lambda: "2026-01-02T00:00:00Z")
         finally:
             conn.close()
+        self.assertEqual(len({files_id, old_cat_id, new_cat_id}), 3)
         self.assertEqual(self.run_cli("report"), (0, ""))
         text = pathlib.Path(self.out_dir(), "summary.md").read_text(encoding="utf-8")
-        listed = re.findall(r"^- (\w+) scan (\d+) of (.+?): ", text.split("## Scans")[1], re.M)
-        expected = {("catalogs", self.cats), ("files", self.lib), ("files", self.lib2),
-                    ("files", self.backup)}
-        ids = {(kind, root): str(scan_id) for scan_id, kind, root in
-               self.rows("SELECT id, kind, root FROM scan ORDER BY id")}
-        self.assertEqual(sorted(listed), sorted((k, ids[(k, r)], r) for k, r in expected))
+        listed = re.findall(r"^- (\w+) scan (\d+) of (.+?): (\w+), finished (\S+)$",
+                            text.split("## Scans")[1], re.M)
+        expected_roots = {("catalogs", self.cats), ("catalogs", other), ("files", self.lib),
+                          ("files", self.lib2), ("files", self.backup)}
+        latest = {(kind, root): (str(scan_id), status, finished)
+                  for scan_id, kind, root, status, finished in
+                  self.rows("SELECT id, kind, root, status, finished FROM scan ORDER BY id")}
+        self.assertEqual(
+            sorted(listed),
+            sorted((k, *latest[(k, r)][:1], r, *latest[(k, r)][1:]) for k, r in expected_roots),
+        )
+        self.assertNotIn(f"catalogs scan {old_cat_id} of {other}", text)
+        self.assertNotIn(f"files scan {files_id} of {other}", text)
+
+    def test_report_refuses_unmatched_role_entry_with_exit_four(self):
+        self.fresh_inventory()
+        bad = os.path.join(self.cats, "shoot-x.lrcat")
+        self.assertNotEqual(paths.norm(bad), paths.norm(self.catalog))
+        self.write_config({**self.config, "old_states": [bad]})
+        before_rows = self.rows("SELECT COUNT(*) FROM scan")[0][0]
+        code, err = self.run_cli("report")
+        self.assertEqual(code, 4)
+        self.assertIn("old_states", err)
+        self.assertIn(bad, err)
+        self.assertFalse(os.path.exists(self.out_dir()))
+        self.assertEqual(self.rows("SELECT COUNT(*) FROM scan")[0][0], before_rows)
 
     def test_report_does_not_refuse_a_root_never_scanned_or_not_connected(self):
         with self.subTest("a backup root never scanned"):
@@ -780,7 +805,7 @@ class WiringTests(CliCase):
                 items = [r["item"] for r in csv.DictReader(handle)]
             return safe, summary, items
 
-        sub = f"{os.path.join(self.cats, 'sub')} (appeared since the catalogs scan)"
+        sub = f"{os.path.join(self.cats, 'sub')} (could not be listed)"
         late_cause = f"{late} (appeared since the catalogs scan)"
         with self.subTest("no new catalog"):
             self.assertEqual(reported()[0], 1)
@@ -801,6 +826,31 @@ class WiringTests(CliCase):
             self.assertEqual(safe, 0)
             self.assertIn(f"- {sub}", summary)
             self.assertEqual(items, [sub])
+        with self.subTest("a catalog root not connected now"):
+            empty = os.path.join(self.top, "cats-empty")
+            self.assertNotEqual(paths.norm(empty), paths.norm(self.cats))
+            os.makedirs(empty)
+            self.write_config({**self.config, "catalog_roots": [self.cats, empty]})
+            for step in ("catalogs", "inventory", "hash"):
+                self.assertEqual(self.run_cli(step)[0], 0)
+            self.assertFalse(any(paths.norm(r[0]).startswith(paths.norm(empty) + "/")
+                                 for r in self.rows("SELECT source_path FROM catalog")))
+            safe, summary, items = reported()
+            self.assertEqual((safe, items), (1, []))
+            self.assertIn("## 11. Not read (11_not_read.csv)\n\nRows: 0\n", summary)
+            away = empty + "-away"
+            os.rename(empty, away)
+            try:
+                safe, summary, items = reported()
+                self.assertEqual(safe, 0)
+                self.assertIn(f"- {empty} (not connected now)", summary)
+                self.assertIn("## 11. Not read (11_not_read.csv)\n\nRows: 1\n", summary)
+                self.assertEqual(items, [f"{empty} (not connected now)"])
+            finally:
+                os.rename(away, empty)
+            safe, summary, items = reported()
+            self.assertEqual((safe, items), (1, []))
+            self.assertIn("## 11. Not read (11_not_read.csv)\n\nRows: 0\n", summary)
 
     def test_catalogs_prints_how_many_are_unreadable(self):
         synth.make_unreadable(os.path.join(self.cats, "bad.lrcat"))
@@ -1538,9 +1588,16 @@ class RejectsCase(CliCase):
             os.remove(path)
         synth.make_catalog(path, entries)
 
+    def vol(self):
+        return {"volume_of": lambda p: self.volumes.get(p, "z:")}
+
+    def approved_list(self):
+        list_path = os.path.join(self.out_dir(), "reject-removal-list.csv")
+        with open(list_path, "rb") as handle:
+            return list_path, hashlib.sha256(handle.read()).hexdigest()
+
     def go(self, **injected):
-        injected = {"volume_of": lambda p: self.volumes.get(p, "z:"), **injected}
-        return self.run_cli("rejects", **injected)
+        return self.run_cli("rejects", **{**self.vol(), **injected})
 
     def append(self, path, data):
         with open(path, "ab") as handle:
@@ -1656,6 +1713,39 @@ class RejectsRefusalTests(RejectsCase):
                 self.catalog_of(self.live, [(1, -1), (2, 0)])
                 if os.path.exists(self.live + ".lock"):
                     os.remove(self.live + ".lock")
+        # G5 (#22): unmatched live_catalog / old_states entries across rejects and copies.
+        typo = os.path.join(self.cats, "shoot-x.lrcat")
+        typo2 = os.path.join(self.cats, "shoot-y.lrcat")
+        trailing = self.catalog + " "
+        live_dot = self.live + "."
+        for entry in (typo, typo2, trailing, live_dot):
+            self.assertNotIn(paths.norm(entry), {paths.norm(self.live), paths.norm(self.catalog)})
+        unmatched_cases = {
+            "old_typo": (False, {"old_states": [typo]}, "old_states", typo),
+            "old_trailing_space": (False, {"old_states": [trailing]}, "old_states", trailing),
+            "live_typo": (False, {"live_catalog": live_dot}, "live_catalog", live_dot),
+            "old_second_unmatched": (True, {"old_states": [self.catalog, typo]}, "old_states", typo),
+            "old_two_unmatched": (False, {"old_states": [typo, typo2]}, "old_states", typo),
+            "both_unmatched": (False, {"live_catalog": live_dot, "old_states": [typo]}, "live_catalog", live_dot),
+        }
+        vol = {"volume_of": lambda p: self.volumes.get(p, "z:")}
+        for cmd in ("rejects", "copies"):
+            for name, (store_old, patch, want_key, want_entry) in unmatched_cases.items():
+                with self.subTest(cmd=cmd, case=name):
+                    base_cfg = {**self.config, "old_states": [self.catalog]} if store_old else self.config
+                    self.write_config(base_cfg)
+                    self.steps()
+                    self.assertEqual(self.run_cli("inventory")[0], 0)
+                    self.assertEqual(self.run_cli(cmd, **vol)[0], 0)
+                    before = self.snapshot()
+                    before_scans = self.rows("SELECT COUNT(*) FROM scan")[0][0]
+                    self.write_config({**base_cfg, **patch})
+                    code, err = self.run_cli(cmd, **vol)
+                    self.assertEqual((code, self.snapshot()), (4, before), err)
+                    self.assertEqual(self.rows("SELECT COUNT(*) FROM scan")[0][0], before_scans)
+                    self.assertIn("must not be acted on", err)
+                    self.assertIn(f"{want_key} names {want_entry}", err)
+                    self.write_config(self.config)
 
     def test_a_first_run_without_a_database_exits_four_and_leaves_no_row(self):
         before = self.snapshot()
@@ -1669,6 +1759,112 @@ class RejectsRefusalTests(RejectsCase):
             con.close()
         self.assertEqual(sum(counts), 0)
         self.assertNotIn("must not be acted on", err)
+
+    def test_rule34_removed_root_stale_catalog_stage_cure_and_exclusion_sequence(self):
+        vol = self.vol()
+        old_dir = os.path.join(self.top, "cats-old")
+        os.makedirs(old_dir)
+        old_cat = os.path.join(old_dir, "shoot-old.lrcat")
+        shutil.move(self.catalog, old_cat)
+        self.catalog_of(self.catalog, [(1, -1)])  # keep a second shoot catalog on self.cats
+        self.write_config({**self.config, "catalog_roots": [self.cats, old_dir]})
+        for step in ("catalogs", "inventory", "hash"):
+            self.assertEqual(self.run_cli(step)[0], 0)
+        self.assertEqual(self.go()[0], 0)
+        list_path, approved = self.approved_list()
+        # Remove old_dir from catalog_roots and modify old_cat.
+        self.write_config(self.config)
+        self.append(old_cat, b"x")
+        code, err = self.run_cli("stage", list_path, "--approved-sha256", approved, **vol)
+        self.assertEqual(code, 4, err)
+        self.assertIn("re-add its root to catalog_roots and run catalogs again, or add it to excluded_catalogs", err)
+        self.assertNotIn("run catalogs and rejects again", err)
+        # Follow the excluded_catalogs cure: rescan catalogs, regenerate rejects, reapprove, and stage --apply.
+        self.write_config({**self.config, "excluded_catalogs": [old_cat]})
+        self.steps()
+        self.assertEqual(self.go()[0], 0)
+        self.assertEqual(self.verdicts(), ["on_list"])
+        list_path, reapproved = self.approved_list()
+        source = os.path.join(self.lib, "shoot-a", "IMG_0001.ARW")
+        sha_photo = hashlib.sha256(b"a" * 100).hexdigest()
+        for n, arch in enumerate(self.arch, start=1):
+            backup_verify.write_verified(
+                os.path.join(self.out_dir(), f"backup-verified-{n}.csv"),
+                [backup_verify.Verified(source, os.path.join(arch, "shoot-a", "IMG_0001.ARW"),
+                                        100, sha_photo, "identical")],
+            )
+        def stage_stat(path):
+            st = os.stat(path)
+            norm = paths.norm(path)
+            dev = (10 if norm.startswith(paths.norm(self.arch[0]) + "/")
+                   else 20 if norm.startswith(paths.norm(self.arch[1]) + "/") else 1)
+            return types.SimpleNamespace(
+                st_mode=st.st_mode, st_size=st.st_size, st_mtime_ns=st.st_mtime_ns,
+                st_ino=st.st_ino, st_dev=dev, st_nlink=st.st_nlink,
+                st_file_attributes=getattr(st, "st_file_attributes", 0),
+            )
+
+        code, err = self.run_cli(
+            "stage", list_path, "--approved-sha256", reapproved, "--apply",
+            stat=stage_stat, **vol,
+        )
+        self.assertEqual((code, err), (0, ""), self.stdout)
+        self.assertFalse(os.path.exists(source))
+
+    def test_rule5_25_catalog_root_absent_or_non_directory_gives_matching_cure(self):
+        vol = self.vol()
+        live_dir = os.path.join(self.top, "cats-live")
+        file_dir = os.path.join(self.top, "cats-file")
+        os.makedirs(live_dir)
+        os.makedirs(file_dir)
+        live = os.path.join(live_dir, "live.lrcat")
+        shutil.move(self.live, live)
+        self.write_config({**self.config, "catalog_roots": [self.cats, live_dir, file_dir], "live_catalog": live})
+        for step in ("catalogs", "inventory", "hash"):
+            self.assertEqual(self.run_cli(step)[0], 0)
+        self.assertEqual(self.run_cli("rejects", **vol)[0], 0)
+        list_path, approved = self.approved_list()
+
+        with self.subTest("disconnected live root"):
+            away = live_dir + "-away"
+            os.rename(live_dir, away)
+            try:
+                for cmd_args in (["rejects"], ["copies"], ["stage", list_path, "--approved-sha256", approved]):
+                    code, err = self.run_cli(*cmd_args, **vol)
+                    self.assertEqual(code, 4, (cmd_args, err))
+                    self.assertIn("connect the drive of the catalog root, then run catalogs again", err)
+                    self.assertNotIn("changed since its scan", err)
+                    self.assertNotIn("a catalog changed since its snapshot", err)
+                with self.subTest("connected catalog changed alongside disconnected live root"):
+                    self.append(self.catalog, b"x")
+                    code, err = self.run_cli("stage", list_path, "--approved-sha256", approved, **vol)
+                    self.assertEqual(code, 4, err)
+                    self.assertIn("run catalogs and rejects again", err)
+                    self.assertIn("must not be acted on", err)
+                    self.assertIn(self.catalog, err)
+            finally:
+                os.rename(away, live_dir)
+                for step in ("catalogs", "inventory", "hash"):
+                    self.assertEqual(self.run_cli(step)[0], 0)
+                self.assertEqual(self.run_cli("rejects", **vol)[0], 0)
+                list_path, approved = self.approved_list()
+
+        with self.subTest("regular file at catalog root"):
+            os.rmdir(file_dir)
+            with open(file_dir, "wb") as handle:
+                handle.write(b"not a directory")
+            try:
+                self.assertEqual(self.run_cli("report")[0], 0)
+                self.assertEqual(self.table("03_safe_candidates.csv"), [])
+                self.assertEqual([r["item"] for r in self.table("11_not_read.csv")], [f"{file_dir} (not a folder)"])
+                for cmd_args in (["copies"], ["stage", list_path, "--approved-sha256", approved]):
+                    code, err = self.run_cli(*cmd_args, **vol)
+                    self.assertEqual(code, 4, (cmd_args, err))
+                    self.assertIn("restore the catalog root folder or update catalog_roots, then run catalogs again", err)
+                    self.assertNotIn("connect the drive", err)
+            finally:
+                os.remove(file_dir)
+                os.makedirs(file_dir)
 
 
 class RejectsRunTests(RejectsCase):
@@ -1787,6 +1983,41 @@ class RejectsRunTests(RejectsCase):
                 shutil.rmtree(held)
                 shutil.rmtree(empty)
 
+    def test_rule5_excluded_catalogs_never_hides_unlistable_folder_across_report_rejects_and_stage(self):
+        with open(os.path.join(self.lib, "shoot-a", "IMG_0003.ARW"), "wb") as handle:
+            handle.write(b"a" * 100)
+        for step in ("catalogs", "inventory", "hash"):
+            self.assertEqual(self.run_cli(step)[0], 0)
+        self.assertEqual(self.go()[0], 0)
+        list_path, approved = self.approved_list()
+        self.assertEqual(self.run_cli("report")[0], 0)
+        self.assertEqual(len(self.table("03_safe_candidates.csv")), 1)
+        hidden = os.path.join(self.cats, "hidden")
+        os.makedirs(hidden)
+        self.catalog_of(os.path.join(hidden, "keep.lrcat"), [(1, 1)])
+        self.write_config({**self.config, "excluded_catalogs": [hidden]})
+
+        def unlistable(path):
+            if paths.norm(path) == paths.norm(hidden):
+                raise PermissionError(path)
+            return os.scandir(path)
+
+        self.assertEqual(self.run_cli("report", scandir=unlistable)[0], 0)
+        self.assertEqual(self.table("03_safe_candidates.csv"), [])
+        self.assertIn(f"{hidden} (could not be listed)",
+                      [r["item"] for r in self.table("11_not_read.csv")])
+        code, err = self.run_cli(
+            "stage", list_path, "--approved-sha256", approved, "--apply",
+            scandir=unlistable, **self.vol(),
+        )
+        self.assertEqual(code, 4, err)
+        self.assertIn("make every folder of the catalog root readable", err)
+        self.assertTrue(os.path.exists(os.path.join(self.lib, "shoot-a", "IMG_0001.ARW")))
+        self.assertFalse(os.path.exists(os.path.join(self.base, "work", "journal")))
+        self.assertEqual(self.go(scandir=unlistable)[0], 0)
+        self.assertEqual(self.verdicts(), ["coverage_incomplete"])
+        self.assertEqual(self.table("reject-removal-list.csv"), [])
+
     def test_a_catalog_put_in_a_root_after_the_scan_and_the_root_then_renamed_stays_incomplete(self):
         late = os.path.join(self.top, "cats-late")
         os.makedirs(late)
@@ -1845,6 +2076,27 @@ class RejectsRunTests(RejectsCase):
         self.assertEqual(self.go()[0], 0)
         self.assertEqual(self.verdicts(), ["kept"])
         self.assertRegex(self.summary(), rf"- catalogs scan \d+ of {re.escape(old)}: ")
+
+    def test_old_states_under_a_removed_root_matches_through_paths_norm(self):
+        old = os.path.join(self.top, "cats-old")
+        os.makedirs(old)
+        moved = os.path.join(old, "shoot-a.lrcat")
+        self.catalog_of(self.catalog, [(1, 0)])
+        shutil.move(self.catalog, moved)
+        alt_sep = moved.replace("\\", "/") if "\\" in moved else moved.replace("/", "\\")
+        spellings = {
+            "upper case": moved.upper(),
+            "other separator": alt_sep,
+            "trailing separator": moved + "/",
+        }
+        for label, entry in spellings.items():
+            with self.subTest(label):
+                self.assertNotEqual(entry, moved)
+                self.assertEqual(paths.norm(entry), paths.norm(moved))
+                self.write_config({**self.config, "catalog_roots": [self.cats, old], "old_states": [entry]})
+                self.steps()
+                self.write_config({**self.config, "old_states": [entry]})
+                self.assertEqual(self.go()[0], 0)
 
 
 class RejectsLiftWiringTests(RejectsCase):
@@ -2337,6 +2589,23 @@ class StageCommandTests(MoverCase):
         self.assertEqual(self.rows_in(out, "would_stage"), 2)
         self.assertIn(self.sha, out)
 
+    def test_rule34_stage_refuses_unmatched_role_entry_before_writing_journal_or_moving(self):
+        bad = os.path.join(self.w.tmp, "cats", "shoot-x.lrcat")
+        cfg_path = os.path.join(self.w.base, "work", "config.json")
+        with open(cfg_path, encoding="utf-8") as handle:
+            cfg = json.load(handle)
+        with open(cfg_path, "w", encoding="utf-8", newline="\n") as handle:
+            json.dump({**cfg, "old_states": [bad]}, handle)
+        out_before = sorted(os.listdir(self.out))
+        code, _out, err = self.stage()
+        self.assertEqual(code, 4)
+        self.assertTrue(err.startswith(f"old_states names {bad}"), err)
+        self.assertIn("must not be acted on", err)
+        self.assertFalse(os.path.exists(self.journal()))
+        self.assertFalse(os.path.exists(os.path.join(self.w.base, "work", "staging")))
+        self.assertEqual(sorted(os.listdir(self.out)), out_before)
+        self.assertTrue(os.path.exists(self.first[0]))
+
     def test_the_stage_dry_run_says_contents_are_hashed_only_with_apply(self):
         _code, out, _err = self.stage(apply=False)
         self.assertRegex(out, r"(?i)hashed only with --apply.*hold a row marked would_stage")
@@ -2577,9 +2846,10 @@ class UndoPurgeCommandTests(MoverCase):
 
     def test_rule44_an_unplaced_row_is_held_by_purge_and_the_other_row_is_purged(self):
         self.unplace_second()
+        self.assertNotEqual(self.second[0], self.staged(self.second[0]))
         code, out, _err = self.w.main("purge", BATCH, "--apply", "--approved-sha256", self.purge_sha())
         self.assertEqual(code, 6)
-        self.assertIn(f"held {self.second[0]} unplaced", out)
+        self.assertIn(f"held {self.second[0]} unplaced\n    {self.second[0]}\n", out)
         self.assertFalse(os.path.exists(self.staged(self.first[0])))
         self.assertEqual([(row["state"], row["reason"]) for row in self.csv_rows(f"purge-{BATCH}.csv")],
                          [("purged", ""), ("purged", ""), ("held", "unplaced")])
@@ -2682,13 +2952,14 @@ class UndoPurgeCommandTests(MoverCase):
 
         source = self.second[0]
         staged = self.staged(source)
+        self.assertNotEqual(staged, source)
         advice = "an open stage or restore step remains in staging; undo places it"
         for op in ("stage", "restore"):
             with self.subTest(op=op):
                 os.replace(source, staged)
                 code, out, err = self.w.main("purge", BATCH)
                 self.assertEqual(code, 6)
-                self.assertIn(f"held {source} family_incomplete", out)
+                self.assertIn(f"held {source} family_incomplete\n    {staged}\n", out)
                 self.assertEqual(out.splitlines().count(advice), 1)
                 self.assertLess(out.index(f"held {source}"), out.index(advice))
                 self.assertIn("1 row(s) held", err)
@@ -2702,6 +2973,7 @@ class UndoPurgeCommandTests(MoverCase):
         results_name = f"purge-{BATCH}.csv"
         code, out, err = self.w.main("purge", BATCH, "--apply", "--approved-sha256", self.purge_sha())
         self.assertEqual(code, 6)
+        self.assertIn(f"held {source} family_incomplete\n    {staged}\n", out)
         self.assertIn("1 row(s) held", err)
         self.assertTrue(os.path.exists(staged))
         self.assertFalse(os.path.exists(source))
@@ -2717,6 +2989,18 @@ class UndoPurgeCommandTests(MoverCase):
         code, out, _err = self.w.main("purge", BATCH)
         self.assertEqual(code, 0)
         self.assertIn(f"no file of batch {BATCH} is staged any more", out)
+
+        with self.subTest("family_incomplete with only sibling in staging keeps original"):
+            main, sidecar = self.first[0], self.first[3][0]
+            self.assertNotEqual(main, self.staged(main))
+            lines = self.journal_lines()
+            begin = next(line for line in lines if line["event"] == "begin" and line["original"] == sidecar)
+            self.write_journal(lines + [{**{k: v for k, v in begin.items() if k != "family"}, "op": "stage"}])
+            os.replace(sidecar, self.staged(sidecar))
+            for argv in (["purge", BATCH], ["purge", BATCH, "--apply", "--approved-sha256", self.purge_sha()]):
+                code, out, _err = self.w.main(*argv)
+                self.assertEqual(code, 6)
+                self.assertIn(f"held {main} family_incomplete\n    {main}\n", out)
 
     def test_rule40_undo_of_a_stage_step_that_never_ran_skips_the_row_and_says_why(self):
         self.assertEqual(self.w.main("undo", BATCH, "--apply")[0], 0)
@@ -2937,6 +3221,7 @@ class MoverOutputTests(MoverCase):
         os.utime(self.staged(self.first[0]), ns=(MTIME, MTIME))  # row 1 is held: its staged file changed
         code, out, _err = self.w.main("purge", BATCH)
         self.assertEqual(code, 6)
+        self.assertIn(f"held {self.first[0]} staged_changed\n    {self.staged(self.first[0])}\n", out)
         kept = os.path.getsize(self.staged(self.second[0]))
         self.assertEqual(int(re.search(r"total (\d+) bytes", out).group(1)), kept)
         total_at = out.index("total ")

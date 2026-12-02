@@ -46,12 +46,12 @@ class World:
     def file_index(self, path):
         return self.index.setdefault(path, len(self.index) + 10)
 
-    def file(self, path, root, *, size=SIZE, mtime=MTIME, index=None, volume="c:", live=True):
+    def file(self, path, root, *, size=SIZE, mtime=MTIME, index=None, volume="c:", live=True, ext="arw"):
         scan_id = self.latest.get(root) or self.new_scan(root)
         index = self.file_index(path) if index is None else index
         file_id = store.insert_row(
             self.conn, "file", scan_id=scan_id, volume=volume, path_norm=paths.norm(path),
-            path_orig=path, ext="arw", size=size, mtime_ns=mtime, attrs=0, placeholder=0,
+            path_orig=path, ext=ext, size=size, mtime_ns=mtime, attrs=0, placeholder=0,
             container="", file_index=index, nlink=1, checked_at="")
         if live:
             self.stats[path] = _st(size, mtime, index)
@@ -234,6 +234,17 @@ class CountedHashTests(WorldCase):
                 w = self.world()
                 _build(w, **({"reject_defect": _carried_hash} if side == "reject" else {"bad_defect": _carried_hash}))
                 self.assertEqual(w.candidates(), [BAD, GOOD])
+
+    def test_prior_hash_is_not_counted_when_latest_scan_records_a_link(self):
+        w = self.world()
+        root = _root_of(REJECT)
+        w.new_scan(root)
+        fid = w.file(REJECT, root, size=0, mtime=0, index=0, live=False)
+        w.hash(fid, REJECT, size=0, mtime=0, index=0, full="aa")
+        w.new_scan(root)
+        w.file(REJECT, root, size=0, mtime=0, index=0, live=False, ext="<link>")
+        index = load_hashes(w.conn, (LIB_A, LIB_B))
+        self.assertNotIn(paths.norm(REJECT), index.by_path)
 
 
 class MatchTests(WorldCase):

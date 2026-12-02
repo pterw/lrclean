@@ -56,6 +56,8 @@ def check_manifest(
         real_dest = os.path.realpath(paths.fs_path(os.path.normpath(row.dest)))
         if not backup_plan.is_inside(real_dest, real_root) or any(backup_plan.is_inside(real_dest, library) for library in real_libraries):
             raise ManifestError(f"dest leads through a link out of its archive root or into a library root: {row.dest} (resolves to {real_dest})")
+        if paths.norm(real_dest) == paths.norm(real_root):
+            raise ManifestError(f"dest resolves to its archive root: {row.dest}")
         if row.bytes < 0:
             raise ManifestError(f"negative size for {row.dest}")
         key = paths.norm(os.path.normpath(row.dest))
