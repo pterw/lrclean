@@ -6,6 +6,7 @@ look at the disk is the `stat` parameter used for the rule 13 recheck.
 
 import os
 import sqlite3
+import stat as stat_module
 from collections import Counter, defaultdict
 from collections.abc import Collection
 from typing import NamedTuple
@@ -31,6 +32,7 @@ CURES: dict[str, str] = {
     "catalog_unreadable": "run catalogs again once the catalog can be read, or add it to excluded_catalogs",
     "root_not_connected": "connect the drive of the catalog root, then run catalogs again",
     "root_not_connected_now": "connect the drive of the catalog root, then run catalogs again",
+    "root_not_a_directory": "restore the catalog root folder or update catalog_roots, then run catalogs again",
     "root_partial": "make every folder of the catalog root readable, then run catalogs again",
     "folder_unlisted": "make every folder of the catalog root readable, then run catalogs again",
     "removed_root_catalog_changed": "restore the catalog, re-add its root to catalog_roots and run catalogs again, or add it to excluded_catalogs",
@@ -38,6 +40,7 @@ CURES: dict[str, str] = {
     "catalog_changed": "run catalogs again",
     "catalog_appeared": "run catalogs again",
 }
+DELEGATED_STALE_KINDS = frozenset({"removed_root_catalog_changed", "root_not_connected_now", "root_not_a_directory"})
 
 
 def cure(coverage: Coverage) -> str:
@@ -84,11 +87,54 @@ def _latest_catalogs(conn, statuses: tuple[str, ...], excluded: list[str]) -> li
     return [r for r in rows if paths.norm(r["source_path"]) not in skip]
 
 
+def absent_catalog_roots(catalog_roots: Collection[str], *, stat=os.stat) -> tuple[list[str], list[str]]:
+    """Return `(gone_roots, non_dir_roots)` for configured catalog roots via the `stat` seam."""
+    gone, non_dir = [], []
+    for root in catalog_roots:
+        try:
+            st = stat(paths.fs_path(root))
+        except OSError:
+            gone.append(root)
+        else:
+            if not stat_module.S_ISDIR(st.st_mode):
+                non_dir.append(root)
+    return gone, non_dir
+
+
+def stale_causes(conn, stale_catalogs: Collection[str], *, catalog_roots: Collection[str],
+                 gone_roots: Collection[str] = (),
+                 non_dir_roots: Collection[str] = ()) -> dict[str, str]:
+    """Map each normalized stale catalog path to its cause kind."""
+    configured = {paths.norm(r) for r in catalog_roots}
+    scan_roots = {s["id"]: paths.norm(s["root"]) for s in store.latest_scans(conn, "catalogs")}
+    all_latest = _latest_catalogs(conn, ("ok", "partial", "empty", "unreadable"), [])
+    source_root = {paths.norm(row["source_path"]): scan_roots.get(row["scan_id"]) for row in all_latest}
+    gone_set = {paths.norm(r) for r in gone_roots}
+    non_dir_set = {paths.norm(r) for r in non_dir_roots}
+    causes: dict[str, str] = {}
+    for p in stale_catalogs:
+        norm = paths.norm(p)
+        if norm in source_root:
+            src_root = source_root[norm]
+            if src_root in gone_set:
+                causes[norm] = "root_not_connected_now"
+                continue
+            if src_root in non_dir_set:
+                causes[norm] = "root_not_a_directory"
+                continue
+            if src_root not in configured:
+                causes[norm] = "removed_root_catalog_changed"
+                continue
+        causes[norm] = "catalog_changed"
+    return causes
+
+
 def coverage(conn, *, catalog_roots: list[str], excluded_catalogs: list[str],
              stale_catalogs: Collection[str] = (),
              unseen_catalogs: Collection[str] = (),
              unlisted_folders: Collection[str] = (),
-             gone_roots: Collection[str] = ()) -> Coverage:
+             gone_roots: Collection[str] = (),
+             non_dir_roots: Collection[str] = ()) -> Coverage:
     limiting: list[str] = []
     kinds: list[str] = []
 
@@ -102,25 +148,24 @@ def coverage(conn, *, catalog_roots: list[str], excluded_catalogs: list[str],
         if state.status != "complete":
             add(f"root_{state.status}", f"{state.root} ({state.status.replace('_', ' ')})")
     skip = {paths.norm(p) for p in excluded_catalogs}
-    configured = {paths.norm(r) for r in catalog_roots}
-    scan_roots = {s["id"]: paths.norm(s["root"]) for s in store.latest_scans(conn, "catalogs")}
-    removed_sources = {
-        paths.norm(row["source_path"])
-        for row in _latest_catalogs(conn, ("ok", "partial", "empty", "unreadable"), [])
-        if scan_roots.get(row["scan_id"]) not in configured
-    }
+    causes = stale_causes(conn, stale_catalogs, catalog_roots=catalog_roots,
+                          gone_roots=gone_roots, non_dir_roots=non_dir_roots)
     for p in stale_catalogs:
-        if paths.norm(p) not in skip:
-            kind = "removed_root_catalog_changed" if paths.norm(p) in removed_sources else "catalog_changed"
+        norm = paths.norm(p)
+        if norm not in skip:
+            kind = causes[norm]
+            if kind in ("root_not_connected_now", "root_not_a_directory"):
+                continue
             add(kind, f"{p} (changed since its snapshot)")
     for p in unseen_catalogs:
         if paths.norm(p) not in skip:
             add("catalog_appeared", f"{p} (appeared since the catalogs scan)")
     for p in unlisted_folders:
-        if paths.norm(p) not in skip:
-            add("folder_unlisted", f"{p} (could not be listed)")
+        add("folder_unlisted", f"{p} (could not be listed)")
     for root in gone_roots:
         add("root_not_connected_now", f"{root} (not connected now)")
+    for root in non_dir_roots:
+        add("root_not_a_directory", f"{root} (not a folder)")
     return Coverage(not limiting, limiting, tuple(kinds))
 
 

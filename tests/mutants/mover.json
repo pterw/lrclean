@@ -14,6 +14,7 @@
     {"name": "an open step with its file in staging no longer holds the row", "edits": [{"file": "lrclean/mover_purge.py", "old": "or (entry.state, look) in OPEN_IN_STAGING for entry, look in group)]", "new": "for entry, look in group)]"}]},
     {"name": "a read error is no longer held, it stops the run", "edits": [{"file": "lrclean/mover_check.py", "old": "except _ReadFailed as exc:", "new": "except KeyError as exc:"}]},
     {"name": "unmatched role entry accepted", "edits": [{"file": "lrclean/catalogs.py", "old": "found = next(((key, entry) for key, entry in named if paths.norm(entry) not in stored), None)", "new": "found = None"}]},
-    {"name": "role entry compared by text, not paths.norm", "edits": [{"file": "lrclean/catalogs.py", "old": "found = next(((key, entry) for key, entry in named if paths.norm(entry) not in stored), None)", "new": "found = next(((key, entry) for key, entry in named if entry not in stored), None)"}]}
+    {"name": "role entry compared by text, not paths.norm", "edits": [{"file": "lrclean/catalogs.py", "old": "found = next(((key, entry) for key, entry in named if paths.norm(entry) not in stored), None)", "new": "found = next(((key, entry) for key, entry in named if entry not in stored), None)"}]},
+    {"name": "excluded stale catalog still blocks stage", "edits": [{"file": "lrclean/mover_gate.py", "old": "    active_stale = [s for s in stale if paths.norm(s) not in excluded]", "new": "    active_stale = list(stale)"}]}
   ]
 }
