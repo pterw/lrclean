@@ -485,31 +485,66 @@ class FreshnessTest(unittest.TestCase):
     def test_rule34_excluded_and_delegated_stale_catalogs_follow_their_own_cure(self):
         fx = self.fx
         stale_cat = fx.cats[1]
+        other_cat = fx.cats[0]
+        stale_dir = os.path.dirname(stale_cat)
+        other_dir = os.path.dirname(other_cat)
         with self.subTest("excluded stale catalog is ignored at stage"):
+            fx.cfg["catalog_roots"] = [other_dir, stale_dir]
             fx.cfg["excluded_catalogs"] = [stale_cat.upper()]
             self.assertIsNone(fx.refusal("stage", stale=[stale_cat]))
             fx.cfg["excluded_catalogs"] = []
-        delegated_cases = {
-            "removed_root_catalog_changed": (
-                f"{stale_cat} (changed since its snapshot)",
+        with self.subTest("removed_root_catalog_changed"):
+            fx.cfg["catalog_roots"] = [other_dir]
+            cov = Coverage(False, [f"{stale_cat} (changed since its snapshot)"], ("removed_root_catalog_changed",))
+            refusal = fx.refusal("stage", stale=[stale_cat], coverage=cov)
+            self.assertEqual(refusal.code, 4)
+            self.assertEqual(
+                refusal.message,
+                f"catalog coverage is incomplete ({stale_cat} (changed since its snapshot)): "
                 "restore the catalog, re-add its root to catalog_roots and run catalogs again, or add it to excluded_catalogs",
-            ),
-            "root_not_connected_now": (
-                "C:/cats (not connected now)",
-                "connect the drive of the catalog root, then run catalogs again",
-            ),
-            "root_not_a_directory": (
-                "C:/cats (not a folder)",
-                "restore the catalog root folder or update catalog_roots, then run catalogs again",
-            ),
-        }
-        for kind, (limit, cure) in delegated_cases.items():
-            with self.subTest(kind=kind):
-                cov = Coverage(False, [limit], (kind,))
+            )
+        with self.subTest("root_not_connected_now"):
+            fx.cfg["catalog_roots"] = [other_dir, stale_dir]
+            away = stale_dir + "-away"
+            os.rename(stale_dir, away)
+            try:
+                cov = Coverage(False, [f"{stale_dir} (not connected now)"], ("root_not_connected_now",))
                 refusal = fx.refusal("stage", stale=[stale_cat], coverage=cov)
                 self.assertEqual(refusal.code, 4)
-                self.assertEqual(refusal.message, f"catalog coverage is incomplete ({limit}): {cure}")
+                self.assertEqual(
+                    refusal.message,
+                    f"catalog coverage is incomplete ({stale_dir} (not connected now)): "
+                    "connect the drive of the catalog root, then run catalogs again",
+                )
+                # PR#55 Codex P1: a connected changed catalog must keep its freshness refusal when another root is gone.
+                both = Coverage(
+                    False,
+                    [f"{other_cat} (changed since its snapshot)", f"{stale_dir} (not connected now)"],
+                    ("catalog_changed", "root_not_connected_now"),
+                )
+                self.assert_stale(fx.refusal("stage", stale=[other_cat, stale_cat], coverage=both), other_cat)
+            finally:
+                os.rename(away, stale_dir)
+        with self.subTest("root_not_a_directory"):
+            fx.cfg["catalog_roots"] = [other_dir, stale_dir]
+            backup_dir = stale_dir + "-bak"
+            os.rename(stale_dir, backup_dir)
+            with open(stale_dir, "wb") as handle:
+                handle.write(b"not a dir")
+            try:
+                cov = Coverage(False, [f"{stale_dir} (not a folder)"], ("root_not_a_directory",))
+                refusal = fx.refusal("stage", stale=[stale_cat], coverage=cov)
+                self.assertEqual(refusal.code, 4)
+                self.assertEqual(
+                    refusal.message,
+                    f"catalog coverage is incomplete ({stale_dir} (not a folder)): "
+                    "restore the catalog root folder or update catalog_roots, then run catalogs again",
+                )
+            finally:
+                os.remove(stale_dir)
+                os.rename(backup_dir, stale_dir)
         with self.subTest("connected changed catalog still uses rerun freshness"):
+            fx.cfg["catalog_roots"] = [other_dir, stale_dir]
             cov = Coverage(False, [f"{stale_cat} (changed since its snapshot)"], ("catalog_changed",))
             self.assert_stale(fx.refusal("stage", stale=[stale_cat], coverage=cov), stale_cat)
 

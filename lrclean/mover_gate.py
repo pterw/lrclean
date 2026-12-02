@@ -147,11 +147,17 @@ def _freshness(cfg: dict, ctx, conn, cats, stale, list_sha256, listing, excluded
     changed = next((c["source_path"] for c in cats
                     if c["role"] != catalogs.role_of(c["source_path"], live, old)), "")
     active_stale = [s for s in stale if paths.norm(s) not in excluded]
-    delegated = (not coverage.complete and any(
-        k in ("removed_root_catalog_changed", "root_not_connected_now", "root_not_a_directory")
-        for k in coverage.kinds
-    ))
-    stale_fresh = [] if delegated else active_stale
+    gone, non_dir = classify.absent_catalog_roots(cfg.get("catalog_roots") or [])
+    causes = classify.stale_causes(
+        conn, active_stale, catalog_roots=cfg.get("catalog_roots") or [],
+        gone_roots=gone, non_dir_roots=non_dir,
+    )
+    stale_fresh = [
+        s for s in active_stale
+        if coverage.complete
+        or causes[paths.norm(s)] not in classify.DELEGATED_STALE_KINDS
+        or causes[paths.norm(s)] not in coverage.kinds
+    ]
     problems = [
         ("there is no catalogs scan", not latest),
         (f"out/{listing.summary} is missing or unreadable", named is None),

@@ -1829,6 +1829,13 @@ class RejectsRefusalTests(RejectsCase):
                 self.assertIn("connect the drive of the catalog root, then run catalogs again", err)
                 self.assertNotIn("changed since its scan", err)
                 self.assertNotIn("a catalog changed since its snapshot", err)
+            # PR#55 Codex P1: if a connected catalog also changed, stage keeps the rerun freshness refusal.
+            self.append(self.catalog, b"x")
+            code, err = self.run_cli("stage", list_path, "--approved-sha256", approved, **vol)
+            self.assertEqual(code, 4, err)
+            self.assertIn("run catalogs and rejects again", err)
+            self.assertIn("must not be acted on", err)
+            self.assertIn(self.catalog, err)
         finally:
             os.rename(away, live_dir)
         self.assertEqual(self.run_cli("rejects", **vol)[0], 0)

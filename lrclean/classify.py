@@ -39,6 +39,7 @@ CURES: dict[str, str] = {
     "catalog_changed": "run catalogs again",
     "catalog_appeared": "run catalogs again",
 }
+DELEGATED_STALE_KINDS = frozenset({"removed_root_catalog_changed", "root_not_connected_now", "root_not_a_directory"})
 
 
 def cure(coverage: Coverage) -> str:
@@ -85,6 +86,42 @@ def _latest_catalogs(conn, statuses: tuple[str, ...], excluded: list[str]) -> li
     return [r for r in rows if paths.norm(r["source_path"]) not in skip]
 
 
+def absent_catalog_roots(catalog_roots: Collection[str]) -> tuple[list[str], list[str]]:
+    """Return `(gone_roots, non_dir_roots)` for configured catalog roots checked against disk."""
+    gone = [root for root in catalog_roots if not os.path.lexists(paths.fs_path(root))]
+    non_dir = [root for root in catalog_roots
+               if os.path.lexists(paths.fs_path(root)) and not os.path.isdir(paths.fs_path(root))]
+    return gone, non_dir
+
+
+def stale_causes(conn, stale_catalogs: Collection[str], *, catalog_roots: Collection[str],
+                 gone_roots: Collection[str] = (),
+                 non_dir_roots: Collection[str] = ()) -> dict[str, str]:
+    """Map each normalized stale catalog path to its cause kind."""
+    configured = {paths.norm(r) for r in catalog_roots}
+    scan_roots = {s["id"]: paths.norm(s["root"]) for s in store.latest_scans(conn, "catalogs")}
+    all_latest = _latest_catalogs(conn, ("ok", "partial", "empty", "unreadable"), [])
+    source_root = {paths.norm(row["source_path"]): scan_roots.get(row["scan_id"]) for row in all_latest}
+    gone_set = {paths.norm(r) for r in gone_roots}
+    non_dir_set = {paths.norm(r) for r in non_dir_roots}
+    causes: dict[str, str] = {}
+    for p in stale_catalogs:
+        norm = paths.norm(p)
+        if norm in source_root:
+            src_root = source_root[norm]
+            if src_root in gone_set:
+                causes[norm] = "root_not_connected_now"
+                continue
+            if src_root in non_dir_set:
+                causes[norm] = "root_not_a_directory"
+                continue
+            if src_root not in configured:
+                causes[norm] = "removed_root_catalog_changed"
+                continue
+        causes[norm] = "catalog_changed"
+    return causes
+
+
 def coverage(conn, *, catalog_roots: list[str], excluded_catalogs: list[str],
              stale_catalogs: Collection[str] = (),
              unseen_catalogs: Collection[str] = (),
@@ -104,24 +141,14 @@ def coverage(conn, *, catalog_roots: list[str], excluded_catalogs: list[str],
         if state.status != "complete":
             add(f"root_{state.status}", f"{state.root} ({state.status.replace('_', ' ')})")
     skip = {paths.norm(p) for p in excluded_catalogs}
-    configured = {paths.norm(r) for r in catalog_roots}
-    scan_roots = {s["id"]: paths.norm(s["root"]) for s in store.latest_scans(conn, "catalogs")}
-    all_latest = _latest_catalogs(conn, ("ok", "partial", "empty", "unreadable"), [])
-    source_root = {paths.norm(row["source_path"]): scan_roots.get(row["scan_id"]) for row in all_latest}
-    removed_sources = {
-        paths.norm(row["source_path"])
-        for row in all_latest
-        if scan_roots.get(row["scan_id"]) not in configured
-    }
-    gone_set = {paths.norm(r) for r in gone_roots}
-    non_dir_set = {paths.norm(r) for r in non_dir_roots}
+    causes = stale_causes(conn, stale_catalogs, catalog_roots=catalog_roots,
+                          gone_roots=gone_roots, non_dir_roots=non_dir_roots)
     for p in stale_catalogs:
         norm = paths.norm(p)
         if norm not in skip:
-            src_root = source_root.get(norm)
-            if src_root in gone_set or src_root in non_dir_set:
+            kind = causes[norm]
+            if kind in ("root_not_connected_now", "root_not_a_directory"):
                 continue
-            kind = "removed_root_catalog_changed" if norm in removed_sources else "catalog_changed"
             add(kind, f"{p} (changed since its snapshot)")
     for p in unseen_catalogs:
         if paths.norm(p) not in skip:
