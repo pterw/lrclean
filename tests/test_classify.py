@@ -316,6 +316,14 @@ class CoverageTests(unittest.TestCase):
                     ("root_not_connected_now", f"{gone_root} (not connected now)"),
                 ],
             )
+        with self.subTest("folder_unlisted ignores excluded_catalogs"):
+            cov = classify.coverage(
+                scene.conn, catalog_roots=[CAT], excluded_catalogs=[unlisted_dir.upper()],
+                unlisted_folders=[unlisted_dir],
+            )
+            self.assertFalse(cov.complete)
+            self.assertEqual(list(zip(cov.kinds, cov.limiting)),
+                             [("folder_unlisted", f"{unlisted_dir} (could not be listed)")])
 
     def test_rule5_unseen_catalogs_limit_unless_the_owner_excluded_them(self):
         scene = Scene()
@@ -329,6 +337,8 @@ class CoverageTests(unittest.TestCase):
         self.assertIn(f"{OTHER} (appeared since the catalogs scan)", unseen.how_decided)
         self.assertEqual(scene.run(unseen=[OTHER], excluded=[OTHER.upper()])[key].klass,
                          "safe_candidate")
+        self.assertEqual(scene.run(unlisted=[f"{CAT}/hidden"], excluded=[f"{CAT}/hidden".upper()])[key].klass,
+                         "coverage_incomplete")
 
     def test_rule5_each_cause_kind_names_a_cure_that_can_work(self):
         unreadable = "run catalogs again once the catalog can be read, or add it to excluded_catalogs"

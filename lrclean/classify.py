@@ -117,8 +117,7 @@ def coverage(conn, *, catalog_roots: list[str], excluded_catalogs: list[str],
         if paths.norm(p) not in skip:
             add("catalog_appeared", f"{p} (appeared since the catalogs scan)")
     for p in unlisted_folders:
-        if paths.norm(p) not in skip:
-            add("folder_unlisted", f"{p} (could not be listed)")
+        add("folder_unlisted", f"{p} (could not be listed)")
     for root in gone_roots:
         add("root_not_connected_now", f"{root} (not connected now)")
     return Coverage(not limiting, limiting, tuple(kinds))

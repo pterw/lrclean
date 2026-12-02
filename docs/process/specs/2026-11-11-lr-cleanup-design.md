@@ -128,7 +128,9 @@ Each rule gets one test that names it.
    recorded by the catalogs that could be read; coverage incomplete", with the cause named. A refusal for
    incomplete coverage names, for each cause, a cure that can work for it. Connect the drive of a root that is not
    connected, add a catalog that cannot be read to `excluded_catalogs`, make a folder that cannot be listed
-   readable, restore or re-add a removed root's changed catalog, or run `catalogs` again. An `empty` catalog
+   readable, restore or re-add a removed root's changed catalog, or run `catalogs` again. `excluded_catalogs`
+   excludes catalog files only and never clears an unlistable folder (use `exclude` for folders intentionally
+   skipped during walks). An `empty` catalog
    (no tables) does not count against coverage. A `partial` catalog still adds the records it yielded.
 6. **Catalog snapshots.** A catalog is copied with its `-wal` and `-shm` into its own folder under
    `work/catalogs/`, named from the source path so that catalogs sharing a file name never collide. The

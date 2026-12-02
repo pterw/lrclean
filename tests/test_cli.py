@@ -1870,6 +1870,43 @@ class RejectsRunTests(RejectsCase):
                 shutil.rmtree(held)
                 shutil.rmtree(empty)
 
+    def test_rule5_excluded_catalogs_never_hides_unlistable_folder_across_report_rejects_and_stage(self):
+        with open(os.path.join(self.lib, "shoot-a", "IMG_0003.ARW"), "wb") as handle:
+            handle.write(b"a" * 100)
+        for step in ("catalogs", "inventory", "hash"):
+            self.assertEqual(self.run_cli(step)[0], 0)
+        self.assertEqual(self.go()[0], 0)
+        list_path = os.path.join(self.out_dir(), "reject-removal-list.csv")
+        with open(list_path, "rb") as handle:
+            approved = hashlib.sha256(handle.read()).hexdigest()
+        self.assertEqual(self.run_cli("report")[0], 0)
+        self.assertEqual(len(self.table("03_safe_candidates.csv")), 1)
+        hidden = os.path.join(self.cats, "hidden")
+        os.makedirs(hidden)
+        self.catalog_of(os.path.join(hidden, "keep.lrcat"), [(1, 1)])
+        self.write_config({**self.config, "excluded_catalogs": [hidden]})
+
+        def unlistable(path):
+            if paths.norm(path) == paths.norm(hidden):
+                raise PermissionError(path)
+            return os.scandir(path)
+
+        self.assertEqual(self.run_cli("report", scandir=unlistable)[0], 0)
+        self.assertEqual(self.table("03_safe_candidates.csv"), [])
+        self.assertIn(f"{hidden} (could not be listed)",
+                      [r["item"] for r in self.table("11_not_read.csv")])
+        code, err = self.run_cli(
+            "stage", list_path, "--approved-sha256", approved, "--apply",
+            scandir=unlistable, volume_of=lambda p: self.volumes.get(p, "z:"),
+        )
+        self.assertEqual(code, 4, err)
+        self.assertIn("make every folder of the catalog root readable", err)
+        self.assertTrue(os.path.exists(os.path.join(self.lib, "shoot-a", "IMG_0001.ARW")))
+        self.assertFalse(os.path.exists(os.path.join(self.base, "work", "journal")))
+        self.assertEqual(self.go(scandir=unlistable)[0], 0)
+        self.assertEqual(self.verdicts(), ["coverage_incomplete"])
+        self.assertEqual(self.table("reject-removal-list.csv"), [])
+
     def test_a_catalog_put_in_a_root_after_the_scan_and_the_root_then_renamed_stays_incomplete(self):
         late = os.path.join(self.top, "cats-late")
         os.makedirs(late)
