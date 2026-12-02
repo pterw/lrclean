@@ -1,7 +1,9 @@
 import json
 import os
+import stat as stat_module
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 from lrclean import paths, store
@@ -543,6 +545,23 @@ class FreshnessTest(unittest.TestCase):
             finally:
                 os.remove(stale_dir)
                 os.rename(backup_dir, stale_dir)
+        with self.subTest("injected stat seam drives delegated root causes without touching disk"):
+            fx.cfg["catalog_roots"] = [other_dir, stale_dir]
+            for kind, limit, mode in (
+                ("root_not_connected_now", f"{stale_dir} (not connected now)", None),
+                ("root_not_a_directory", f"{stale_dir} (not a folder)", stat_module.S_IFREG | 0o644),
+            ):
+                def seam_stat(path, *, _dir=stale_dir, _mode=mode):
+                    if paths.norm(path) == paths.norm(_dir):
+                        if _mode is None:
+                            raise FileNotFoundError(path)
+                        return SimpleNamespace(st_mode=_mode)
+                    return os.stat(path)
+
+                cov = Coverage(False, [limit], (kind,))
+                refusal = fx.refusal("stage", stale=[stale_cat], coverage=cov, stat=seam_stat)
+                self.assertEqual(refusal.code, 4)
+                self.assertTrue(refusal.message.startswith(f"catalog coverage is incomplete ({limit}): "), refusal.message)
         with self.subTest("connected changed catalog still uses rerun freshness"):
             fx.cfg["catalog_roots"] = [other_dir, stale_dir]
             cov = Coverage(False, [f"{stale_cat} (changed since its snapshot)"], ("catalog_changed",))

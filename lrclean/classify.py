@@ -6,6 +6,7 @@ look at the disk is the `stat` parameter used for the rule 13 recheck.
 
 import os
 import sqlite3
+import stat as stat_module
 from collections import Counter, defaultdict
 from collections.abc import Collection
 from typing import NamedTuple
@@ -86,11 +87,17 @@ def _latest_catalogs(conn, statuses: tuple[str, ...], excluded: list[str]) -> li
     return [r for r in rows if paths.norm(r["source_path"]) not in skip]
 
 
-def absent_catalog_roots(catalog_roots: Collection[str]) -> tuple[list[str], list[str]]:
-    """Return `(gone_roots, non_dir_roots)` for configured catalog roots checked against disk."""
-    gone = [root for root in catalog_roots if not os.path.lexists(paths.fs_path(root))]
-    non_dir = [root for root in catalog_roots
-               if os.path.lexists(paths.fs_path(root)) and not os.path.isdir(paths.fs_path(root))]
+def absent_catalog_roots(catalog_roots: Collection[str], *, stat=os.stat) -> tuple[list[str], list[str]]:
+    """Return `(gone_roots, non_dir_roots)` for configured catalog roots via the `stat` seam."""
+    gone, non_dir = [], []
+    for root in catalog_roots:
+        try:
+            st = stat(paths.fs_path(root))
+        except OSError:
+            gone.append(root)
+        else:
+            if not stat_module.S_ISDIR(st.st_mode):
+                non_dir.append(root)
     return gone, non_dir
 
 

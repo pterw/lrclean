@@ -428,7 +428,7 @@ def _catalog_scans(conn) -> list[dict]:
 
 def _coverage_of(run: _Run, stale: list[str], unseen: list[str], unlisted: list[str]) -> classify.Coverage:
     cfg = run.cfg
-    gone, non_dir = classify.absent_catalog_roots(cfg["catalog_roots"])
+    gone, non_dir = classify.absent_catalog_roots(cfg["catalog_roots"], stat=run.stat)
     return classify.coverage(
         run.conn, catalog_roots=cfg["catalog_roots"], excluded_catalogs=cfg["excluded_catalogs"],
         stale_catalogs=stale, unseen_catalogs=unseen, unlisted_folders=unlisted,
@@ -533,7 +533,7 @@ def _prologue(run: _Run) -> _Prologue:
     stale = _stale_catalogs(run)
     expected = {paths.norm(v.source): catalogs.role_of(v.source, live, cfg["old_states"])
                 for v in views}
-    gone, non_dir = classify.absent_catalog_roots(cfg["catalog_roots"])
+    gone, non_dir = classify.absent_catalog_roots(cfg["catalog_roots"], stat=run.stat)
     live_kind = classify.stale_causes(
         run.conn, [live] if live is not None else (),
         catalog_roots=cfg["catalog_roots"], gone_roots=gone, non_dir_roots=non_dir,

@@ -1,5 +1,6 @@
 import itertools
 import os
+import stat as stat_module
 import tempfile
 import unittest
 from types import SimpleNamespace
@@ -321,6 +322,19 @@ class CoverageTests(unittest.TestCase):
                     ("folder_unlisted", f"{unlisted_dir} (could not be listed)"),
                     ("root_not_connected_now", f"{gone_root} (not connected now)"),
                 ],
+            )
+        with self.subTest("absent_catalog_roots uses injected stat seam"):
+            def fake_stat(path):
+                norm = paths.norm(path)
+                if norm == "c:/ok":
+                    return SimpleNamespace(st_mode=stat_module.S_IFDIR | 0o755)
+                if norm == "c:/file":
+                    return SimpleNamespace(st_mode=stat_module.S_IFREG | 0o644)
+                raise FileNotFoundError(path)
+
+            self.assertEqual(
+                classify.absent_catalog_roots(["C:/ok", "C:/gone", "C:/file"], stat=fake_stat),
+                (["C:/gone"], ["C:/file"]),
             )
         with self.subTest("folder_unlisted ignores excluded_catalogs"):
             cov = classify.coverage(
