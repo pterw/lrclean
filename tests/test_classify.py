@@ -238,7 +238,8 @@ class CoverageTests(unittest.TestCase):
         unseen_cat = f"{CAT}/late.lrcat"
         unlisted_dir = f"{CAT}/locked"
         gone_root = "C:/cats2"
-        self.assertNotEqual(gone_root, CAT)
+        non_dir_root = "C:/cats-file"
+        self.assertEqual(len({gone_root, non_dir_root, CAT}), 3)
         cases = {
             "catalog_unreadable": (
                 lambda s: s.catalog(OTHER, [], status="unreadable"),
@@ -291,6 +292,11 @@ class CoverageTests(unittest.TestCase):
                 {"gone_roots": [gone_root]},
                 [("root_not_connected_now", f"{gone_root} (not connected now)")],
             ),
+            "root_not_a_directory": (
+                lambda s: None,
+                {"non_dir_roots": [non_dir_root]},
+                [("root_not_a_directory", f"{non_dir_root} (not a folder)")],
+            ),
         }
         for name, (setup, kw, want) in cases.items():
             with self.subTest(kind=name):
@@ -324,6 +330,20 @@ class CoverageTests(unittest.TestCase):
             self.assertFalse(cov.complete)
             self.assertEqual(list(zip(cov.kinds, cov.limiting)),
                              [("folder_unlisted", f"{unlisted_dir} (could not be listed)")])
+        with self.subTest("stale catalog under gone or non-directory root does not duplicate catalog_changed"):
+            stale_gone = SHOOT
+            cov_gone = classify.coverage(
+                scene.conn, catalog_roots=[CAT], excluded_catalogs=[],
+                stale_catalogs=[stale_gone], gone_roots=[CAT],
+            )
+            self.assertEqual(list(zip(cov_gone.kinds, cov_gone.limiting)),
+                             [("root_not_connected_now", f"{CAT} (not connected now)")])
+            cov_nondir = classify.coverage(
+                scene.conn, catalog_roots=[CAT], excluded_catalogs=[],
+                stale_catalogs=[stale_gone], non_dir_roots=[CAT],
+            )
+            self.assertEqual(list(zip(cov_nondir.kinds, cov_nondir.limiting)),
+                             [("root_not_a_directory", f"{CAT} (not a folder)")])
 
     def test_rule5_unseen_catalogs_limit_unless_the_owner_excluded_them(self):
         scene = Scene()
@@ -343,15 +363,17 @@ class CoverageTests(unittest.TestCase):
     def test_rule5_each_cause_kind_names_a_cure_that_can_work(self):
         unreadable = "run catalogs again once the catalog can be read, or add it to excluded_catalogs"
         connect = "connect the drive of the catalog root, then run catalogs again"
+        non_dir = "restore the catalog root folder or update catalog_roots, then run catalogs again"
         readable = "make every folder of the catalog root readable, then run catalogs again"
         removed = "restore the catalog, re-add its root to catalog_roots and run catalogs again, or add it to excluded_catalogs"
         rerun = "run catalogs again"
-        distinct = (unreadable, connect, readable, removed, rerun)
-        self.assertEqual(len(set(distinct)), 5)
+        distinct = (unreadable, connect, non_dir, readable, removed, rerun)
+        self.assertEqual(len(set(distinct)), 6)
         expected = {
             "catalog_unreadable": unreadable,
             "root_not_connected": connect,
             "root_not_connected_now": connect,
+            "root_not_a_directory": non_dir,
             "root_partial": readable,
             "folder_unlisted": readable,
             "removed_root_catalog_changed": removed,

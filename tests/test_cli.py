@@ -1753,6 +1753,115 @@ class RejectsRefusalTests(RejectsCase):
         self.assertEqual(sum(counts), 0)
         self.assertNotIn("must not be acted on", err)
 
+    def test_f2_removed_root_stale_catalog_stage_cure_and_exclusion_sequence(self):
+        vol = {"volume_of": lambda p: self.volumes.get(p, "z:")}
+        old_dir = os.path.join(self.top, "cats-old")
+        os.makedirs(old_dir)
+        old_cat = os.path.join(old_dir, "shoot-old.lrcat")
+        shutil.move(self.catalog, old_cat)
+        self.catalog_of(self.catalog, [(1, -1)])  # keep a second shoot catalog on self.cats
+        self.write_config({**self.config, "catalog_roots": [self.cats, old_dir]})
+        for step in ("catalogs", "inventory", "hash"):
+            self.assertEqual(self.run_cli(step)[0], 0)
+        self.assertEqual(self.go()[0], 0)
+        list_path = os.path.join(self.out_dir(), "reject-removal-list.csv")
+        with open(list_path, "rb") as handle:
+            approved = hashlib.sha256(handle.read()).hexdigest()
+        # Remove old_dir from catalog_roots and modify old_cat.
+        self.write_config(self.config)
+        self.append(old_cat, b"x")
+        code, err = self.run_cli("stage", list_path, "--approved-sha256", approved, **vol)
+        self.assertEqual(code, 4, err)
+        self.assertIn("re-add its root to catalog_roots and run catalogs again, or add it to excluded_catalogs", err)
+        self.assertNotIn("run catalogs and rejects again", err)
+        # Follow the excluded_catalogs cure: rescan catalogs, regenerate rejects, reapprove, and stage --apply.
+        self.write_config({**self.config, "excluded_catalogs": [old_cat]})
+        self.steps()
+        self.assertEqual(self.go()[0], 0)
+        self.assertEqual(self.verdicts(), ["on_list"])
+        with open(list_path, "rb") as handle:
+            reapproved = hashlib.sha256(handle.read()).hexdigest()
+        source = os.path.join(self.lib, "shoot-a", "IMG_0001.ARW")
+        sha_photo = hashlib.sha256(b"a" * 100).hexdigest()
+        for n, arch in enumerate(self.arch, start=1):
+            backup_verify.write_verified(
+                os.path.join(self.out_dir(), f"backup-verified-{n}.csv"),
+                [backup_verify.Verified(source, os.path.join(arch, "shoot-a", "IMG_0001.ARW"),
+                                        100, sha_photo, "identical")],
+            )
+        def stage_stat(path):
+            st = os.stat(path)
+            norm = paths.norm(path)
+            dev = (10 if norm.startswith(paths.norm(self.arch[0]) + "/")
+                   else 20 if norm.startswith(paths.norm(self.arch[1]) + "/") else 1)
+            return types.SimpleNamespace(
+                st_mode=st.st_mode, st_size=st.st_size, st_mtime_ns=st.st_mtime_ns,
+                st_ino=st.st_ino, st_dev=dev, st_nlink=st.st_nlink,
+                st_file_attributes=getattr(st, "st_file_attributes", 0),
+            )
+
+        code, err = self.run_cli(
+            "stage", list_path, "--approved-sha256", reapproved, "--apply",
+            stat=stage_stat, **vol,
+        )
+        self.assertEqual((code, err), (0, ""), self.stdout)
+        self.assertFalse(os.path.exists(os.path.join(self.lib, "shoot-a", "IMG_0001.ARW")))
+
+    def test_f3_disconnected_live_root_names_connect_drive_across_commands(self):
+        vol = {"volume_of": lambda p: self.volumes.get(p, "z:")}
+        live_dir = os.path.join(self.top, "cats-live")
+        os.makedirs(live_dir)
+        live = os.path.join(live_dir, "live.lrcat")
+        shutil.move(self.live, live)
+        self.write_config({**self.config, "catalog_roots": [self.cats, live_dir], "live_catalog": live})
+        for step in ("catalogs", "inventory", "hash"):
+            self.assertEqual(self.run_cli(step)[0], 0)
+        self.assertEqual(self.run_cli("rejects", **vol)[0], 0)
+        list_path = os.path.join(self.out_dir(), "reject-removal-list.csv")
+        with open(list_path, "rb") as handle:
+            approved = hashlib.sha256(handle.read()).hexdigest()
+        away = live_dir + "-away"
+        os.rename(live_dir, away)
+        try:
+            for cmd_args in (["rejects"], ["copies"], ["stage", list_path, "--approved-sha256", approved]):
+                code, err = self.run_cli(*cmd_args, **vol)
+                self.assertEqual(code, 4, (cmd_args, err))
+                self.assertIn("connect the drive of the catalog root, then run catalogs again", err)
+                self.assertNotIn("changed since its scan", err)
+                self.assertNotIn("a catalog changed since its snapshot", err)
+        finally:
+            os.rename(away, live_dir)
+        self.assertEqual(self.run_cli("rejects", **vol)[0], 0)
+
+    def test_f4_regular_file_at_catalog_root_names_restore_folder_not_connect_drive(self):
+        vol = {"volume_of": lambda p: self.volumes.get(p, "z:")}
+        with open(os.path.join(self.lib, "shoot-a", "IMG_0003.ARW"), "wb") as handle:
+            handle.write(b"a" * 100)
+        empty = os.path.join(self.top, "cats-empty")
+        os.makedirs(empty)
+        self.write_config({**self.config, "catalog_roots": [self.cats, empty]})
+        for step in ("catalogs", "inventory", "hash"):
+            self.assertEqual(self.run_cli(step)[0], 0)
+        self.assertEqual(self.go()[0], 0)
+        list_path = os.path.join(self.out_dir(), "reject-removal-list.csv")
+        with open(list_path, "rb") as handle:
+            approved = hashlib.sha256(handle.read()).hexdigest()
+        os.rmdir(empty)
+        with open(empty, "wb") as handle:
+            handle.write(b"not a directory")
+        try:
+            self.assertEqual(self.run_cli("report")[0], 0)
+            self.assertEqual(self.table("03_safe_candidates.csv"), [])
+            self.assertEqual([r["item"] for r in self.table("11_not_read.csv")], [f"{empty} (not a folder)"])
+            for cmd_args in (["copies"], ["stage", list_path, "--approved-sha256", approved]):
+                code, err = self.run_cli(*cmd_args, **vol)
+                self.assertEqual(code, 4, (cmd_args, err))
+                self.assertIn("restore the catalog root folder or update catalog_roots, then run catalogs again", err)
+                self.assertNotIn("connect the drive", err)
+        finally:
+            os.remove(empty)
+            os.makedirs(empty)
+
 
 class RejectsRunTests(RejectsCase):
     def test_a_reject_with_two_verified_copies_is_listed_and_three_files_are_written(self):

@@ -428,11 +428,35 @@ def _catalog_scans(conn) -> list[dict]:
 
 def _coverage_of(run: _Run, stale: list[str], unseen: list[str], unlisted: list[str]) -> classify.Coverage:
     cfg = run.cfg
-    gone = [root for root in cfg["catalog_roots"] if not os.path.isdir(paths.fs_path(root))]
+    gone = [root for root in cfg["catalog_roots"] if not os.path.lexists(paths.fs_path(root))]
+    non_dir = [root for root in cfg["catalog_roots"]
+               if os.path.lexists(paths.fs_path(root)) and not os.path.isdir(paths.fs_path(root))]
     return classify.coverage(
         run.conn, catalog_roots=cfg["catalog_roots"], excluded_catalogs=cfg["excluded_catalogs"],
-        stale_catalogs=stale, unseen_catalogs=unseen, unlisted_folders=unlisted, gone_roots=gone,
+        stale_catalogs=stale, unseen_catalogs=unseen, unlisted_folders=unlisted,
+        gone_roots=gone, non_dir_roots=non_dir,
     )
+
+
+def _live_stale_kind(run: _Run, live: str | None) -> str:
+    if live is None:
+        return "catalog_changed"
+    live_norm = paths.norm(live)
+    row = next((c for c in _latest_catalogs(run.conn) if paths.norm(c["source_path"]) == live_norm), None)
+    if row is None:
+        return "catalog_changed"
+    scan_roots = {s["id"]: s["root"] for s in store.latest_scans(run.conn, "catalogs")}
+    scan_root = scan_roots.get(row["scan_id"])
+    if scan_root is None:
+        return "catalog_changed"
+    if paths.norm(scan_root) not in {paths.norm(r) for r in run.cfg["catalog_roots"]}:
+        return "removed_root_catalog_changed"
+    fs = paths.fs_path(scan_root)
+    if not os.path.lexists(fs):
+        return "root_not_connected_now"
+    if not os.path.isdir(fs):
+        return "root_not_a_directory"
+    return "catalog_changed"
 
 
 def _coverage(run: _Run, stale: list[str], cov: classify.Coverage) -> dict:
@@ -533,7 +557,8 @@ def _prologue(run: _Run) -> _Prologue:
     expected = {paths.norm(v.source): catalogs.role_of(v.source, live, cfg["old_states"])
                 for v in views}
     try:
-        rejects.check_fresh(views, live_catalog=live, stale=stale, expected_roles=expected)
+        rejects.check_fresh(views, live_catalog=live, stale=stale, expected_roles=expected,
+                            live_stale_kind=_live_stale_kind(run, live))
     except rejects.StaleFlags as exc:
         raise StepMissing(str(exc)) from exc
     cov = _coverage_of(run, stale, *_unseen_catalogs(run))

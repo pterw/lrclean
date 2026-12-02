@@ -31,6 +31,7 @@ CURES: dict[str, str] = {
     "catalog_unreadable": "run catalogs again once the catalog can be read, or add it to excluded_catalogs",
     "root_not_connected": "connect the drive of the catalog root, then run catalogs again",
     "root_not_connected_now": "connect the drive of the catalog root, then run catalogs again",
+    "root_not_a_directory": "restore the catalog root folder or update catalog_roots, then run catalogs again",
     "root_partial": "make every folder of the catalog root readable, then run catalogs again",
     "folder_unlisted": "make every folder of the catalog root readable, then run catalogs again",
     "removed_root_catalog_changed": "restore the catalog, re-add its root to catalog_roots and run catalogs again, or add it to excluded_catalogs",
@@ -88,7 +89,8 @@ def coverage(conn, *, catalog_roots: list[str], excluded_catalogs: list[str],
              stale_catalogs: Collection[str] = (),
              unseen_catalogs: Collection[str] = (),
              unlisted_folders: Collection[str] = (),
-             gone_roots: Collection[str] = ()) -> Coverage:
+             gone_roots: Collection[str] = (),
+             non_dir_roots: Collection[str] = ()) -> Coverage:
     limiting: list[str] = []
     kinds: list[str] = []
 
@@ -104,14 +106,22 @@ def coverage(conn, *, catalog_roots: list[str], excluded_catalogs: list[str],
     skip = {paths.norm(p) for p in excluded_catalogs}
     configured = {paths.norm(r) for r in catalog_roots}
     scan_roots = {s["id"]: paths.norm(s["root"]) for s in store.latest_scans(conn, "catalogs")}
+    all_latest = _latest_catalogs(conn, ("ok", "partial", "empty", "unreadable"), [])
+    source_root = {paths.norm(row["source_path"]): scan_roots.get(row["scan_id"]) for row in all_latest}
     removed_sources = {
         paths.norm(row["source_path"])
-        for row in _latest_catalogs(conn, ("ok", "partial", "empty", "unreadable"), [])
+        for row in all_latest
         if scan_roots.get(row["scan_id"]) not in configured
     }
+    gone_set = {paths.norm(r) for r in gone_roots}
+    non_dir_set = {paths.norm(r) for r in non_dir_roots}
     for p in stale_catalogs:
-        if paths.norm(p) not in skip:
-            kind = "removed_root_catalog_changed" if paths.norm(p) in removed_sources else "catalog_changed"
+        norm = paths.norm(p)
+        if norm not in skip:
+            src_root = source_root.get(norm)
+            if src_root in gone_set or src_root in non_dir_set:
+                continue
+            kind = "removed_root_catalog_changed" if norm in removed_sources else "catalog_changed"
             add(kind, f"{p} (changed since its snapshot)")
     for p in unseen_catalogs:
         if paths.norm(p) not in skip:
@@ -120,6 +130,8 @@ def coverage(conn, *, catalog_roots: list[str], excluded_catalogs: list[str],
         add("folder_unlisted", f"{p} (could not be listed)")
     for root in gone_roots:
         add("root_not_connected_now", f"{root} (not connected now)")
+    for root in non_dir_roots:
+        add("root_not_a_directory", f"{root} (not a folder)")
     return Coverage(not limiting, limiting, tuple(kinds))
 
 

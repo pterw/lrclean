@@ -315,6 +315,18 @@ class FreshTest(unittest.TestCase):
             "partial": ({"views": [live._replace(status="partial"), self.shoot]}, open_whole),
             "unreadable": ({"views": [live._replace(status="unreadable"), self.shoot]}, open_whole),
             "stale": ({"stale": ["C:/cats/LIVE.lrcat"]}, "^run catalogs again: "),
+            "stale under disconnected root": (
+                {"stale": ["C:/cats/LIVE.lrcat"], "live_stale_kind": "root_not_connected_now"},
+                "connect the drive of the catalog root",
+            ),
+            "stale under non-directory root": (
+                {"stale": ["C:/cats/LIVE.lrcat"], "live_stale_kind": "root_not_a_directory"},
+                "restore the catalog root folder or update catalog_roots",
+            ),
+            "stale under removed root": (
+                {"stale": ["C:/cats/LIVE.lrcat"], "live_stale_kind": "removed_root_catalog_changed"},
+                "re-add its root to catalog_roots",
+            ),
             "no image row": ({"views": [live._replace(picks={}, developed={}), self.shoot]}, working),
             "all picks None": ({"views": [live._replace(picks={P: [None, None]}), self.shoot]}, flags),
             "shoot role differs": ({"expected_roles": {**self.roles, "c:/cats/a.lrcat": "old_state"}}, "^run catalogs again: "),
@@ -323,8 +335,10 @@ class FreshTest(unittest.TestCase):
             "unknown view": ({"views": [live, self.shoot, view(source="C:/cats/new.lrcat")]}, "^run catalogs again: "),
         }
         for name, (over, want) in cases.items():
-            with self.subTest(name), self.assertRaisesRegex(StaleFlags, want):
+            with self.subTest(name), self.assertRaisesRegex(StaleFlags, want) as caught:
                 self.check(**over)
+            if name == "stale under removed root":
+                self.assertNotIn("excluded_catalogs", str(caught.exception))
 
 
 class LatestViewsTest(unittest.TestCase):
