@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Internal: split `lrclean/cli.py` into entry point, shared helpers, and analysis, backup, and mover command modules with no behaviour change (#58).
+- Internal: split the large CLI, backup, and end-to-end test suites along behaviour boundaries (#58).
 
 ## 0.1.3 - 2026-12-01
 
