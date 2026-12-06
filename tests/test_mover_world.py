@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from lrclean import backup_plan, backup_verify, cli, reject_archive, store
+from lrclean import backup_plan, backup_verify, cli, cli_common, reject_archive, store
 from mover_world import Outside, World
 
 ROWS = [("IMG_0001.ARW", 3, 5, (), 0, ("D:/a/x", "E:/b/x"), "")]
@@ -211,14 +211,14 @@ class ArchiveTests(WorldCase):
 class MainTests(WorldCase):
     def run_values(self):
         w = self.world
-        return cli._Run(args=None, cfg=cli.load_config(os.path.join(w.base, "work", "config.json")),
+        return cli_common._Run(args=None, cfg=cli.load_config(os.path.join(w.base, "work", "config.json")),
                         conn=None, base=w.base, processes=None, now=w.now, stat=w.stat,
                         attrs_of=w.attrs_of, exists=os.path.exists, volume_of=w.volume_of,
                         free_bytes=w.free_bytes, clock=w.clock, opener=w.opener, writer=None,
                         rename=w.rename, abort=w.abort, scandir=os.scandir)
 
     def test_the_worlds_volume_of_makes_require_archive_roots_accept_two_roots_in_one_tree(self):
-        self.assertEqual(cli._require_archive_roots(self.run_values()), self.world.archive_roots)
+        self.assertEqual(cli_common._require_archive_roots(self.run_values()), self.world.archive_roots)
 
     def test_main_hands_cli_main_the_worlds_volume_of_and_free_bytes_and_its_base(self):
         with mock.patch.object(cli, "main", return_value=0) as patched:

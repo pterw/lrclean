@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Internal: split `lrclean/cli.py` into entry point, shared helpers, and analysis, backup, and mover command modules with no behaviour change (#58).
+
 ## 0.1.3 - 2026-12-01
 
 Catalog roles, coverage limits and skipped links. `report`, `rejects`, `copies`, `stage` and `purge` share one

@@ -1,0 +1,89 @@
+"""CLI command handlers for backup planning, execution, and manifest verification."""
+
+import os
+from collections import Counter
+
+from lrclean import backup, backup_plan, backup_verify, cli_common, paths
+
+def _require_connected_drive(run: cli_common._Run, root: str) -> None:
+    anchor = os.path.splitdrive(os.path.abspath(root))[0]
+    if anchor and not run.exists(anchor + "\\"):
+        raise cli_common.ConfigError("archive_roots", f"the drive of {root} is not connected")
+
+
+def _require_connected(run: cli_common._Run) -> list[str]:
+    """The archive roots, each on a drive that is connected (its free space cannot be read otherwise)."""
+    roots = cli_common._require_archive_roots(run)
+    for root in roots:
+        _require_connected_drive(run, root)
+    return roots
+
+
+def _backup_plan(run: cli_common._Run) -> int:
+    roots = run.cfg["archive_roots"]
+    try:
+        plan = backup_plan.plan_manifests(
+            run.conn, library_roots=run.cfg["library_roots"], photo_root=run.cfg["photo_root"],
+            archive_roots=roots, own_dir=run.base, exclude=cli_common._exclude(run), attrs_of=run.attrs_of,
+            stat=run.stat, free_bytes=run.free_bytes)
+    except backup_plan.ManifestError as exc:
+        partial = cli_common._partial_lines(run, run.cfg["library_roots"])
+        if partial:  # the only ManifestError of plan_manifests is "no library root has a complete files scan"
+            raise cli_common.StepMissing("\n".join([f"{exc}.", *partial])) from exc
+        raise cli_common.StepMissing(f"run inventory first: {exc}") from exc
+    written = backup_plan.write_plan(os.path.join(run.base, "out"), plan)
+    for root, path in zip(plan.roots, written):
+        print(f"{path}: folders={root.folders} files={root.files} bytes={root.bytes}")
+    return cli_common.OK
+
+
+def _manifest_rows(run: cli_common._Run, check) -> tuple[list, int]:
+    """Read the manifest and run `check(rows)`; any manifest fault is a configuration error."""
+    try:
+        rows = backup_plan.read_manifest(run.args.manifest)
+        return rows, check(rows)
+    except backup_plan.ManifestError as exc:
+        raise cli_common.ConfigError("manifest", str(exc)) from exc
+
+
+def _backup_run(run: cli_common._Run) -> int:
+    roots = cli_common._require_archive_roots(run)
+
+    def check(rows):
+        n = backup_plan.archive_index(rows, roots)
+        _require_connected_drive(run, roots[n - 1])
+        backup.check_manifest(rows, n=n, archive_roots=roots, library_roots=run.cfg["library_roots"],
+                              free_bytes=run.free_bytes, exists=run.exists)
+        return n
+
+    rows, n = _manifest_rows(run, check)
+    journal_dir = os.path.join(run.base, "work", "journal")
+    if not run.args.apply:
+        verdicts = backup.dry_run(rows, journal_dir=journal_dir, n=n, stat=run.stat,
+                                  attrs_of=run.attrs_of, exists=run.exists)
+        for i, verdict in verdicts:
+            print(f"{i} {verdict} {rows[i].dest}")
+        return cli_common.OK
+    outcome = backup.run_manifest(
+        rows, journal_dir=journal_dir, n=n, started=run.now(),
+        stall_seconds=run.args.stall_seconds, clock=run.clock, abort=run.abort, now=run.now,
+        stat=run.stat, attrs_of=run.attrs_of, opener=run.opener, writer=run.writer,
+        rename=run.rename)
+    for result in outcome.results:
+        print(f"{result.row} {result.state} {result.dest}")
+    tally = Counter(result.state for result in outcome.results)
+    print(", ".join(f"{state}={count}" for state, count in sorted(tally.items())))
+    return backup.exit_code(outcome)
+
+
+def _backup_verify(run: cli_common._Run) -> int:
+    roots = cli_common._require_archive_roots(run)
+    rows, n = _manifest_rows(run, lambda rows: backup_plan.archive_index(rows, roots))
+    path = os.path.join(run.base, "out", f"backup-verified-{n}.csv")
+    if any(paths.norm(path) in (paths.norm(row.source), paths.norm(row.dest)) for row in rows):
+        raise cli_common.ConfigError("manifest", f"the verified list would replace a manifest file: {path}")
+    items = backup_verify.verify_manifest(rows, stat=run.stat, attrs_of=run.attrs_of,
+                                          opener=run.opener)
+    backup_verify.write_verified(path, items)
+    print(f"verified list written to {path}")
+    return backup_verify.verify_exit_code(items)
