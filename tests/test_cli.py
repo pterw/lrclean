@@ -18,7 +18,8 @@ import unittest
 from unittest import mock
 
 import synth
-from lrclean import backup, backup_plan, backup_verify, catalogs, classify, cli, mover_files, mover_journal, mover_purge, paths, store
+from lrclean import (backup, backup_plan, backup_verify, catalogs, classify, cli, cli_common, cli_mover,
+                   copies, mover_files, mover_journal, mover_purge, mover_seams, paths, rejects, store)
 from mover_world import BATCH, World
 
 NOW = "2026-01-01T00:00:00Z"
@@ -182,7 +183,7 @@ class ConfigTests(CliCase):
                 self.write_config({**self.config, **change})
                 try:
                     cli.load_config(path)
-                except cli.ConfigError as exc:
+                except cli_common.ConfigError as exc:
                     self.fail(f"refused: {exc}")
 
     def test_every_key_is_required_and_named(self):
@@ -505,10 +506,10 @@ class PartialRootTests(CliCase):
         self.write_config({**self.config, "archive_roots": [os.path.join(self.top, "arch1")]})
         self.assertEqual(self.run_cli("inventory", scandir=self.unlistable(folder)), (0, ""))
         partial = f"partial root {self.lib}: could not read {folder}"
-        self.assertEqual(self.stdout.splitlines(), ["files scans stored: 2", partial, cli._EXCLUDE_ADVICE])
+        self.assertEqual(self.stdout.splitlines(), ["files scans stored: 2", partial, cli_common._EXCLUDE_ADVICE])
         code, err = self.run_cli("backup-plan", volume_of=lambda p: p)
         self.assertEqual(code, 4)
-        self.assertIn("\n".join(["no library root has a complete files scan.", partial, cli._EXCLUDE_ADVICE]), err)
+        self.assertIn("\n".join(["no library root has a complete files scan.", partial, cli_common._EXCLUDE_ADVICE]), err)
         self.assertNotIn("run inventory first", err)
 
     def test_the_exclude_advice_appears_once_when_any_root_named_has_an_unreadable_path(self):
@@ -533,7 +534,7 @@ class PartialRootTests(CliCase):
                 self.assertEqual(code, 4)
                 self.assertIn(f"partial root {self.lib}: the scan did not finish. Run inventory again.", err)
                 self.assertIn(f"partial root {lib2}: could not read {lib2}", err)
-                self.assertEqual(err.count(cli._EXCLUDE_ADVICE), 1)
+                self.assertEqual(err.count(cli_common._EXCLUDE_ADVICE), 1)
 
     def test_every_partial_root_of_the_run_gets_its_own_line(self):
         self.assertEqual(self.run_cli("catalogs")[0], 0)
@@ -589,7 +590,7 @@ class PartialRootTests(CliCase):
                 self.assertTrue(err.startswith(f"verify stopped: no raw file under {folder} is in the latest "
                                                "files scans.\n"), err)
                 self.assertIn(f"partial root {root}: could not read {shoot_a}", err)
-                self.assertIn(cli._EXCLUDE_ADVICE, err)
+                self.assertIn(cli_common._EXCLUDE_ADVICE, err)
                 self.assertNotIn("run inventory first", err)
 
         self.write_config(self.config)
@@ -654,7 +655,7 @@ class PartialRootTests(CliCase):
                         unreadable = root
                     self.assertEqual(self.stdout.splitlines(), [
                         "files scans stored: 2", f"partial root {root}: could not read {unreadable}",
-                        cli._EXCLUDE_ADVICE,
+                        cli_common._EXCLUDE_ADVICE,
                     ])
             os.remove(os.path.join(root, "IMG_0003.ARW"))
 
@@ -2286,7 +2287,7 @@ class CopiesTests(RejectsCase):
         self.assertEqual(self.run_cli("rejects", volume_of=lambda p: self.volumes.get(p, "z:"))[0], 0)
         before = self.snapshot()  # both summaries exist: a configuration refusal must not call them old
         messages = set()
-        with mock.patch.object(cli.copies, "build", side_effect=AssertionError("build was called")):
+        with mock.patch.object(copies, "build", side_effect=AssertionError("build was called")):
             for command in ("rejects", "copies"):
                 with self.subTest(command=command):
                     self.write_config({**self.config, "archive_roots": self.arch[:1]})
@@ -2331,13 +2332,13 @@ class CopiesTests(RejectsCase):
                 self.steps()
                 self.assertEqual(self.run_cli("inventory")[0], 0)
                 first = self.rows("SELECT MAX(id) FROM scan WHERE kind = 'catalogs'")[0][0]
-                real = cli.rejects.latest_views
+                real = rejects.latest_views
 
                 def late(conn, **kwargs):
                     self.steps()  # a catalogs scan that completes after the helper read the scans
                     return real(conn, **kwargs)
 
-                with mock.patch.object(cli.rejects, "latest_views", late):
+                with mock.patch.object(rejects, "latest_views", late):
                     self.assertEqual(self.run_cli(command, volume_of=lambda p: self.volumes.get(p, "z:"))[0], 0)
                 self.assertGreater(self.rows("SELECT MAX(id) FROM scan WHERE kind = 'catalogs'")[0][0], first)
                 with open(os.path.join(self.out_dir(), name), encoding="utf-8") as handle:
@@ -2545,7 +2546,7 @@ class StageCommandTests(MoverCase):
                 self.assertEqual(code, 6)
                 self.assertIn(f"held {self.first[0]} {reason}", out)
                 self.assertIn(f"    {named}", out)  # the held row names the file it is held on
-                self.assertIn(f"{reason}: {cli._REASONS[reason]}", out)
+                self.assertIn(f"{reason}: {cli_mover._REASONS[reason]}", out)
                 self.assertTrue(os.path.exists(self.first[0]) and os.path.exists(self.staged(self.second[0])))
                 self.assertEqual([row["state"] for row in self.csv_rows(f"stage-{BATCH}.csv")], ["staged", "held"])
 
@@ -3276,8 +3277,8 @@ class MoverSeamsTests(MoverCase):
         for name in names:
             real = getattr(self.w, name)
             setattr(self.w, name, lambda *a, _n=name, _r=real, **k: used.add(_n) or _r(*a, **k))
-        built, real_new_ctx = [], cli.mover_seams.new_ctx
-        with mock.patch.object(cli.mover_seams, "new_ctx",
+        built, real_new_ctx = [], mover_seams.new_ctx
+        with mock.patch.object(mover_seams, "new_ctx",
                                lambda seams, *rest: built.append(seams) or real_new_ctx(seams, *rest)):
             self.assertEqual(self.stage()[0], 0)
             self.assertEqual(self.w.main("undo", BATCH)[0], 0)
@@ -3287,7 +3288,7 @@ class MoverSeamsTests(MoverCase):
         self.assertEqual(used, set(names))
         self.assertTrue(built)
         for seams in built:  # all 14 fields are the World's (the wrapped ones included)
-            for field in cli.mover_seams.Seams._fields:
+            for field in mover_seams.Seams._fields:
                 with self.subTest(seam=field):
                     self.assertEqual(getattr(seams, field), getattr(self.w.seams(), field))
 
