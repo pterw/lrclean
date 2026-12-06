@@ -45,6 +45,12 @@ The code decides what leaves a disk, so a reader must be able to check every dec
 
 - **KISS.** Write the plainest code that meets the rule. Use no algorithm worse than linear in a growing input
   unless a comment says why.
+- **Readable complexity.** Judge a function by how hard it is to read, not by its length: its nesting depth, the
+  number of jobs it does, and how much a reader must hold in mind to follow one decision. Line counts are not a
+  measure. When a feature or a fix edits a function that is hard to read for these reasons, simplify it in the same
+  change, in its own commit before the fix, and keep its behaviour.
+- **Docstrings.** Every module has a docstring that names its one job. A function that decides has a docstring that
+  names the rule it decides and what it returns.
 - **YAGNI.** Add no option, flag, parameter, mode or abstraction that no command uses now.
 - **Separation of concerns.** Each module has one job: reading catalogs, scanning files, deciding, writing output
   or moving files. In new or changed code, a function that decides takes facts and returns a verdict. It does not
@@ -71,6 +77,9 @@ Tests:
 
 - **Intended behaviour.** A test asserts what a design rule or `docs/guide.md` intends, not the code as written. A
   false green is worse than a true red.
+- **Test docstrings.** Every test has a docstring in three parts: GIVEN the situation, WHEN the action, THEN the
+  expected outcome and why it matters (the rule or the guide line it guards). A test whose docstring cannot be
+  written this way may test the code as written: rewrite or remove it.
 - **One test per behaviour.** Cases that differ only in data are one parametrized test (`subTest`). Remove a test
   that only pins wording or a constant, or that repeats another test.
 - **Distinct inputs.** Choose inputs so that two values that could be swapped are not equal, and assert that
