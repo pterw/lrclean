@@ -1,0 +1,87 @@
+# Qlty configuration for lrclean (CLI and Qlty Cloud). Reference: https://docs.qlty.sh/cli/qlty-toml
+#
+# Advisory only: every plugin and every smell runs in "comment" mode, which posts findings on pull requests but
+# never fails the Qlty Gate. The required check on `main` stays the `unit` job of CI. A finding is a claim to
+# verify by reading or running the code, never a verdict.
+config_version = "0"
+
+# Excluded from all Qlty activity. work/ and out/ hold real file names (private data) and are git-ignored;
+# they are listed here too so that no scan can reach them. .superpowers/ and .vscode/ are local working files.
+exclude_patterns = [
+  "work/**",
+  "out/**",
+  ".superpowers/**",
+  ".vscode/**",
+  "**/build/**",
+  "**/dist/**",
+  "**/*.min.*",
+]
+
+test_patterns = [
+  "tests/**",
+]
+
+# Readable complexity (AGENTS.md): judge nesting depth, the jobs a function does and the load on a reader, not
+# its length. Thresholds are qlty's defaults except where a comment says why.
+[smells]
+mode = "comment"
+
+# Deciding functions take their facts as parameters and effects come through injected seams (AGENTS.md,
+# separation of concerns), so 6 to 10 parameters are expected here. Above 10 is worth a look.
+[smells.function_parameters]
+threshold = 10
+
+# Nesting is the first readability measure in AGENTS.md: flag a depth above 4 (default 5).
+[smells.nested_control_flow]
+threshold = 4
+
+[[source]]
+name = "default"
+default = true
+
+[[plugin]]
+name = "actionlint"
+mode = "comment"
+
+[[plugin]]
+name = "bandit"
+mode = "comment"
+
+[[plugin]]
+name = "radarlint-python"
+mode = "comment"
+
+[[plugin]]
+name = "ripgrep"
+mode = "comment"
+
+[[plugin]]
+name = "ruff"
+mode = "comment"
+drivers = [
+  "lint",
+]
+
+[[plugin]]
+name = "trufflehog"
+mode = "comment"
+
+[[plugin]]
+name = "zizmor"
+mode = "comment"
+
+# The tests start `python -m lrclean` in a subprocess with fixed arguments on purpose (output encoding checks):
+# bandit's subprocess findings (B404, B603) there are false positives.
+[[exclude]]
+plugins = ["bandit"]
+file_patterns = ["tests/**"]
+
+# Verified by reading each line, so these stay visible but low:
+# - B608: every flagged query builds only a list of "?" placeholders; all values are bound as parameters.
+# - B404, B603, B607: catalogs.running_processes runs `tasklist` with a fixed argument list, no shell, a timeout.
+# - B324: the SHA-1 only names a catalog snapshot folder; it protects nothing.
+[[triage]]
+match.plugins = ["bandit"]
+match.rules = ["B608", "B404", "B603", "B607", "B324"]
+match.file_patterns = ["lrclean/**"]
+set.level = "low"
