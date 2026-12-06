@@ -10,6 +10,7 @@ on:
 
 permissions:
   contents: read
+  id-token: write # Qlty coverage upload over OIDC
 
 jobs:
   unit:
@@ -36,9 +37,24 @@ jobs:
           Set-ItemProperty -Path $key -Name LongPathsEnabled -Value 1
           Get-ItemProperty -Path $key -Name LongPathsEnabled | Select-Object LongPathsEnabled
 
+      - name: Install coverage
+        shell: pwsh
+        run: python -m pip install coverage==7.10.6
+
       - name: Run the unit suite
         shell: pwsh
-        run: python -m unittest discover -s tests -v
+        run: python -m coverage run --include='lrclean/*' -m unittest discover -s tests -v
+
+      - name: Write the coverage report
+        shell: pwsh
+        run: python -m coverage xml -o coverage.xml
+
+      - name: Upload coverage to Qlty
+        if: ${{ !github.event.pull_request.head.repo.fork }}
+        uses: qltysh/qlty-action/coverage@v2
+        with:
+          oidc: true
+          files: coverage.xml
 
       # Reads the first dated heading of the changelog and the project
       # version; on a tag, the tag without its leading v is the third value.

@@ -15,6 +15,7 @@ jobs:
   checks:
     permissions:
       contents: read
+      id-token: write # ci.yml uploads coverage to Qlty over OIDC
     uses: ./.github/workflows/ci.yml
 
   build:
