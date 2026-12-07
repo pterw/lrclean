@@ -59,7 +59,9 @@ class BackupEndToEndTests(E2eCase):
                       for here, _, names in os.walk(root) for name in names)
 
     def test_whole_run_leaves_the_library_unchanged_and_copies_every_selected_file_rule_17(self):
-        """GIVEN a synthetic library with raw, sidecar, JPEG, hard-link, container, and placeholder files, WHEN backup-plan, backup-run --apply, and backup-verify run on both archives, THEN selected files copy byte-for-byte with mtime preserved and library/catalogs stay unchanged (Rule 17)."""
+        """GIVEN a synthetic library with raw, sidecar, JPEG, hard-link, container, and placeholder files,
+        WHEN backup-plan, backup-run --apply, and backup-verify run on both archives,
+        THEN selected files copy byte-for-byte with mtime preserved and library/catalogs stay unchanged (Rule 17)."""
         before = listing(self.roots, self.base)
         self.plan()
         for n in (1, 2):
@@ -79,7 +81,9 @@ class BackupEndToEndTests(E2eCase):
         self.assertFalse(os.path.exists(os.path.join(self.archives[0], "misc")))  # the placeholder
 
     def test_second_apply_copies_nothing_and_a_changed_destination_is_a_conflict_rules_18_21_23(self):
-        """GIVEN completed archive backups, WHEN backup-run --apply repeats and then one destination byte is altered, THEN the repeat copies nothing and subsequent verify and apply report conflict without overwriting (Rules 18, 21, 23)."""
+        """GIVEN completed archive backups,
+        WHEN backup-run --apply repeats and then one destination byte is altered,
+        THEN the repeat copies nothing and subsequent verify and apply report conflict without overwriting (Rules 18, 21, 23)."""
         self.plan()
         self.assertEqual(self.apply(1)[0], 0)
         copied = len(self.writes)
@@ -106,7 +110,9 @@ class BackupEndToEndTests(E2eCase):
             self.assertEqual(handle.read(), damaged)
 
     def test_dry_run_and_plan_copy_nothing_rule_8(self):
-        """GIVEN an inventoried library, WHEN backup-plan and dry-run backup-run execute, THEN no archive files, journals, or library modifications occur (Rule 8)."""
+        """GIVEN an inventoried library,
+        WHEN backup-plan and dry-run backup-run execute,
+        THEN no archive files, journals, or library modifications occur (Rule 8)."""
         before = listing(self.roots, self.base)
         self.run_steps("catalogs", "inventory")
         self.assertEqual(listing(self.archives, ""), [])
@@ -123,7 +129,9 @@ class BackupEndToEndTests(E2eCase):
         self.assertEqual(listing(self.roots, self.base), before)
 
     def test_source_edited_after_the_plan_is_changed_and_has_no_destination_rule_21(self):
-        """GIVEN a source file modified after backup-plan, WHEN backup-run --apply executes, THEN it exits 6, marks that file changed without copying it, and verifies remaining files (Rule 21)."""
+        """GIVEN a source file modified after backup-plan,
+        WHEN backup-run --apply executes,
+        THEN it exits 6, marks that file changed without copying it, and verifies remaining files (Rule 21)."""
         self.plan()
         edited = os.path.join(self.photos, "other", "IMG_0001.ARW")
         with open(edited, "ab") as handle:
@@ -137,7 +145,9 @@ class BackupEndToEndTests(E2eCase):
                          set())
 
     def test_source_edited_and_planned_again_is_a_conflict_not_verified_rule_21(self):
-        """GIVEN a source file edited and replanned over an existing archive copy, WHEN dry-run, --apply, and backup-verify run, THEN dry-run shows dest_exists, --apply exits 6 with conflict preserving the archive file, and verify exits 6 (Rule 21)."""
+        """GIVEN a source file edited and replanned over an existing archive copy,
+        WHEN dry-run, --apply, and backup-verify run,
+        THEN dry-run shows dest_exists, --apply exits 6 with conflict preserving the archive file, and verify exits 6 (Rule 21)."""
         self.plan()
         self.assertEqual(self.apply(1)[0], 0)
         edited = os.path.join(self.photos, "shoot-a", "notes.txt")

@@ -126,7 +126,9 @@ class RejectsRefusalTests(RejectsCase):
         return err
 
     def test_configuration_refusals_exit_two_and_change_nothing(self):
-        """GIVEN missing or single archive roots or an excluded live catalog WHEN rejects runs THEN it exits 2 and writes nothing to out/ (Rules 33, 34)."""
+        """GIVEN missing or single archive roots or an excluded live catalog
+        WHEN rejects runs
+        THEN it exits 2 and writes nothing to out/ (Rules 33, 34)."""
         cases = {
             "no archive roots": {k: v for k, v in self.config.items() if k != "archive_roots"},
             "one archive root": {**self.config, "archive_roots": self.arch[:1]},
@@ -139,11 +141,15 @@ class RejectsRefusalTests(RejectsCase):
                 self.refused(2, config)
 
     def test_two_archive_roots_on_one_volume_exit_two_and_change_nothing(self):
-        """GIVEN two archive roots sharing one volume WHEN rejects runs THEN it exits 2 and writes nothing to out/ (Rule 33)."""
+        """GIVEN two archive roots sharing one volume
+        WHEN rejects runs
+        THEN it exits 2 and writes nothing to out/ (Rule 33)."""
         self.refused(2, volume_of=lambda p: "x:")
 
     def test_a_malformed_manifest_or_verified_list_exits_two_and_changes_nothing(self):
-        """GIVEN a malformed backup manifest or verified CSV WHEN rejects runs THEN it exits 2 naming the file and leaves out/ unchanged (Rule 33)."""
+        """GIVEN a malformed backup manifest or verified CSV
+        WHEN rejects runs
+        THEN it exits 2 naming the file and leaves out/ unchanged (Rule 33)."""
         for name in ("backup-manifest-2.csv", "backup-verified-1.csv"):
             with self.subTest(name):
                 self.steps()
@@ -155,7 +161,9 @@ class RejectsRefusalTests(RejectsCase):
                 self.assertIn(name, err)
 
     def test_steps_that_are_missing_or_stale_exit_four_and_change_nothing(self):
-        """GIVEN missing or stale catalog prerequisites or unmatched catalog role entries WHEN rejects or copies runs THEN it exits 4 warning not to act on old reports (Rules 34, 46)."""
+        """GIVEN missing or stale catalog prerequisites or unmatched catalog role entries
+        WHEN rejects or copies runs
+        THEN it exits 4 warning not to act on old reports (Rules 34, 46)."""
         def live_none(): self.write_config({**self.config, "live_catalog": None})
         def grown(): self.append(self.live, b"x")
         def locked(): self.append(self.live + ".lock", b"")
@@ -210,7 +218,9 @@ class RejectsRefusalTests(RejectsCase):
                     self.write_config(self.config)
 
     def test_a_first_run_without_a_database_exits_four_and_leaves_no_row(self):
-        """GIVEN a fresh work directory with no prior scans WHEN rejects runs THEN it exits 4 without warning of old reports and leaves all database tables empty (Rule 34)."""
+        """GIVEN a fresh work directory with no prior scans
+        WHEN rejects runs
+        THEN it exits 4 without warning of old reports and leaves all database tables empty (Rule 34)."""
         before = self.snapshot()
         code, err = self.go()
         self.assertEqual((code, self.snapshot()), (4, before), err)
@@ -224,7 +234,9 @@ class RejectsRefusalTests(RejectsCase):
         self.assertNotIn("must not be acted on", err)
 
     def test_rule34_removed_root_stale_catalog_stage_cure_and_exclusion_sequence(self):
-        """GIVEN a catalog removed from catalog_roots and modified WHEN stage runs THEN it exits 4 with the exclusion cure and succeeds after excluding and rescanning (Rule 34)."""
+        """GIVEN a catalog removed from catalog_roots and modified
+        WHEN stage runs
+        THEN it exits 4 with the exclusion cure and succeeds after excluding and rescanning (Rule 34)."""
         vol = self.vol()
         old_dir = os.path.join(self.top, "cats-old")
         os.makedirs(old_dir)
@@ -276,7 +288,9 @@ class RejectsRefusalTests(RejectsCase):
         self.assertFalse(os.path.exists(source))
 
     def test_rule5_25_catalog_root_absent_or_non_directory_gives_matching_cure(self):
-        """GIVEN a disconnected catalog root or one replaced by a regular file WHEN rejects, copies, stage, or report runs THEN each gives the matching recovery cure (Rules 5, 25, 34)."""
+        """GIVEN a disconnected catalog root or one replaced by a regular file
+        WHEN rejects, copies, stage, or report runs
+        THEN each gives the matching recovery cure (Rules 5, 25, 34)."""
         vol = self.vol()
         live_dir = os.path.join(self.top, "cats-live")
         file_dir = os.path.join(self.top, "cats-file")
@@ -333,7 +347,9 @@ class RejectsRefusalTests(RejectsCase):
 
 class RejectsRunTests(RejectsCase):
     def test_a_reject_with_two_verified_copies_is_listed_and_three_files_are_written(self):
-        """GIVEN a rejected photo verified on two archive roots WHEN rejects runs THEN it exits 0, marks it on_list, and writes the three rejects outputs (Rules 31, 33)."""
+        """GIVEN a rejected photo verified on two archive roots
+        WHEN rejects runs
+        THEN it exits 0, marks it on_list, and writes the three rejects outputs (Rules 31, 33)."""
         self.steps()
         code, err = self.go()
         self.assertEqual((code, err), (0, ""))
@@ -345,7 +361,9 @@ class RejectsRunTests(RejectsCase):
         self.assertIn("1 rejects", self.stdout)
 
     def test_a_sidecar_named_after_the_whole_photo_name_travels_from_the_files_scan(self):
-        """GIVEN a rejected photo with .ARW.xmp and .ARW.acr sidecars WHEN rejects runs before and after archiving them THEN it holds outside_backup first and lists both on_list after (Rule 36)."""
+        """GIVEN a rejected photo with .ARW.xmp and .ARW.acr sidecars
+        WHEN rejects runs before and after archiving them
+        THEN it holds outside_backup first and lists both on_list after (Rule 36)."""
         self.steps()
         self.assertEqual(self.run_cli("inventory")[0], 0)
         self.assertEqual(self.go()[0], 0)
@@ -387,7 +405,9 @@ class RejectsRunTests(RejectsCase):
         self.assertEqual([(r["sidecars"], r["sidecar_bytes"]) for r in listed], [(f"{spelled_acr};{spelled}", "10")])
 
     def test_no_reject_writes_headers_only(self):
-        """GIVEN catalogs with no rejected photos WHEN rejects runs THEN it exits 0 and writes header-only CSV outputs (Rule 31)."""
+        """GIVEN catalogs with no rejected photos
+        WHEN rejects runs
+        THEN it exits 0 and writes header-only CSV outputs (Rule 31)."""
         self.catalog_of(self.live, [(1, 0), (2, 0)])
         self.catalog_of(self.catalog, [(1, 0)])
         self.steps()
@@ -395,7 +415,9 @@ class RejectsRunTests(RejectsCase):
         self.assertEqual((self.table("rejects.csv"), self.table("reject-removal-list.csv")), ([], []))
 
     def test_an_unreadable_shoot_catalog_makes_every_verdict_coverage_incomplete(self):
-        """GIVEN an unreadable shoot catalog under catalog_roots WHEN rejects runs THEN every verdict is coverage_incomplete and the removal list is empty (Rule 5)."""
+        """GIVEN an unreadable shoot catalog under catalog_roots
+        WHEN rejects runs
+        THEN every verdict is coverage_incomplete and the removal list is empty (Rule 5)."""
         synth.make_unreadable(self.catalog)
         self.steps()
         self.assertEqual(self.go()[0], 0)
@@ -403,7 +425,9 @@ class RejectsRunTests(RejectsCase):
         self.assertEqual(self.table("reject-removal-list.csv"), [])
 
     def test_a_shoot_catalog_in_excluded_catalogs_keeps_nothing_and_is_named(self):
-        """GIVEN a keeping shoot catalog later added to excluded_catalogs WHEN rejects runs THEN the photo becomes on_list and the excluded catalog is named in the summary (Rule 34)."""
+        """GIVEN a keeping shoot catalog later added to excluded_catalogs
+        WHEN rejects runs
+        THEN the photo becomes on_list and the excluded catalog is named in the summary (Rule 34)."""
         self.catalog_of(self.catalog, [(1, 0)])
         self.steps()
         self.assertEqual(self.go()[0], 0)
@@ -414,7 +438,9 @@ class RejectsRunTests(RejectsCase):
         self.assertIn(f"- {self.catalog}: ok", self.summary())
 
     def test_an_old_state_keeps_by_work_only(self):
-        """GIVEN a catalog in old_states WHEN rejects runs for unflagged, picked, and developed entries THEN only picked or developed entries stay kept_for_work (Rule 31)."""
+        """GIVEN a catalog in old_states
+        WHEN rejects runs for unflagged, picked, and developed entries
+        THEN only picked or developed entries stay kept_for_work (Rule 31)."""
         self.write_config({**self.config, "old_states": [self.catalog]})
         for pick, expected in ((0, "on_list"), (1, "kept_for_work")):
             with self.subTest(pick=pick):
@@ -429,7 +455,9 @@ class RejectsRunTests(RejectsCase):
             self.assertEqual(self.verdicts(), ["kept_for_work"])
 
     def test_a_catalog_root_not_connected_now_makes_coverage_incomplete(self):
-        """GIVEN a catalog root disconnected after the catalogs scan WHEN rejects runs THEN verdicts become coverage_incomplete until the root is reconnected (Rule 5)."""
+        """GIVEN a catalog root disconnected after the catalogs scan
+        WHEN rejects runs
+        THEN verdicts become coverage_incomplete until the root is reconnected (Rule 5)."""
         held = os.path.join(self.top, "cats-held")
         empty = os.path.join(self.top, "cats-empty")
         for case, root in (("held a catalog at the scan", held), ("held none at the scan", empty)):
@@ -455,7 +483,9 @@ class RejectsRunTests(RejectsCase):
                 shutil.rmtree(empty)
 
     def test_rule5_excluded_catalogs_never_hides_unlistable_folder_across_report_rejects_and_stage(self):
-        """GIVEN an unlistable folder under catalog_roots even if excluded WHEN report, stage, or rejects runs THEN report logs 11_not_read, stage exits 4, and rejects marks coverage_incomplete (Rule 5)."""
+        """GIVEN an unlistable folder under catalog_roots even if excluded
+        WHEN report, stage, or rejects runs
+        THEN report logs 11_not_read, stage exits 4, and rejects marks coverage_incomplete (Rule 5)."""
         with open(os.path.join(self.lib, "shoot-a", "IMG_0003.ARW"), "wb") as handle:
             handle.write(b"a" * 100)
         for step in ("catalogs", "inventory", "hash"):
@@ -491,7 +521,9 @@ class RejectsRunTests(RejectsCase):
         self.assertEqual(self.table("reject-removal-list.csv"), [])
 
     def test_a_catalog_put_in_a_root_after_the_scan_and_the_root_then_renamed_stays_incomplete(self):
-        """GIVEN a root empty at scan time that later gets a catalog and disconnects WHEN rejects runs THEN coverage stays incomplete naming that root (Rule 5)."""
+        """GIVEN a root empty at scan time that later gets a catalog and disconnects
+        WHEN rejects runs
+        THEN coverage stays incomplete naming that root (Rule 5)."""
         late = os.path.join(self.top, "cats-late")
         os.makedirs(late)
         self.write_config({**self.config, "catalog_roots": [self.cats, late]})
@@ -503,7 +535,9 @@ class RejectsRunTests(RejectsCase):
         self.assertIn(f"- limiting: {late} (not connected now)", self.summary())
 
     def test_a_shoot_catalog_changed_or_appearing_after_the_scan_makes_coverage_incomplete(self):
-        """GIVEN a shoot catalog modified or added after the catalogs scan WHEN rejects runs THEN verdicts become coverage_incomplete naming the limiting catalog (Rule 34)."""
+        """GIVEN a shoot catalog modified or added after the catalogs scan
+        WHEN rejects runs
+        THEN verdicts become coverage_incomplete naming the limiting catalog (Rule 34)."""
         new = os.path.join(self.cats, "new.lrcat")
         def grown(): self.append(self.catalog, b"x")
         def appeared(): self.catalog_of(new, [(1, 0)])
@@ -523,7 +557,9 @@ class RejectsRunTests(RejectsCase):
                     os.remove(new)
 
     def test_the_injected_stat_and_attrs_of_reach_the_verdicts(self):
-        """GIVEN injected stat failure or placeholder attribute on a rejected photo WHEN rejects runs THEN the verdict reflects changed_since_backup or placeholder (Rules 11, 33)."""
+        """GIVEN injected stat failure or placeholder attribute on a rejected photo
+        WHEN rejects runs
+        THEN the verdict reflects changed_since_backup or placeholder (Rules 11, 33)."""
         source = os.path.normcase(os.path.join(self.lib, "shoot-a", "IMG_0001.ARW"))
 
         def failing_stat(path, *args, **kwargs):
@@ -541,7 +577,9 @@ class RejectsRunTests(RejectsCase):
                 self.assertEqual(self.verdicts(), [verdict])
 
     def test_a_scan_under_a_root_removed_from_the_configuration_still_keeps_and_is_listed(self):
-        """GIVEN a scan from a root later removed from catalog_roots WHEN rejects runs THEN that scan still keeps the photo and appears in rejects-summary.md (Rule 34)."""
+        """GIVEN a scan from a root later removed from catalog_roots
+        WHEN rejects runs
+        THEN that scan still keeps the photo and appears in rejects-summary.md (Rule 34)."""
         old = os.path.join(self.top, "cats-old")
         os.makedirs(old)
         self.catalog_of(self.catalog, [(1, 0)])
@@ -554,7 +592,9 @@ class RejectsRunTests(RejectsCase):
         self.assertRegex(self.summary(), rf"- catalogs scan \d+ of {re.escape(old)}: ")
 
     def test_old_states_under_a_removed_root_matches_through_paths_norm(self):
-        """GIVEN an old_states path under a removed root in varied case or separator spellings WHEN rejects runs THEN paths.norm matches it and exits 0 (Rule 34)."""
+        """GIVEN an old_states path under a removed root in varied case or separator spellings
+        WHEN rejects runs
+        THEN paths.norm matches it and exits 0 (Rule 34)."""
         old = os.path.join(self.top, "cats-old")
         os.makedirs(old)
         moved = os.path.join(old, "shoot-a.lrcat")
@@ -581,7 +621,9 @@ class RejectsLiftWiringTests(RejectsCase):
             self.assertEqual(self.run_cli(step)[0], 0)
 
     def test_the_library_hashes_lift_the_develop_hold_when_all_three_steps_ran(self):
-        """GIVEN a developed reject with a byte-identical cataloged twin WHEN catalogs, inventory, hash, and rejects run THEN the develop hold lifts to on_list naming the twin (Rule 31)."""
+        """GIVEN a developed reject with a byte-identical cataloged twin
+        WHEN catalogs, inventory, hash, and rejects run
+        THEN the develop hold lifts to on_list naming the twin (Rule 31)."""
         twin = self.lift_tree()
         self.hashed("catalogs", "inventory", "hash")
         self.assertEqual(self.go(), (0, ""))
@@ -589,7 +631,9 @@ class RejectsLiftWiringTests(RejectsCase):
         self.assertEqual([r["twin"] for r in self.table("rejects.csv")], [twin])
 
     def test_without_a_counted_library_hash_the_reject_stays_kept_for_work_and_nothing_is_refused(self):
-        """GIVEN a developed reject with a twin when hash is missing, deleted, or files scan is partial WHEN rejects runs THEN it exits 0 keeping the reject as kept_for_work (Rule 31)."""
+        """GIVEN a developed reject with a twin when hash is missing, deleted, or files scan is partial
+        WHEN rejects runs
+        THEN it exits 0 keeping the reject as kept_for_work (Rule 31)."""
         partial = "UPDATE scan SET status = 'partial' WHERE kind = 'files'"
         for name, steps, damage in (("hash step not run", ("catalogs", "inventory"), ""),
                                     ("hash rows deleted", ("catalogs", "inventory", "hash"), 'DELETE FROM "hash"'),
@@ -603,7 +647,9 @@ class RejectsLiftWiringTests(RejectsCase):
                 self.assertEqual(self.table("reject-removal-list.csv"), [])
 
     def test_a_twin_held_only_under_a_backup_root_is_never_a_candidate(self):
-        """GIVEN a byte-identical twin located only under a backup root with a full hash WHEN rejects runs THEN it never lifts the develop hold and the reject stays kept_for_work (Rule 31)."""
+        """GIVEN a byte-identical twin located only under a backup root with a full hash
+        WHEN rejects runs
+        THEN it never lifts the develop hold and the reject stays kept_for_work (Rule 31)."""
         self.lift_tree(twin_under=self.backup)
         self.hashed("catalogs", "inventory", "hash")
         # the hash step takes only a sample of a backup file and no full hash of a lone library file: give both one
@@ -622,7 +668,9 @@ class RejectsReadOnlyTests(RejectsCase):
                 for root in (self.lib, self.cats, *self.arch)]
 
     def test_only_out_changes_and_the_outputs_do_not_depend_on_files_scans_or_snapshots(self):
-        """GIVEN a scanned tree needing no develop lift WHEN rejects runs repeatedly and after clearing file, hash, and snapshot state THEN disk trees stay untouched and outputs match (Phase A read-only)."""
+        """GIVEN a scanned tree needing no develop lift
+        WHEN rejects runs repeatedly and after clearing file, hash, and snapshot state
+        THEN disk trees stay untouched and outputs match (Phase A read-only)."""
         for step in ("catalogs", "inventory", "hash"):
             self.assertEqual(self.run_cli(step)[0], 0)
         before = self.listings()
@@ -646,7 +694,9 @@ class RejectsReadOnlyTests(RejectsCase):
         self.assertEqual({n: self.snapshot()[os.path.join(self.out_dir(), n)] for n in outputs}, first)
 
     def test_deleting_the_file_and_hash_rows_changes_the_verdict_only_when_a_lift_depended_on_them(self):
-        """GIVEN a reject with a twin with or without develop settings WHEN file and hash rows are deleted THEN only the developed reject changes from on_list to kept_for_work (Rule 31)."""
+        """GIVEN a reject with a twin with or without develop settings
+        WHEN file and hash rows are deleted
+        THEN only the developed reject changes from on_list to kept_for_work (Rule 31)."""
         for settings, before, after in (("S", "on_list", "kept_for_work"), (None, "kept_for_work", "kept_for_work")):
             with self.subTest(settings=settings):
                 self.lift_tree(settings=settings)
@@ -696,7 +746,9 @@ class CopiesTests(RejectsCase):
             return handle.read()
 
     def test_exit_0_with_a_purged_reject_row_and_with_an_empty_list(self):
-        """GIVEN unrecorded archived copies across hash coverage, purged-reject results, and non-candidate look-alikes WHEN copies runs THEN it exits 0, counts only unhashed library photos, and lists purged-reject copies (Rules 46-49)."""
+        """GIVEN unrecorded archived copies across hash coverage, purged-reject results, and non-candidate look-alikes
+        WHEN copies runs
+        THEN it exits 0, counts only unhashed library photos, and lists purged-reject copies (Rules 46-49)."""
         self.steps()
         self.assertEqual(self.run_cli("inventory")[0], 0)
         self.assertEqual(self.go(), (0, ""))
@@ -760,7 +812,9 @@ class CopiesTests(RejectsCase):
         self.assertEqual(self.stdout.splitlines().count(f"- {stale} files not covered by hash: run hash"), 1)
 
     def test_exit_2_for_the_shared_refusals_and_an_unreadable_purge_result_and_build_is_not_called(self):
-        """GIVEN shared config refusals or a malformed purge result CSV WHEN rejects or copies runs THEN both exit 2 without calling copies.build or calling prior summaries old (Rules 33, 46)."""
+        """GIVEN shared config refusals or a malformed purge result CSV
+        WHEN rejects or copies runs
+        THEN both exit 2 without calling copies.build or calling prior summaries old (Rules 33, 46)."""
         self.steps()
         self.assertEqual(self.run_cli("inventory")[0], 0)
         self.assertEqual(self.go()[0], 0)
@@ -793,7 +847,9 @@ class CopiesTests(RejectsCase):
         self.assertEqual(self.snapshot(), before)
 
     def test_exit_4_for_incomplete_coverage_names_the_summary_and_changes_nothing(self):
-        """GIVEN an unreadable catalog scanned after a prior copies run WHEN copies runs THEN it exits 4 naming out/copies-summary.md and leaves out/ unchanged (Rules 5, 46)."""
+        """GIVEN an unreadable catalog scanned after a prior copies run
+        WHEN copies runs
+        THEN it exits 4 naming out/copies-summary.md and leaves out/ unchanged (Rules 5, 46)."""
         self.steps()
         self.assertEqual(self.run_cli("inventory")[0], 0)
         self.assertEqual(self.go()[0], 0)
@@ -808,7 +864,9 @@ class CopiesTests(RejectsCase):
         self.assertIn("older than the latest scans", err)  # an exit-4 refusal still says the reports are old
 
     def test_both_summaries_name_the_scans_read_before_the_views(self):
-        """GIVEN a newer catalogs scan finishing after latest_views starts WHEN copies or rejects runs THEN each summary names the scan ID read before the views (Rule 34)."""
+        """GIVEN a newer catalogs scan finishing after latest_views starts
+        WHEN copies or rejects runs
+        THEN each summary names the scan ID read before the views (Rule 34)."""
         for command, name in (("copies", "copies-summary.md"), ("rejects", "rejects-summary.md")):
             with self.subTest(command=command):
                 self.steps()
@@ -832,7 +890,9 @@ class CopiesTests(RejectsCase):
                 for root in (self.lib, self.cats, *self.arch)]
 
     def test_a_run_of_one_list_leaves_the_other_list_and_its_summary_as_they_were(self):
-        """GIVEN both copies and rejects configured on one work directory WHEN either runs after the other THEN the other list, its summary, and all disk trees remain unchanged (Rules 31, 46)."""
+        """GIVEN both copies and rejects configured on one work directory
+        WHEN either runs after the other
+        THEN the other list, its summary, and all disk trees remain unchanged (Rules 31, 46)."""
         self.steps()
         self.assertEqual(self.run_cli("inventory")[0], 0)
         self.purge_result()
@@ -888,7 +948,9 @@ class ExitCodeTests(RejectsCase):
         return mock.patch("lrclean.catalogs.subprocess.run", fail)
 
     def test_each_situation_ends_with_its_documented_code_naming_its_root_or_file(self):
-        """GIVEN missing drives, occupied tool paths, failing tasklist, or corrupt work database WHEN backup, rejects, or catalogs runs THEN each exits with its documented code naming the root or file and no traceback (Rules 5, 25, 33)."""
+        """GIVEN missing drives, occupied tool paths, failing tasklist, or corrupt work database
+        WHEN backup, rejects, or catalogs runs
+        THEN each exits with its documented code naming the root or file and no traceback (Rules 5, 25, 33)."""
         manifest = os.path.join(self.out_dir(), "backup-manifest-1.csv")
         gone = self.missing_drive()
         stranded = os.path.join(self.top, "stranded-manifest.csv")

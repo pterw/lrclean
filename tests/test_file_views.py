@@ -59,7 +59,9 @@ class PairTests(unittest.TestCase):
                                     coverage_complete=coverage_complete)
 
     def test_pairs_match_case_insensitively_and_ignore_other_names_folders_and_backup(self):
-        """GIVEN library and backup RAW+JPEG files with mixed case, other names, and other folders, WHEN pair_rows runs, THEN only same-folder case-insensitive library pairs are counted (Rule 12)."""
+        """GIVEN library and backup RAW+JPEG files with mixed case, other names, and other folders,
+        WHEN pair_rows runs,
+        THEN only same-folder case-insensitive library pairs are counted (Rule 12)."""
         s = lib_scene(self)
         s.file(f"{LIB}/shoot-a/IMG_0001.ARW")
         s.file(f"{LIB}/shoot-a/img_0001.JPG", size=7)
@@ -72,7 +74,9 @@ class PairTests(unittest.TestCase):
                          [(f"{LIB}/shoot-a", 1, 7)])
 
     def test_three_way_split_sums_to_pairs_and_bytes(self):
-        """GIVEN pairs recorded as sidecar, own photo, uncatalogued, or only in excluded catalogs under complete and incomplete coverage, WHEN pair_rows runs, THEN splits sum to totals and incomplete coverage warns (Section 6)."""
+        """GIVEN pairs recorded as sidecar, own photo, uncatalogued, or only in excluded catalogs under complete and incomplete coverage,
+        WHEN pair_rows runs,
+        THEN splits sum to totals and incomplete coverage warns (Section 6)."""
         s = lib_scene(self)
         for n, size in (("1", 10), ("2", 20), ("3", 40)):
             s.file(f"{LIB}/a/IMG_000{n}.ARW")
@@ -100,7 +104,9 @@ class PairTests(unittest.TestCase):
         self.assertIn(file_views.PAIR_HOW, limited["how_decided"])
 
     def test_same_time_counts_within_two_seconds_only(self):
-        """GIVEN RAW+JPEG pairs 1s, 2s, 2s+1ns, and 1h apart, WHEN pair_rows runs, THEN pairs within two seconds inclusive count as same_time while all stay in pairs (Rule 12)."""
+        """GIVEN RAW+JPEG pairs 1s, 2s, 2s+1ns, and 1h apart,
+        WHEN pair_rows runs,
+        THEN pairs within two seconds inclusive count as same_time while all stay in pairs (Rule 12)."""
         s = lib_scene(self)
         s.file(f"{LIB}/a/IMG_0001.ARW", mtime=100 * SEC)
         s.file(f"{LIB}/a/IMG_0001.JPG", mtime=101 * SEC, size=5)
@@ -116,7 +122,9 @@ class PairTests(unittest.TestCase):
         self.assertIn("export", r["how_decided"])
 
     def test_any_raw_of_the_base_name_within_two_seconds_makes_the_pair_same_time(self):
-        """GIVEN a JPEG sharing its base name with an ARW within 2s and a later DNG in either order, WHEN pair_rows runs, THEN it counts once as same_time so DNG conversion does not hide camera pairs (Rule 12)."""
+        """GIVEN a JPEG sharing its base name with an ARW within 2s and a later DNG in either order,
+        WHEN pair_rows runs,
+        THEN it counts once as same_time so DNG conversion does not hide camera pairs (Rule 12)."""
         s = lib_scene(self)
         s.file(f"{LIB}/a/IMG_0001.DNG", mtime=5000 * SEC)
         s.file(f"{LIB}/a/IMG_0001.ARW", mtime=100 * SEC)
@@ -129,7 +137,9 @@ class PairTests(unittest.TestCase):
         self.assertIn("one pair per JPEG", r["how_decided"])
 
     def test_pairs_under_a_root_that_is_not_complete_are_not_listed(self):
-        """GIVEN a RAW+JPEG pair under a library root whose latest scan is partial, WHEN pair_rows runs, THEN no pair rows are returned (Rule 1)."""
+        """GIVEN a RAW+JPEG pair under a library root whose latest scan is partial,
+        WHEN pair_rows runs,
+        THEN no pair rows are returned (Rule 1)."""
         s = Scene(self)
         s.scan(LIB, status="partial")
         s.file(f"{LIB}/a/IMG_0001.ARW")
@@ -159,7 +169,9 @@ class ContainerTests(unittest.TestCase):
         return {paths.split_path(r["container"])[1]: r for r in rows}
 
     def test_only_cache_is_reclaimable_with_its_bytes_and_beside_catalog(self):
-        """GIVEN cache, storage, unknown, and backup .lrdata containers with a beside catalog, WHEN container_rows runs, THEN only library caches are reclaimable with bytes and beside catalog state (Rule 11)."""
+        """GIVEN cache, storage, unknown, and backup .lrdata containers with a beside catalog,
+        WHEN container_rows runs,
+        THEN only library caches are reclaimable with bytes and beside catalog state (Rule 11)."""
         rows = self.rows(self.build())
         self.assertEqual(len(rows), 3)
         self.assertNotIn("backup-only previews.lrdata", rows)
@@ -174,7 +186,9 @@ class ContainerTests(unittest.TestCase):
         self.assertEqual(rows["mystery.lrdata"]["catalog_beside"], "none")
 
     def test_container_on_a_root_that_is_not_complete_is_not_listed(self):
-        """GIVEN a preview cache container under a partial library scan, WHEN container_rows runs, THEN no container rows are returned (Rule 1, Rule 11, Section 9)."""
+        """GIVEN a preview cache container under a partial library scan,
+        WHEN container_rows runs,
+        THEN no container rows are returned (Rule 1, Rule 11, Section 9)."""
         s = Scene(self)
         s.scan(LIB, status="partial")
         path = f"{LIB}/x/shoot-a previews.lrdata"
@@ -183,7 +197,9 @@ class ContainerTests(unittest.TestCase):
         self.assertEqual(rows, [])
 
     def test_catalog_beside_needs_the_stem_to_end_at_a_space_or_dot(self):
-        """GIVEN a container whose name extends a beside catalog stem with -v2 before and after adding its matching catalog, WHEN container_rows runs, THEN only a stem ending at space or dot matches (Rule 11)."""
+        """GIVEN a container whose name extends a beside catalog stem with -v2 before and after adding its matching catalog,
+        WHEN container_rows runs,
+        THEN only a stem ending at space or dot matches (Rule 11)."""
         s = self.build()
         path = f"{LIB}/x/shoot-a-v2 previews.lrdata"
         s.file(path, ext="lrdata", container=paths.make_container("cache", paths.norm(path)))
@@ -195,7 +211,9 @@ class ContainerTests(unittest.TestCase):
         self.assertEqual(rows["shoot-a previews.lrdata"]["catalog_beside"], f"{LIB}/x/shoot-a.lrcat")
 
     def test_cache_is_unverified_while_coverage_is_incomplete(self):
-        """GIVEN a library preview cache when catalog coverage is incomplete, WHEN container_rows runs with coverage_complete=False, THEN reclaimable is unverified and how_decided notes incomplete coverage (Rule 11)."""
+        """GIVEN a library preview cache when catalog coverage is incomplete,
+        WHEN container_rows runs with coverage_complete=False,
+        THEN reclaimable is unverified and how_decided notes incomplete coverage (Rule 11)."""
         cache = self.rows(self.build(), complete=False)["shoot-a previews.lrdata"]
         self.assertEqual(cache["reclaimable"], "unverified")
         self.assertIn("coverage incomplete", cache["how_decided"])
@@ -203,7 +221,9 @@ class ContainerTests(unittest.TestCase):
 
 class LooseTests(unittest.TestCase):
     def test_loose_photos_outside_photo_root_and_app_folders_unlisted(self):
-        """GIVEN files inside photo_root, in a prefix-similar folder, in app folders, in another folder, and on backup roots, WHEN loose_rows runs, THEN only outside-photo_root library folders list with app folders grouped unlisted (Section 10)."""
+        """GIVEN files inside photo_root, in a prefix-similar folder, in app folders, in another folder, and on backup roots,
+        WHEN loose_rows runs,
+        THEN only outside-photo_root library folders list with app folders grouped unlisted (Section 10)."""
         s = lib_scene(self)
         s.file(f"{LIB}/photos/a/IMG_0001.ARW")
         s.file(f"{LIB}/other/IMG_0002.ARW", size=3)
@@ -229,7 +249,9 @@ class NotReadTests(unittest.TestCase):
             s.conn, library_roots=[LIB], backup_roots=[BAK, "C:/bak2", "C:/bak3"], coverage=cov)
 
     def test_each_cause_gives_one_row_of_its_kind(self):
-        """GIVEN placeholders, unreadable/linked folders, partial/unconnected/unscanned roots, and limiting catalogs, WHEN not_read_rows runs, THEN each cause yields its row kind and excludes owner-excluded catalogs (Rule 5, Rule 7, Section 11)."""
+        """GIVEN placeholders, unreadable/linked folders, partial/unconnected/unscanned roots, and limiting catalogs,
+        WHEN not_read_rows runs,
+        THEN each cause yields its row kind and excludes owner-excluded catalogs (Rule 5, Rule 7, Section 11)."""
         s = Scene(self)
         s.scan(LIB)
         s.scan(BAK, status="partial")
@@ -266,7 +288,9 @@ class NotReadTests(unittest.TestCase):
         self.assertIn("could not be listed", unlisted["how_decided"])
 
     def test_unscanned_catalog_root_is_limiting_and_unscanned_library_is_silent(self):
-        """GIVEN an unscanned catalog root and an unscanned library root, WHEN not_read_rows runs, THEN only the unscanned catalog root emits a limiting_catalog row (Rule 5, Section 11)."""
+        """GIVEN an unscanned catalog root and an unscanned library root,
+        WHEN not_read_rows runs,
+        THEN only the unscanned catalog root emits a limiting_catalog row (Rule 5, Section 11)."""
         s = Scene(self)
         cov = classify.coverage(s.conn, catalog_roots=[CAT], excluded_catalogs=[])
         rows = file_views.not_read_rows(s.conn, library_roots=[LIB], backup_roots=[], coverage=cov)

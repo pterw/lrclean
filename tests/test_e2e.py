@@ -164,7 +164,9 @@ class E2eCase(unittest.TestCase):
 
 class FullRunTests(E2eCase):
     def test_every_subcommand_then_one_expected_row_in_each_csv(self):
-        """GIVEN a synthetic library covering recorded keepers, twins, hard links, pairs, placeholders, containers, loose files, and missing records, WHEN the full Phase A workflow runs, THEN all 11 CSVs and summary.md match expected verdicts."""
+        """GIVEN a synthetic library covering recorded keepers, twins, hard links, pairs, placeholders, containers, loose files, and missing records,
+        WHEN the full Phase A workflow runs,
+        THEN all 11 CSVs and summary.md match expected verdicts."""
         self.run_to_hash()
         self.run_steps("report")
         self.assertEqual(len(os.listdir(self.out())), 12)
@@ -210,7 +212,9 @@ class FullRunTests(E2eCase):
         self.assertEqual(self.only(11, kind="placeholder")["item"], self.placeholder)
 
     def test_catalog_not_owner_excluded_limits_coverage_rule_5(self):
-        """GIVEN an unreadable catalog not listed in excluded_catalogs, WHEN report runs, THEN safe candidates are empty and section 4 and summary.md report incomplete coverage (Rule 5)."""
+        """GIVEN an unreadable catalog not listed in excluded_catalogs,
+        WHEN report runs,
+        THEN safe candidates are empty and section 4 and summary.md report incomplete coverage (Rule 5)."""
         self.run_to_hash()
         self.write_config({**self.config, "excluded_catalogs": []})
         self.run_steps("report")
@@ -220,7 +224,9 @@ class FullRunTests(E2eCase):
         self.assertIn(f"- {self.broken}: unreadable (limits coverage)", self.summary())
 
     def test_changed_live_catalog_leaves_no_safe_candidate_rule_5(self):
-        """GIVEN a live catalog modified after the catalogs scan, WHEN report runs, THEN safe candidates are empty and sections 4 and 11 record the changed catalog (Rule 5)."""
+        """GIVEN a live catalog modified after the catalogs scan,
+        WHEN report runs,
+        THEN safe candidates are empty and sections 4 and 11 record the changed catalog (Rule 5)."""
         self.run_to_hash()
         st = os.stat(self.live)
         os.utime(self.live, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000_000))
@@ -231,7 +237,9 @@ class FullRunTests(E2eCase):
                          f"{self.live} (changed since its snapshot)")
 
     def test_catalog_saved_after_the_catalogs_step_leaves_no_safe_candidate(self):
-        """GIVEN a new catalog saved after the catalogs scan, WHEN report runs, THEN safe candidates are empty and sections 4, 11, and summary.md name the new catalog (Rule 5)."""
+        """GIVEN a new catalog saved after the catalogs scan,
+        WHEN report runs,
+        THEN safe candidates are empty and sections 4, 11, and summary.md name the new catalog (Rule 5)."""
         self.run_to_hash()
         late = os.path.join(self.cats, "late.lrcat")
         root = self.lib.replace("\\", "/") + "/"
@@ -245,7 +253,9 @@ class FullRunTests(E2eCase):
         self.assertEqual(self.only(11, kind="limiting_catalog", item=cause)["detail"], "")
 
     def test_keeper_deleted_after_hash_is_changed_since_scan_rule_13(self):
-        """GIVEN a keeper file deleted after hashing, WHEN report runs, THEN safe candidates are empty and section 4 classifies its twin as changed_since_scan (Rule 13)."""
+        """GIVEN a keeper file deleted after hashing,
+        WHEN report runs,
+        THEN safe candidates are empty and section 4 classifies its twin as changed_since_scan (Rule 13)."""
         self.run_to_hash()
         os.remove(self.keeper)
         self.run_steps("report")
@@ -254,7 +264,9 @@ class FullRunTests(E2eCase):
 
 class ReadOnlyTests(E2eCase):
     def test_nothing_outside_the_base_changes_and_a_second_run_repeats_rules_14_15(self):
-        """GIVEN a synthetic tree including -wal, -shm, and .lock files, WHEN the full Phase A workflow runs twice, THEN nothing outside base changes, base is not inventoried, and outputs repeat identically (Rules 14, 15)."""
+        """GIVEN a synthetic tree including -wal, -shm, and .lock files,
+        WHEN the full Phase A workflow runs twice,
+        THEN nothing outside base changes, base is not inventoried, and outputs repeat identically (Rules 14, 15)."""
         roots = [self.top]
         before = listing(roots, self.base)
         listed = [row[0] for row in before]

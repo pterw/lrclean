@@ -179,13 +179,17 @@ class WorldCase(unittest.TestCase):
 
 class CountedHashTests(WorldCase):
     def test_a_twin_is_returned_when_every_counting_condition_holds(self):
-        """GIVEN a reject and identical twin files in complete scans with matching live stats WHEN twin_candidates runs THEN all matching twins are returned (Rule 26a condition 1)."""
+        """GIVEN a reject and identical twin files in complete scans with matching live stats
+        WHEN twin_candidates runs
+        THEN all matching twins are returned (Rule 26a condition 1)."""
         w = self.world()
         _build(w)
         self.assertEqual(w.candidates(), [BAD, GOOD])
 
     def test_no_candidate_when_the_hash_does_not_count(self):
-        """GIVEN a hash row with mismatched size, mtime, or index, missing/empty full hash, or wrong volume on either side WHEN twin_candidates runs THEN that side does not count (Rule 26a condition 1)."""
+        """GIVEN a hash row with mismatched size, mtime, or index, missing/empty full hash, or wrong volume on either side
+        WHEN twin_candidates runs
+        THEN that side does not count (Rule 26a condition 1)."""
         self.assert_per_side({
             "size": _hash_differs(size=SIZE + 1),
             "mtime": _hash_differs(mtime=MTIME + 1),
@@ -202,7 +206,9 @@ class CountedHashTests(WorldCase):
                 self.assertEqual(w.candidates(), [])
 
     def test_no_candidate_when_stat_now_differs_from_the_row(self):
-        """GIVEN a live stat differing in size, mtime, or index or raising OSError on either side WHEN twin_candidates runs THEN that side yields no candidate (Rule 26a condition 1)."""
+        """GIVEN a live stat differing in size, mtime, or index or raising OSError on either side
+        WHEN twin_candidates runs
+        THEN that side yields no candidate (Rule 26a condition 1)."""
         self.assert_per_side({
             "size": _live_differs(st_size=SIZE + 1),
             "mtime": _live_differs(st_mtime_ns=MTIME + 1),
@@ -212,7 +218,9 @@ class CountedHashTests(WorldCase):
         })
 
     def test_no_candidate_when_the_scans_do_not_give_one_counted_hash(self):
-        """GIVEN a latest scan that is partial, omits the path, is a backup root, or carries a hash with changed mtime WHEN twin_candidates runs THEN no counted hash matches (Rule 26a condition 1 / Rule 1)."""
+        """GIVEN a latest scan that is partial, omits the path, is a backup root, or carries a hash with changed mtime
+        WHEN twin_candidates runs
+        THEN no counted hash matches (Rule 26a condition 1 / Rule 1)."""
         self.assert_per_side({
             "latest scan partial": _partial,
             "absent from the latest scan": _absent_from_latest,
@@ -221,7 +229,9 @@ class CountedHashTests(WorldCase):
         })
 
     def test_counting_rows_that_disagree_drop_the_path_whichever_row_is_picked(self):
-        """GIVEN a path with two counting hash rows holding different full digests WHEN twin_candidates runs THEN the path is dropped regardless of which digest other files share (Rule 26a condition 1)."""
+        """GIVEN a path with two counting hash rows holding different full digests
+        WHEN twin_candidates runs
+        THEN the path is dropped regardless of which digest other files share (Rule 26a condition 1)."""
         # The two rows are "aa" and "bb"; the other paths share one of them, so a wrong pick of either returns a twin.
         for full in ("aa", "bb"):
             for side in ("reject", "twin"):
@@ -234,7 +244,9 @@ class CountedHashTests(WorldCase):
                     self.assertEqual(w.candidates(), [] if side == "reject" else [GOOD])
 
     def test_a_hash_carried_from_the_first_of_three_scans_counts(self):
-        """GIVEN a file hashed in an earlier scan, skipped in a middle scan, and matching in the latest scan WHEN twin_candidates runs THEN the carried hash counts (Rule 26a condition 1)."""
+        """GIVEN a file hashed in an earlier scan, skipped in a middle scan, and matching in the latest scan
+        WHEN twin_candidates runs
+        THEN the carried hash counts (Rule 26a condition 1)."""
         for side in ("reject", "twin"):
             with self.subTest(side=side):
                 w = self.world()
@@ -242,7 +254,9 @@ class CountedHashTests(WorldCase):
                 self.assertEqual(w.candidates(), [BAD, GOOD])
 
     def test_prior_hash_is_not_counted_when_latest_scan_records_a_link(self):
-        """GIVEN a path hashed in an earlier scan whose latest scan records a link WHEN load_hashes runs THEN the path is excluded from the index (Rule 26a condition 1 / Rule 15)."""
+        """GIVEN a path hashed in an earlier scan whose latest scan records a link
+        WHEN load_hashes runs
+        THEN the path is excluded from the index (Rule 26a condition 1 / Rule 15)."""
         w = self.world()
         root = _root_of(REJECT)
         w.new_scan(root)
@@ -256,17 +270,23 @@ class CountedHashTests(WorldCase):
 
 class MatchTests(WorldCase):
     def test_the_empty_index_gives_nothing(self):
-        """GIVEN an empty HashIndex WHEN twin_candidates runs THEN an empty list is returned (Rule 26a condition 1)."""
+        """GIVEN an empty HashIndex
+        WHEN twin_candidates runs
+        THEN an empty list is returned (Rule 26a condition 1)."""
         self.assertEqual(twin_candidates(EMPTY, paths.norm(REJECT), stat=self.world().stat), [])
 
     def test_the_reject_alone_is_not_its_own_candidate(self):
-        """GIVEN only the reject in the hash index WHEN twin_candidates runs THEN no candidate is returned so a file cannot be its own twin (Rule 26a condition 1)."""
+        """GIVEN only the reject in the hash index
+        WHEN twin_candidates runs
+        THEN no candidate is returned so a file cannot be its own twin (Rule 26a condition 1)."""
         w = self.world()
         _normal(w, REJECT)
         self.assertEqual(w.candidates(), [])
 
     def test_paths_with_another_full_hash_or_size_are_no_twins(self):
-        """GIVEN files differing in full hash or size alongside an identical file WHEN twin_candidates runs THEN only the identical twin is returned (Rule 26a condition 1 / Rule 8)."""
+        """GIVEN files differing in full hash or size alongside an identical file
+        WHEN twin_candidates runs
+        THEN only the identical twin is returned (Rule 26a condition 1 / Rule 8)."""
         w = self.world()
         _normal(w, REJECT)
         w.hash(w.file(BAD, LIB_A), BAD, full="bb")
@@ -275,14 +295,18 @@ class MatchTests(WorldCase):
         self.assertEqual(w.candidates(), [GOOD])
 
     def test_two_passing_paths_come_back_in_path_norm_order(self):
-        """GIVEN multiple matching twins inserted out of order WHEN twin_candidates runs THEN candidates return sorted by path_norm (Rule 26a)."""
+        """GIVEN multiple matching twins inserted out of order
+        WHEN twin_candidates runs
+        THEN candidates return sorted by path_norm (Rule 26a)."""
         w = self.world()
         for path in (REJECT, OTHER, GOOD, BAD):
             _normal(w, path)
         self.assertEqual(w.candidates(), [BAD, GOOD, OTHER])
 
     def test_a_twin_that_is_gone_or_a_placeholder_is_dropped_between_a_good_one_before_and_after(self):
-        """GIVEN three matching twins where the middle one is gone or a placeholder WHEN twin_candidates runs THEN only the two live non-placeholder twins return (Rule 26a conditions 1-2 / Rule 7)."""
+        """GIVEN three matching twins where the middle one is gone or a placeholder
+        WHEN twin_candidates runs
+        THEN only the two live non-placeholder twins return (Rule 26a conditions 1-2 / Rule 7)."""
         for how in ("gone", "injected attrs", "stat attrs"):
             with self.subTest(how=how):
                 w = self.world()
@@ -300,7 +324,9 @@ class MatchTests(WorldCase):
 
 class TwoFilesTests(WorldCase):
     def test_a_junction_name_of_the_reject_is_dropped_and_a_later_path_returned(self):
-        """GIVEN a second path sharing the reject's file index alongside a separate copy WHEN twin_candidates runs THEN the alias is dropped and the separate copy is returned (Rule 26a condition 1 / Rule 10)."""
+        """GIVEN a second path sharing the reject's file index alongside a separate copy
+        WHEN twin_candidates runs
+        THEN the alias is dropped and the separate copy is returned (Rule 26a condition 1 / Rule 10)."""
         w = self.world()
         _normal(w, REJECT)
         shared = w.file_index(REJECT)
@@ -309,7 +335,9 @@ class TwoFilesTests(WorldCase):
         self.assertEqual(w.candidates(), [GOOD])
 
     def test_one_field_of_the_pair_alone_still_leaves_a_candidate(self):
-        """GIVEN a candidate sharing only st_ino or only st_dev with the reject WHEN twin_candidates runs THEN it counts as a distinct file candidate (Rule 26a condition 1 / Rule 10)."""
+        """GIVEN a candidate sharing only st_ino or only st_dev with the reject
+        WHEN twin_candidates runs
+        THEN it counts as a distinct file candidate (Rule 26a condition 1 / Rule 10)."""
         for name, (same_index, dev) in {"same index, another device": (True, 2),
                                         "same device, another index": (False, 1)}.items():
             with self.subTest(case=name):
@@ -321,7 +349,9 @@ class TwoFilesTests(WorldCase):
                 self.assertEqual(w.candidates(), [BAD])
 
     def test_a_real_hard_link_of_the_reject_is_dropped_and_a_copy_returned(self):
-        """GIVEN a real hard link to the reject and an independent identical copy on disk WHEN twin_candidates runs THEN the hard link is dropped and the copy is returned (Rule 26a condition 1 / Rule 10)."""
+        """GIVEN a real hard link to the reject and an independent identical copy on disk
+        WHEN twin_candidates runs
+        THEN the hard link is dropped and the copy is returned (Rule 26a condition 1 / Rule 10)."""
         w = self.world()
         with tempfile.TemporaryDirectory() as lib:
             made = {name: os.path.join(lib, *name.split("/"))

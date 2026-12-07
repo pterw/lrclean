@@ -38,11 +38,15 @@ class StoreTests(unittest.TestCase):
         return self.other().execute(f'SELECT COUNT(*) FROM "{table}"').fetchone()[0]
 
     def test_connect_uses_wal_so_commits_do_not_wait_for_the_disk(self):
-        """GIVEN a work database opened with store.connect, WHEN journal_mode is queried, THEN SQLite is in WAL mode."""
+        """GIVEN a work database opened with store.connect,
+        WHEN journal_mode is queried,
+        THEN SQLite is in WAL mode."""
         self.assertEqual(self.conn.execute("PRAGMA journal_mode").fetchone()[0], "wal")
 
     def test_schema_is_exactly_the_frozen_tables_and_columns(self):
-        """GIVEN a freshly initialized database, WHEN its tables and columns are inspected, THEN they match the frozen schema in store.TABLES."""
+        """GIVEN a freshly initialized database,
+        WHEN its tables and columns are inspected,
+        THEN they match the frozen schema in store.TABLES."""
         tables = [r[0] for r in self.conn.execute(
             "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")]
         self.assertEqual(tables, sorted(SCHEMA))
@@ -52,7 +56,9 @@ class StoreTests(unittest.TestCase):
             self.assertEqual(list(store.TABLES[table]), columns)
 
     def test_image_pick_and_developed_are_integers_and_empty_stays_empty(self):
-        """GIVEN the image table, WHEN pick and developed store None, -1, 0, 1 or an unknown column, THEN integers and NULL round-trip and bad columns raise ValueError."""
+        """GIVEN the image table,
+        WHEN pick and developed store None, -1, 0, 1 or an unknown column,
+        THEN integers and NULL round-trip and bad columns raise ValueError."""
         types = {r["name"]: r["type"]
                  for r in self.conn.execute('PRAGMA table_info("image")')}
         self.assertEqual(types["pick"], "INTEGER")
@@ -82,7 +88,9 @@ class StoreTests(unittest.TestCase):
         return [(r["name"], r["type"]) for r in conn.execute(f'PRAGMA table_info("{table}")')]
 
     def test_connect_adds_settings_to_an_old_image_table_keeping_its_row(self):
-        """GIVEN an older image table lacking settings with an existing row, WHEN store.connect opens it twice, THEN settings TEXT is added idempotently keeping the row."""
+        """GIVEN an older image table lacking settings with an existing row,
+        WHEN store.connect opens it twice,
+        THEN settings TEXT is added idempotently keeping the row."""
         path = self.old_db([
             'CREATE TABLE image ("catalog_id" INTEGER, "path_norm" TEXT, "via" TEXT, '
             '"pick" INTEGER, "developed" INTEGER)',
@@ -99,7 +107,9 @@ class StoreTests(unittest.TestCase):
                          [(1, "a", "", 0, 1, None)])
 
     def test_connect_adds_every_missing_column_to_any_table_not_only_settings(self):
-        """GIVEN older catalog tables missing one or two frozen columns, WHEN store.connect opens them twice, THEN missing columns are added as NULL idempotently."""
+        """GIVEN older catalog tables missing one or two frozen columns,
+        WHEN store.connect opens them twice,
+        THEN missing columns are added as NULL idempotently."""
         head = ('CREATE TABLE catalog ("id" INTEGER PRIMARY KEY, "scan_id" INTEGER, '
                 '"source_path" TEXT, "snapshot_path" TEXT, "role" TEXT, "status" TEXT, '
                 '"size" INTEGER, "mtime_ns" INTEGER, ')
@@ -128,14 +138,18 @@ class StoreTests(unittest.TestCase):
                 self.assertEqual(again.execute("SELECT COUNT(*) FROM catalog").fetchone()[0], 1)
 
     def test_insert_row_rejects_unknown_table_and_column(self):
-        """GIVEN an unknown table or column name, WHEN store.insert_row is called, THEN ValueError is raised."""
+        """GIVEN an unknown table or column name,
+        WHEN store.insert_row is called,
+        THEN ValueError is raised."""
         with self.assertRaises(ValueError):
             store.insert_row(self.conn, "nope", id=1)
         with self.assertRaises(ValueError):
             store.insert_row(self.conn, "scan", bogus=1)
 
     def test_latest_scans_newest_per_root_and_roots_grouped_by_norm(self):
-        """GIVEN multiple files scans across two spellings of one root plus a catalogs scan, WHEN latest_scans queries files, THEN only the newest id per normalized root returns (Rule 1)."""
+        """GIVEN multiple files scans across two spellings of one root plus a catalogs scan,
+        WHEN latest_scans queries files,
+        THEN only the newest id per normalized root returns (Rule 1)."""
         first = store.begin_scan(self.conn, "C:\\Shoot-A", "files")
         other = store.begin_scan(self.conn, "D:\\other", "files")
         newest = store.begin_scan(self.conn, "c:/shoot-a", "files")
@@ -145,7 +159,9 @@ class StoreTests(unittest.TestCase):
         self.assertNotIn(first, ids)
 
     def test_begin_and_finish_scan_are_visible_to_a_second_connection(self):
-        """GIVEN begin_scan and finish_scan calls, WHEN a second connection reads scan, THEN running and complete statuses with timestamps are immediately visible."""
+        """GIVEN begin_scan and finish_scan calls,
+        WHEN a second connection reads scan,
+        THEN running and complete statuses with timestamps are immediately visible."""
         scan_id = store.begin_scan(self.conn, "c:/a", "files", now=lambda: "t0")
         seen = self.other().execute("SELECT * FROM scan").fetchone()
         self.assertEqual((seen["status"], seen["started"]), ("running", "t0"))
@@ -154,14 +170,18 @@ class StoreTests(unittest.TestCase):
         self.assertEqual((seen["status"], seen["finished"]), ("complete", "t1"))
 
     def test_insert_many_commits(self):
-        """GIVEN multiple catalog_root row dicts, WHEN store.insert_many executes, THEN a second connection immediately sees all inserted rows."""
+        """GIVEN multiple catalog_root row dicts,
+        WHEN store.insert_many executes,
+        THEN a second connection immediately sees all inserted rows."""
         store.insert_many(self.conn, "catalog_root", [
             {"catalog_id": 1, "path_norm": "c:/a", "path_orig": "C:/a", "via": "absolute"},
             {"catalog_id": 2, "path_norm": "c:/b", "path_orig": "C:/b", "via": "absolute"}])
         self.assertEqual(self.count("catalog_root"), 2)
 
     def test_insert_many_with_a_bad_row_leaves_nothing_pending(self):
-        """GIVEN a batch containing a bad column after a valid row, WHEN store.insert_many raises ValueError, THEN zero rows commit and no transaction remains open."""
+        """GIVEN a batch containing a bad column after a valid row,
+        WHEN store.insert_many raises ValueError,
+        THEN zero rows commit and no transaction remains open."""
         with self.assertRaises(ValueError):
             store.insert_many(self.conn, "catalog_root", [
                 {"catalog_id": 1, "path_norm": "c:/a"}, {"bogus": 1}])
@@ -170,20 +190,26 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(self.count("catalog_root"), 0)
 
     def test_put_hash_without_file_id_raises(self):
-        """GIVEN store.put_hash called without file_id, WHEN executed, THEN ValueError is raised and no hash row is written."""
+        """GIVEN store.put_hash called without file_id,
+        WHEN executed,
+        THEN ValueError is raised and no hash row is written."""
         with self.assertRaises(ValueError):
             store.put_hash(self.conn, sample="x")
         self.assertEqual(self.count("hash"), 0)
 
     def test_put_hash_commits_and_replaces_by_file_id(self):
-        """GIVEN two put_hash calls for the same file_id, WHEN a second connection queries hash, THEN the committed second row replaces the first."""
+        """GIVEN two put_hash calls for the same file_id,
+        WHEN a second connection queries hash,
+        THEN the committed second row replaces the first."""
         store.put_hash(self.conn, file_id=1, sample="s1")
         store.put_hash(self.conn, file_id=1, sample="s2")
         rows = self.other().execute("SELECT * FROM hash").fetchall()
         self.assertEqual([r["sample"] for r in rows], ["s2"])
 
     def test_insert_row_needs_caller_commit(self):
-        """GIVEN an insert_row call without commit, WHEN a second connection checks before and after commit, THEN the row is visible only after caller commit."""
+        """GIVEN an insert_row call without commit,
+        WHEN a second connection checks before and after commit,
+        THEN the row is visible only after caller commit."""
         new_id = store.insert_row(self.conn, "scan", root="c:/a", kind="files")
         self.assertEqual(new_id, 1)
         self.assertEqual(self.count("scan"), 0)
@@ -191,7 +217,9 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(self.count("scan"), 1)
 
     def test_utc_now_is_iso_seconds(self):
-        """GIVEN the current UTC time, WHEN store.utc_now formats it, THEN it produces ISO-8601 seconds matching UTC within five seconds."""
+        """GIVEN the current UTC time,
+        WHEN store.utc_now formats it,
+        THEN it produces ISO-8601 seconds matching UTC within five seconds."""
         text = store.utc_now()
         self.assertRegex(text, r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
         parsed = datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)

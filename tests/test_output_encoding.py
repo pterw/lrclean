@@ -32,7 +32,9 @@ class OutputEncodingTests(CliCase):
             return done.returncode, out_file.read(), err_file.read()
 
     def test_a_path_outside_the_code_page_is_printed_to_stdout(self):
-        """GIVEN a base path containing a character outside cp1252, WHEN backup-plan runs under PYTHONIOENCODING=cp1252, THEN it exits 0 and writes the UTF-8 path to stdout."""
+        """GIVEN a base path containing a character outside cp1252,
+        WHEN backup-plan runs under PYTHONIOENCODING=cp1252,
+        THEN it exits 0 and writes the UTF-8 path to stdout."""
         with self.assertRaises(UnicodeEncodeError):  # the premise: the code page cannot hold it
             PATH_NAME.encode("cp1252")
         code, out, _ = self.lrclean("backup-plan")
@@ -40,7 +42,9 @@ class OutputEncodingTests(CliCase):
         self.assertIn(os.path.join(self.base, "out"), out)
 
     def test_a_path_outside_the_code_page_is_printed_to_stderr(self):
-        """GIVEN a non-cp1252 or surrogate path argument under PYTHONIOENCODING=cp1252, WHEN backup-run refuses the missing manifest, THEN it exits 2 and prints the path or escaped surrogate to stderr."""
+        """GIVEN a non-cp1252 or surrogate path argument under PYTHONIOENCODING=cp1252,
+        WHEN backup-run refuses the missing manifest,
+        THEN it exits 2 and prints the path or escaped surrogate to stderr."""
         # The tool's own folder cannot hold the surrogate name (SQLite refuses it), so it sits in a path argument
         for name, printed in ((PATH_NAME, PATH_NAME), (SURROGATE_NAME, "shoot-\\udc80")):
             with self.subTest(name=name):

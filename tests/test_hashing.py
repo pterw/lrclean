@@ -67,7 +67,9 @@ class HashFunctionsTest(Fixture):
         return hashing.sample_hash(full, len(data))
 
     def test_sample_ignores_middle_bytes_but_full_sees_them_rule_8(self):
-        """GIVEN two 300 KB files differing only in middle bytes WHEN sample_hash and full_hash run THEN sample hashes match while full hashes differ (Rule 8)."""
+        """GIVEN two 300 KB files differing only in middle bytes
+        WHEN sample_hash and full_hash run
+        THEN sample hashes match while full hashes differ (Rule 8)."""
         size = 300 * 1024
         a = b"a" * size
         b = a[:100000] + b"X" + a[100001:]
@@ -76,31 +78,41 @@ class HashFunctionsTest(Fixture):
                             hashing.full_hash(self.write("b.arw", b)))
 
     def test_sample_differs_on_first_bytes_rule_8(self):
-        """GIVEN files differing in their first byte or size WHEN sample_hash runs THEN sample hashes differ (Rule 8)."""
+        """GIVEN files differing in their first byte or size
+        WHEN sample_hash runs
+        THEN sample hashes differ (Rule 8)."""
         self.assertNotEqual(self.sample(b"x" + b"a" * 200000, "a.arw"),
                             self.sample(b"y" + b"a" * 200000, "b.arw"))
         self.assertNotEqual(self.sample(b"a" * 100, "c.arw"), self.sample(b"a" * 101, "d.arw"))
 
     def test_files_up_to_128kb_are_covered_whole_rule_8(self):
-        """GIVEN two 128 KB files differing near the middle WHEN sample_hash runs THEN sample hashes differ because files up to 128 KB are read whole (Rule 8)."""
+        """GIVEN two 128 KB files differing near the middle
+        WHEN sample_hash runs
+        THEN sample hashes differ because files up to 128 KB are read whole (Rule 8)."""
         a = bytes(range(256)) * 512
         b = a[:70000] + b"X" + a[70001:]
         self.assertEqual(len(a), 128 * 1024)
         self.assertNotEqual(self.sample(a, "a.arw"), self.sample(b, "b.arw"))
 
     def test_full_hash_is_sha256_of_the_bytes(self):
-        """GIVEN random bytes over 2 MB WHEN full_hash runs THEN the result equals hashlib.sha256 hex digest (Rule 8)."""
+        """GIVEN random bytes over 2 MB
+        WHEN full_hash runs
+        THEN the result equals hashlib.sha256 hex digest (Rule 8)."""
         data = os.urandom(2 * 1024 * 1024 + 17)
         self.assertEqual(hashing.full_hash(self.write("a.arw", data)), hashlib.sha256(data).hexdigest())
 
     def test_open_binary_is_read_only(self):
-        """GIVEN a file opened with open_binary WHEN write is attempted THEN UnsupportedOperation is raised (Rule 15)."""
+        """GIVEN a file opened with open_binary
+        WHEN write is attempted
+        THEN UnsupportedOperation is raised (Rule 15)."""
         with hashing.open_binary(self.write("a.arw", b"x")) as handle:
             with self.assertRaises(io.UnsupportedOperation):
                 handle.write(b"y")
 
     def test_long_path_is_hashed_through_fs_path_rule_4(self):
-        """GIVEN a photo at a path exceeding LONG_LIMIT WHEN hash_one runs with want_full=True THEN the file is hashed with its SHA-256 stored (Rule 4)."""
+        """GIVEN a photo at a path exceeding LONG_LIMIT
+        WHEN hash_one runs with want_full=True
+        THEN the file is hashed with its SHA-256 stored (Rule 4)."""
         rel = "/".join(["d" * 100] * 3) + "/IMG_0001.ARW"
         full = self.write(rel, b"abc")
         self.assertGreater(len(full), paths.LONG_LIMIT)
@@ -110,7 +122,9 @@ class HashFunctionsTest(Fixture):
         self.assertEqual(self.hash_row(row)["full"], hashlib.sha256(b"abc").hexdigest())
 
     def test_open_binary_and_restat_use_fs_path_rule_4(self):
-        r"""GIVEN a photo at a path exceeding LONG_LIMIT WHEN hash_one runs THEN both stat and open receive the \\?\ fs_path (Rule 4)."""
+        r"""GIVEN a photo at a path exceeding LONG_LIMIT
+        WHEN hash_one runs
+        THEN both stat and open receive the \\?\ fs_path (Rule 4)."""
         rel = "/".join(["d" * 100] * 3) + "/IMG_0001.ARW"
         full = self.write(rel, b"abc")
         row = self.add_file(self.add_scan(os.path.join(self.dir, "data")), full)
@@ -137,7 +151,9 @@ class HashOneTest(Fixture):
         _, (self.row_a,) = self.root("r", {"IMG_0001.ARW": b"a" * 500})
 
     def test_hashed_then_reused_then_upgraded_to_full_rule_9(self):
-        """GIVEN a file row hashed first without then with want_full WHEN hash_one repeats THEN sample is reused without reopening, then upgraded to full, then full is reused (Rule 9)."""
+        """GIVEN a file row hashed first without then with want_full
+        WHEN hash_one repeats
+        THEN sample is reused without reopening, then upgraded to full, then full is reused (Rule 9)."""
         self.assertEqual(self.one(self.row_a), "hashed")
         self.assertIsNone(self.hash_row(self.row_a)["full"])
         self.assertEqual(self.one(self.row_a), "reused")
@@ -148,7 +164,9 @@ class HashOneTest(Fixture):
         self.assertEqual(self.one(self.row_a, want_full=True), "reused")
 
     def test_placeholder_row_is_never_opened_rule_7(self):
-        """GIVEN a file row marked placeholder=1 WHEN hash_one runs THEN it returns skipped_placeholder without calling stat or opener and writes no hash row (Rule 7)."""
+        """GIVEN a file row marked placeholder=1
+        WHEN hash_one runs
+        THEN it returns skipped_placeholder without calling stat or opener and writes no hash row (Rule 7)."""
         scan_id = self.row_a["scan_id"]
         row = self.add_file(scan_id, self.write("r/P.ARW", b"p"), placeholder=1)
 
@@ -160,7 +178,9 @@ class HashOneTest(Fixture):
         self.assertIsNone(self.hash_row(row))
 
     def test_stat_placeholder_attribute_skips_without_opening_rule_7(self):
-        """GIVEN an already-hashed file whose fresh stat reports placeholder attribute 0x400000 WHEN hash_one runs THEN it returns skipped_placeholder without reopening and deletes the stored hash (Rule 7 / Rule 9)."""
+        """GIVEN an already-hashed file whose fresh stat reports placeholder attribute 0x400000
+        WHEN hash_one runs
+        THEN it returns skipped_placeholder without reopening and deletes the stored hash (Rule 7 / Rule 9)."""
         def stat(path):
             real = os.stat(path)
             return type("S", (), {"st_file_attributes": 0x400000, "st_size": real.st_size,
@@ -174,7 +194,9 @@ class HashOneTest(Fixture):
         self.assertIsNone(self.hash_row(self.row_a))
 
     def test_replaced_file_with_same_size_and_mtime_is_changed_rule_9(self):
-        """GIVEN a hashed file replaced on disk with same size and mtime but a new inode WHEN hash_one runs THEN it returns changed and deletes the stale hash row (Rule 9)."""
+        """GIVEN a hashed file replaced on disk with same size and mtime but a new inode
+        WHEN hash_one runs
+        THEN it returns changed and deletes the stale hash row (Rule 9)."""
         self.one(self.row_a)
         path = self.row_a["path_orig"]
         other = path + ".new"
@@ -189,7 +211,9 @@ class HashOneTest(Fixture):
         self.assertIsNone(self.hash_row(self.row_a))
 
     def test_hash_row_stale_in_any_column_is_not_trusted_rule_9(self):
-        """GIVEN a stored hash row altered in size, mtime_ns, or file_index WHEN hash_one runs THEN the stale hash is not reused and is recomputed (Rule 9)."""
+        """GIVEN a stored hash row altered in size, mtime_ns, or file_index
+        WHEN hash_one runs
+        THEN the stale hash is not reused and is recomputed (Rule 9)."""
         for column in ("size", "mtime_ns", "file_index"):
             with self.subTest(column=column):
                 self.one(self.row_a)
@@ -198,7 +222,9 @@ class HashOneTest(Fixture):
                 self.assertEqual(self.hash_row(self.row_a)[column], self.row_a[column])
 
     def test_file_row_differing_in_any_column_from_stat_is_changed_rule_9(self):
-        """GIVEN a file row differing from stat in size, mtime_ns, or file_index (except unsigned >2**63 matching signed64) WHEN hash_one runs THEN differing rows return changed and >=2**63 inodes succeed (Rule 9 / Rule 10)."""
+        """GIVEN a file row differing from stat in size, mtime_ns, or file_index (except unsigned >2**63 matching signed64)
+        WHEN hash_one runs
+        THEN differing rows return changed and >=2**63 inodes succeed (Rule 9 / Rule 10)."""
         for column in ("size", "mtime_ns", "file_index"):
             with self.subTest(column=column):
                 self.conn.execute(f'UPDATE "file" SET {column} = {column} + 1 WHERE id = ?',
@@ -224,7 +250,9 @@ class HashOneTest(Fixture):
         self.assertEqual(self.hash_row(row)["file_index"], paths.signed64(big))
 
     def test_oserror_is_unreadable_and_writes_nothing(self):
-        """GIVEN an opener raising PermissionError WHEN hash_one runs THEN it returns unreadable and stores no hash row (Phase A hashing)."""
+        """GIVEN an opener raising PermissionError
+        WHEN hash_one runs
+        THEN it returns unreadable and stores no hash row (Phase A hashing)."""
         def bad(path):
             raise PermissionError("denied")
 
@@ -233,7 +261,9 @@ class HashOneTest(Fixture):
         self.assertIsNone(self.hash_row(self.row_a))
 
     def test_stat_failing_with_file_not_found_is_unreadable_and_nothing_opened(self):
-        """GIVEN stat raising FileNotFoundError WHEN hash_one runs THEN it returns unreadable without opening the file or writing a hash row (Phase A hashing)."""
+        """GIVEN stat raising FileNotFoundError
+        WHEN hash_one runs
+        THEN it returns unreadable without opening the file or writing a hash row (Phase A hashing)."""
         def gone(path):
             raise FileNotFoundError(path)
 
@@ -244,7 +274,9 @@ class HashOneTest(Fixture):
 
 class HashFilesTest(Fixture):
     def test_unique_files_sampled_collisions_full_same_size_alone_nothing_rule_8(self):
-        """GIVEN library files with unique sizes, a same-size sample mismatch, and a same-size sample collision WHEN hash_files runs THEN all are sampled and only the sample collision is full-hashed (Rule 8 / Rule 9)."""
+        """GIVEN library files with unique sizes, a same-size sample mismatch, and a same-size sample collision
+        WHEN hash_files runs
+        THEN all are sampled and only the sample collision is full-hashed (Rule 8 / Rule 9)."""
         size = 200 * 1024
         base = b"a" * size
         twin = base[:100000] + b"X" + base[100001:]
@@ -258,13 +290,17 @@ class HashFilesTest(Fixture):
         self.assertEqual((counts["sampled"], counts["full"]), (4, 2))
 
     def test_non_photo_rows_are_not_taken(self):
-        """GIVEN library rows containing a sidecar .xmp and a photo .ARW WHEN hash_files runs THEN only the photo row is sampled (Rule 9 / Phase A hashing)."""
+        """GIVEN library rows containing a sidecar .xmp and a photo .ARW
+        WHEN hash_files runs
+        THEN only the photo row is sampled (Rule 9 / Phase A hashing)."""
         lib, rows = self.root("lib", {"a.xmp": b"x", "b.ARW": b"y"})
         self.assertEqual(self.run_all([lib])["sampled"], 1)
         self.assertIsNone(self.hash_row(rows[0]))
 
     def test_backup_sampled_only_on_library_size_match_and_never_full_rule_9(self):
-        """GIVEN backup files matching and not matching library file sizes WHEN hash_files runs THEN only the size-matching backup file is sampled and no backup file is full-hashed (Rule 9)."""
+        """GIVEN backup files matching and not matching library file sizes
+        WHEN hash_files runs
+        THEN only the size-matching backup file is sampled and no backup file is full-hashed (Rule 9)."""
         lib, _ = self.root("lib", {"1.ARW": b"a" * 100})
         bak, rows = self.root("bak", {"2.ARW": b"a" * 100, "3.ARW": b"b" * 101})
         counts = self.run_all([lib], [bak])
@@ -276,7 +312,9 @@ class HashFilesTest(Fixture):
         self.assertEqual((counts["sampled"], counts["full"]), (2, 0))
 
     def test_unlisted_and_incomplete_roots_contribute_nothing_rule_9(self):
-        """GIVEN a partial latest scan on a configured root and an unconfigured complete root WHEN hash_files runs THEN neither contributes any hashed files (Rule 1 / Rule 9)."""
+        """GIVEN a partial latest scan on a configured root and an unconfigured complete root
+        WHEN hash_files runs
+        THEN neither contributes any hashed files (Rule 1 / Rule 9)."""
         old = self.add_scan(os.path.join(self.dir, "data", "lib"))
         self.add_file(old, self.write("lib/1.ARW", b"a"))
         lib, _ = self.root("lib", {"1.ARW": b"a"}, status="partial")
@@ -287,7 +325,9 @@ class HashFilesTest(Fixture):
         self.assertNotIn("2.ARW", self.opened)
 
     def test_placeholder_rows_are_counted_and_never_opened_rule_7(self):
-        """GIVEN a library scan containing a normal photo and a placeholder row WHEN hash_files runs THEN the placeholder is counted in skipped_placeholder and never opened (Rule 7)."""
+        """GIVEN a library scan containing a normal photo and a placeholder row
+        WHEN hash_files runs
+        THEN the placeholder is counted in skipped_placeholder and never opened (Rule 7)."""
         lib, _ = self.root("lib", {"1.ARW": b"a"})
         scan_id = store.latest_scans(self.conn, "files")[0]["id"]
         self.add_file(scan_id, self.write("lib/P.ARW", b"p"), placeholder=1)
@@ -306,7 +346,9 @@ class HashFilesTest(Fixture):
         return stat
 
     def test_file_that_became_a_placeholder_loses_its_stored_hash_rule_7(self):
-        """GIVEN hashed backup and twin library files where one becomes an online-only placeholder WHEN hash_files reruns THEN its hash row is dropped, clearing the backup match and moving twins to not_compared (Rule 7 / Rule 9)."""
+        """GIVEN hashed backup and twin library files where one becomes an online-only placeholder
+        WHEN hash_files reruns
+        THEN its hash row is dropped, clearing the backup match and moving twins to not_compared (Rule 7 / Rule 9)."""
         lib, (lib_row,) = self.root("lib", {"2020/IMG_0001.ARW": b"a" * 500})
         bak, (bak_row,) = self.root("bak", {"x/IMG_0001.ARW": b"a" * 500})
         self.assertNotEqual(lib_row["id"], bak_row["id"])
@@ -347,7 +389,9 @@ class HashFilesTest(Fixture):
                 two["id"]: ("not_compared", "no valid sample hash")})
 
     def test_second_run_reuses_everything_rule_9(self):
-        """GIVEN already-hashed library files WHEN hash_files runs a second time THEN all files are reused without opening any file (Rule 9)."""
+        """GIVEN already-hashed library files
+        WHEN hash_files runs a second time
+        THEN all files are reused without opening any file (Rule 9)."""
         lib, _ = self.root("lib", {"1.ARW": b"a" * 50, "2.ARW": b"b" * 60})
         self.run_all([lib])
         self.opened.clear()
@@ -356,7 +400,9 @@ class HashFilesTest(Fixture):
         self.assertEqual((counts["reused"], counts["sampled"]), (2, 0))
 
     def test_interrupted_run_resumes_with_only_missing_files_rule_9(self):
-        """GIVEN a hash_files run interrupted by KeyboardInterrupt mid-way WHEN resumed THEN prior hashes are reused and only remaining files are opened and sampled (Rule 9)."""
+        """GIVEN a hash_files run interrupted by KeyboardInterrupt mid-way
+        WHEN resumed
+        THEN prior hashes are reused and only remaining files are opened and sampled (Rule 9)."""
         lib, rows = self.root("lib", {"1.ARW": b"a", "2.ARW": b"bb", "3.ARW": b"ccc", "4.ARW": b"dddd"})
 
         def stopper(path):
@@ -373,7 +419,9 @@ class HashFilesTest(Fixture):
         self.assertEqual((counts["reused"], counts["sampled"]), (2, 2))
 
     def test_rerun_after_sample_pass_still_full_hashes_collisions_and_counts_once_rule_9(self):
-        """GIVEN sample-hashed colliding files with full hashes cleared WHEN hash_files reruns THEN collisions are full-hashed, counts report reused and full without double-counting, and a third run reuses all (Rule 9)."""
+        """GIVEN sample-hashed colliding files with full hashes cleared
+        WHEN hash_files reruns
+        THEN collisions are full-hashed, counts report reused and full without double-counting, and a third run reuses all (Rule 9)."""
         data = b"a" * 300000
         lib, rows = self.root("lib", {"1.ARW": data, "2.ARW": data, "3.ARW": b"b" * 10})
         self.run_all([lib])
@@ -387,7 +435,9 @@ class HashFilesTest(Fixture):
         self.assertEqual(self.run_all([lib])["reused"], 3)
 
     def test_unreadable_file_is_counted_and_run_continues(self):
-        """GIVEN one file raising PermissionError alongside readable files WHEN hash_files runs THEN unreadable is counted, no hash row is written for it, and remaining files are sampled (Phase A hashing)."""
+        """GIVEN one file raising PermissionError alongside readable files
+        WHEN hash_files runs
+        THEN unreadable is counted, no hash row is written for it, and remaining files are sampled (Phase A hashing)."""
         lib, rows = self.root("lib", {"1.ARW": b"a", "2.ARW": b"bb", "3.ARW": b"ccc"})
 
         def flaky(path):

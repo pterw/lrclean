@@ -62,7 +62,9 @@ class Base(unittest.TestCase):
 
 class SelectionTest(Base):
     def test_selection_is_by_content_never_by_name(self):
-        """GIVEN folders with photos, videos, sidecars, and non-media files under photo_root WHEN plan_manifests runs THEN folders containing photo or video extensions are selected regardless of folder name and non-media folders are counted as not_selected (Phase B1 backup-plan)."""
+        """GIVEN folders with photos, videos, sidecars, and non-media files under photo_root
+        WHEN plan_manifests runs
+        THEN folders containing photo or video extensions are selected regardless of folder name and non-media folders are counted as not_selected (Phase B1 backup-plan)."""
         self.make("shoot-2024", "notes.txt")
         self.make("odd name", "IMG_0001.ARW")
         self.make("card.lrdata", "IMG_0002.ARW")
@@ -78,7 +80,9 @@ class SelectionTest(Base):
         self.assertEqual(plan.not_selected, 2)
 
     def test_a_raw_outside_photo_root_selects_nothing_and_is_counted(self):
-        """GIVEN a raw file inside a library root but outside photo_root WHEN plan_manifests runs THEN it is not selected into rows and increments outside_raws (Phase B1 backup-plan)."""
+        """GIVEN a raw file inside a library root but outside photo_root
+        WHEN plan_manifests runs
+        THEN it is not selected into rows and increments outside_raws (Phase B1 backup-plan)."""
         other = os.path.join(self.lib, "elsewhere")
         os.makedirs(other)
         with open(os.path.join(other, "IMG_0009.ARW"), "wb") as handle:
@@ -90,7 +94,9 @@ class SelectionTest(Base):
         self.assertEqual(self.sources(plan), ["shoot-a/IMG_0001.ARW"])
 
     def test_a_folder_inside_own_dir_is_never_selected_even_when_a_scan_row_names_it(self):
-        """GIVEN a photo file inside own_dir recorded in the files scan while photo_root covers the library root WHEN plan_manifests runs THEN own_dir is excluded from selection and counters (Rule 14, Phase B1 backup-plan)."""
+        """GIVEN a photo file inside own_dir recorded in the files scan while photo_root covers the library root
+        WHEN plan_manifests runs
+        THEN own_dir is excluded from selection and counters (Rule 14, Phase B1 backup-plan)."""
         self.make("shoot-a", "IMG_0001.ARW")
         self.scan()
         scan_id = store.latest_scans(self.conn, "files")[0]["id"]
@@ -114,7 +120,9 @@ class SelectionTest(Base):
 
 class ListingTest(Base):
     def test_folders_are_listed_afresh_with_any_file_type(self):
-        """GIVEN a selected folder whose files changed after the files scan WHEN plan_manifests lists it afresh THEN every current regular file becomes a row sorted by normalised path regardless of type (Phase B1 backup-plan)."""
+        """GIVEN a selected folder whose files changed after the files scan
+        WHEN plan_manifests lists it afresh
+        THEN every current regular file becomes a row sorted by normalised path regardless of type (Phase B1 backup-plan)."""
         gone = self.make("shoot-a", "IMG_0001.ARW")
         self.make("shoot-a", "IMG_0002.ARW")
         self.make("shoot-a", "IMG_0002.xmp")
@@ -132,7 +140,9 @@ class ListingTest(Base):
                     "shoot-a/noext", "shoot-a/added-later.jpg"], key=paths.norm))
 
     def test_a_subfolder_holding_a_raw_is_selected_alone_and_one_without_is_left_out(self):
-        """GIVEN a selected folder with one subfolder holding a raw and one holding only a text file WHEN plan_manifests runs THEN the raw subfolder is selected independently and the non-media subfolder is counted in left_out (Phase B1 backup-plan)."""
+        """GIVEN a selected folder with one subfolder holding a raw and one holding only a text file
+        WHEN plan_manifests runs
+        THEN the raw subfolder is selected independently and the non-media subfolder is counted in left_out (Phase B1 backup-plan)."""
         self.make("shoot-a", "IMG_0001.ARW")
         self.make("shoot-a", "with-raw", "IMG_0002.ARW")
         self.make("shoot-a", "without", "readme.txt")
@@ -143,7 +153,9 @@ class ListingTest(Base):
         self.assertEqual(plan.roots[0].folders, 2)
 
     def test_a_folder_left_out_of_the_listing_is_also_counted_by_the_walk(self):
-        """GIVEN a selected folder containing a non-media subfolder WHEN plan_manifests runs THEN the subfolder is both counted in left_out and tallied in not_selected and not_selected_exts (Phase B1 backup-plan)."""
+        """GIVEN a selected folder containing a non-media subfolder
+        WHEN plan_manifests runs
+        THEN the subfolder is both counted in left_out and tallied in not_selected and not_selected_exts (Phase B1 backup-plan)."""
         self.make("shoot-a", "IMG_0001.jpg")
         self.make("shoot-a", "with-raw", "IMG_0002.arw")
         self.make("shoot-a", "without", "readme.txt")
@@ -155,7 +167,9 @@ class ListingTest(Base):
         self.assertEqual((plan.not_selected, plan.not_selected_exts), (1, (("txt", 1),)))
 
     def test_an_unlistable_folder_and_an_unstatable_file_are_counted_and_yield_no_row(self):
-        """GIVEN an unlistable folder and an unstatable file under photo_root WHEN plan_manifests runs THEN both increment unlisted, the folder is named in unread_folders, and neither yields a row (Phase B1 backup-plan)."""
+        """GIVEN an unlistable folder and an unstatable file under photo_root
+        WHEN plan_manifests runs
+        THEN both increment unlisted, the folder is named in unread_folders, and neither yields a row (Phase B1 backup-plan)."""
         good = self.make("shoot-a", "IMG_0001.ARW")
         self.make("shoot-b", "IMG_0002.ARW")
         bad = self.make("shoot-a", "bad.txt")
@@ -188,11 +202,15 @@ DESIGN_EXTS = (
 
 class ExtensionTest(Base):
     def test_backup_exts_is_exactly_the_design_list(self):
-        """GIVEN the design specification extension list WHEN compared against backup_plan.BACKUP_EXTS THEN the two sets match exactly (Phase B1 backup-plan)."""
+        """GIVEN the design specification extension list
+        WHEN compared against backup_plan.BACKUP_EXTS
+        THEN the two sets match exactly (Phase B1 backup-plan)."""
         self.assertEqual(backup_plan.BACKUP_EXTS, frozenset(DESIGN_EXTS))
 
     def test_each_listed_extension_selects_its_folder_and_the_file_is_a_row(self):
-        """GIVEN one folder per design-listed extension plus an uppercase extension WHEN plan_manifests runs THEN every folder is selected and each file becomes a row (Phase B1 backup-plan)."""
+        """GIVEN one folder per design-listed extension plus an uppercase extension
+        WHEN plan_manifests runs
+        THEN every folder is selected and each file becomes a row (Phase B1 backup-plan)."""
         for ext in DESIGN_EXTS:
             self.make(f"dir-{ext}", f"IMG_0001.{ext}")
         self.make("upper", "IMG_0002.JPG")
@@ -207,7 +225,9 @@ class ExtensionTest(Base):
         self.assertEqual(plan.not_selected, 0)
 
     def test_an_off_list_extension_selects_nothing_and_is_tallied(self):
-        """GIVEN a folder holding only an off-list extension file WHEN plan_manifests runs THEN no rows are planned and the folder is tallied in not_selected and not_selected_exts (Phase B1 backup-plan)."""
+        """GIVEN a folder holding only an off-list extension file
+        WHEN plan_manifests runs
+        THEN no rows are planned and the folder is tallied in not_selected and not_selected_exts (Phase B1 backup-plan)."""
         self.make("shoot-a", "scan.pdf")
         self.scan()
         plan = self.plan()
@@ -217,7 +237,9 @@ class ExtensionTest(Base):
 
 class NotSelectedTest(Base):
     def test_folders_of_other_files_are_counted_and_tallied_by_extension(self):
-        """GIVEN folders holding only non-media files WHEN plan_manifests runs THEN no rows are planned, not_selected counts folders, and not_selected_exts counts each extension once per folder (Phase B1 backup-plan)."""
+        """GIVEN folders holding only non-media files
+        WHEN plan_manifests runs
+        THEN no rows are planned, not_selected counts folders, and not_selected_exts counts each extension once per folder (Phase B1 backup-plan)."""
         self.make("notes-only", "notes.txt")
         self.make("notes-only", "IMG_0005.xmp")
         self.make("catalog-only", "shoot-a.lrcat")
@@ -228,7 +250,9 @@ class NotSelectedTest(Base):
         self.assertEqual(plan.not_selected_exts, (("lrcat", 1), ("txt", 1), ("xmp", 1)))
 
     def test_the_tally_is_by_count_descending_then_extension(self):
-        """GIVEN unselected folders with multiple extensions and an extensionless file WHEN plan_manifests runs THEN not_selected_exts is ordered by count descending then extension name (Phase B1 backup-plan)."""
+        """GIVEN unselected folders with multiple extensions and an extensionless file
+        WHEN plan_manifests runs
+        THEN not_selected_exts is ordered by count descending then extension name (Phase B1 backup-plan)."""
         self.make("one", "a.txt")
         self.make("one", "b.txt")
         self.make("one", "c.xmp")
@@ -241,7 +265,9 @@ class NotSelectedTest(Base):
 
 class CatalogFileTest(Base):
     def test_each_catalog_suffix_is_no_row_and_is_counted_for_every_root(self):
-        """GIVEN a selected folder containing all five Lightroom catalog suffixes and two archive roots WHEN plan_manifests runs THEN none becomes a row and catalog_files is counted on every root (Phase B1 backup-plan)."""
+        """GIVEN a selected folder containing all five Lightroom catalog suffixes and two archive roots
+        WHEN plan_manifests runs
+        THEN none becomes a row and catalog_files is counted on every root (Phase B1 backup-plan)."""
         self.make("shoot-a", "IMG_0001.ARW")
         for name in ("a.lrcat", "a.lrcat-wal", "a.lrcat-shm", "a.lrcat.lock", "a.LRCAT-journal"):
             self.make("shoot-a", name)
@@ -251,7 +277,9 @@ class CatalogFileTest(Base):
         self.assertEqual([root.catalog_files for root in plan.roots], [5, 5])
 
     def test_a_name_that_only_contains_or_begins_with_a_suffix_is_a_row(self):
-        """GIVEN files whose names only contain or begin with a catalog suffix inside a selected folder WHEN plan_manifests runs THEN all become rows and catalog_files remains zero (Phase B1 backup-plan)."""
+        """GIVEN files whose names only contain or begin with a catalog suffix inside a selected folder
+        WHEN plan_manifests runs
+        THEN all become rows and catalog_files remains zero (Phase B1 backup-plan)."""
         self.make("shoot-a", "IMG_0001.ARW")
         self.make("shoot-a", "shoot-a.lrcat.jpg")
         self.make("shoot-a", "my-lrcat-notes.txt")
@@ -271,7 +299,9 @@ class ContainerTest(Base):
         self.make("shoot-a", "IMG_0005.ARW")
 
     def test_with_a_catalogs_scan_only_a_cache_no_catalog_records_a_file_in_is_skipped(self):
-        """GIVEN preview caches, Mobile Downloads.lrdata, and another .lrdata folder with one cache recorded by a catalog WHEN plan_manifests runs THEN only unrecorded preview caches are skipped (Rule 11, Phase B1 backup-plan)."""
+        """GIVEN preview caches, Mobile Downloads.lrdata, and another .lrdata folder with one cache recorded by a catalog
+        WHEN plan_manifests runs
+        THEN only unrecorded preview caches are skipped (Rule 11, Phase B1 backup-plan)."""
         self.tree()
         self.catalogs_scan(os.path.join(self.photos, "y Previews.lrdata", "IMG_0004.ARW"))
         self.scan()
@@ -281,14 +311,18 @@ class ContainerTest(Base):
              "shoot-a/IMG_0005.ARW", "y Previews.lrdata/IMG_0004.ARW"])
 
     def test_with_a_catalogs_scan_that_records_nothing_a_cache_is_skipped(self):
-        """GIVEN a catalogs scan with zero records and a preview cache on disk WHEN plan_manifests runs THEN the unrecorded preview cache is skipped (Rule 11, Phase B1 backup-plan)."""
+        """GIVEN a catalogs scan with zero records and a preview cache on disk
+        WHEN plan_manifests runs
+        THEN the unrecorded preview cache is skipped (Rule 11, Phase B1 backup-plan)."""
         self.tree()
         self.catalogs_scan()
         self.scan()
         self.assertNotIn("x Previews.lrdata/IMG_0001.ARW", self.sources(self.plan()))
 
     def test_with_no_catalogs_scan_every_lrdata_folder_is_walked(self):
-        """GIVEN .lrdata containers on disk and no catalogs scan in the database WHEN plan_manifests runs THEN every .lrdata folder is walked and all five files are selected (Rule 11, Phase B1 backup-plan)."""
+        """GIVEN .lrdata containers on disk and no catalogs scan in the database
+        WHEN plan_manifests runs
+        THEN every .lrdata folder is walked and all five files are selected (Rule 11, Phase B1 backup-plan)."""
         self.tree()
         self.scan()
         self.assertEqual(len(self.sources(self.plan())), 5)
@@ -296,7 +330,9 @@ class ContainerTest(Base):
 
 class PruneTest(Base):
     def test_exclude_own_dir_and_an_archive_root_are_not_entered_or_left_out(self):
-        """GIVEN an excluded folder, own_dir, or an archive root nested under photo_root WHEN plan_manifests runs THEN each is pruned without producing rows or incrementing left_out (Rule 14, Phase B1 backup-plan)."""
+        """GIVEN an excluded folder, own_dir, or an archive root nested under photo_root
+        WHEN plan_manifests runs
+        THEN each is pruned without producing rows or incrementing left_out (Rule 14, Phase B1 backup-plan)."""
         self.make("shoot-a", "IMG_0001.ARW")
         self.make("shoot-b", "IMG_0002.ARW")
         for kind in ("excluded", "own", "archive"):
@@ -321,7 +357,9 @@ class PruneTest(Base):
 
 class LinkTest(Base):
     def test_each_link_is_counted_and_gives_no_row_or_folder(self):
-        """GIVEN directory symlinks, file symlinks, and junctions inside selected folders WHEN plan_manifests runs THEN links is incremented by each one and none becomes a row or left_out folder (Rule 15, Phase B1 backup-plan)."""
+        """GIVEN directory symlinks, file symlinks, and junctions inside selected folders
+        WHEN plan_manifests runs
+        THEN links is incremented by each one and none becomes a row or left_out folder (Rule 15, Phase B1 backup-plan)."""
         self.make("shoot-a", "IMG_0001.ARW")
         self.make("shoot-b", "IMG_0002.ARW")
         target = os.path.join(self.tmp, "target")
@@ -351,7 +389,9 @@ class LinkTest(Base):
 
 class UnreadTest(Base):
     def test_a_folder_scandir_refuses_is_named_once_and_the_others_still_plan(self):
-        """GIVEN readable folders alongside folders where scandir raises OSError WHEN plan_manifests runs THEN each unreadable folder is named once in unread_folders, unlisted counts them, and readable folders still plan (Phase B1 backup-plan)."""
+        """GIVEN readable folders alongside folders where scandir raises OSError
+        WHEN plan_manifests runs
+        THEN each unreadable folder is named once in unread_folders, unlisted counts them, and readable folders still plan (Phase B1 backup-plan)."""
         self.make("shoot-a", "IMG_0001.ARW")
         self.make("shoot-a", "locked", "IMG_0002.ARW")
         self.make("shoot-b", "IMG_0003.ARW")
@@ -371,7 +411,9 @@ class UnreadTest(Base):
         self.assertEqual(self.sources(plan), ["shoot-a/IMG_0001.ARW", "shoot-c/IMG_0004.ARW"])
 
     def test_a_selected_folder_whose_second_listing_refuses_is_named_too(self):
-        """GIVEN a selected folder whose second scandir call raises OSError during fresh listing WHEN plan_manifests runs THEN it is named in unread_folders, increments unlisted, and remaining folders still plan (Phase B1 backup-plan)."""
+        """GIVEN a selected folder whose second scandir call raises OSError during fresh listing
+        WHEN plan_manifests runs
+        THEN it is named in unread_folders, increments unlisted, and remaining folders still plan (Phase B1 backup-plan)."""
         self.make("shoot-a", "IMG_0001.ARW")
         self.make("shoot-b", "IMG_0002.ARW")
         self.scan()
@@ -391,7 +433,9 @@ class UnreadTest(Base):
 
 class PlaceholderAndDestTest(Base):
     def test_placeholder_attributes_are_skipped_unopened_and_others_are_copied(self):
-        """GIVEN files with each placeholder attribute bit and a normal file attribute WHEN plan_manifests runs with open forbidden THEN placeholders yield skip_placeholder without opening and normal files yield copy (Rule 7, Phase B1 backup-plan)."""
+        """GIVEN files with each placeholder attribute bit and a normal file attribute
+        WHEN plan_manifests runs with open forbidden
+        THEN placeholders yield skip_placeholder without opening and normal files yield copy (Rule 7, Phase B1 backup-plan)."""
         self.make("shoot-a", "IMG_0001.ARW")
         self.scan()
         for attrs, action in [(0x1000, "skip_placeholder"), (0x40000, "skip_placeholder"),
@@ -403,7 +447,9 @@ class PlaceholderAndDestTest(Base):
             self.assertEqual(row.reason, "placeholder" if action != "copy" else "")
 
     def test_dest_is_the_archive_root_plus_the_path_below_photo_root(self):
-        """GIVEN a photo under photo_root and two archive roots WHEN plan_manifests runs THEN each root plan maps dest to its archive root joined with the path relative to photo_root (Phase B1 backup-plan)."""
+        """GIVEN a photo under photo_root and two archive roots
+        WHEN plan_manifests runs
+        THEN each root plan maps dest to its archive root joined with the path relative to photo_root (Phase B1 backup-plan)."""
         self.make("shoot-a", "IMG_0001.ARW")
         self.scan()
         second = os.path.join(self.tmp, "arc-b")
@@ -413,7 +459,9 @@ class PlaceholderAndDestTest(Base):
             self.assertEqual(root_plan.rows[0].dest, os.path.join(root, "shoot-a", "IMG_0001.ARW"))
 
     def test_a_path_over_260_characters_is_planned(self):
-        """GIVEN a photo at a path exceeding 260 characters WHEN plan_manifests runs THEN the long path is walked and planned as a row (Rule 4, Phase B1 backup-plan)."""
+        """GIVEN a photo at a path exceeding 260 characters
+        WHEN plan_manifests runs
+        THEN the long path is walked and planned as a row (Rule 4, Phase B1 backup-plan)."""
         deep = self.make(*["d" * 40] * 6, "IMG_0001.ARW")
         self.assertGreater(len(deep), 260)
         self.scan()
@@ -422,7 +470,9 @@ class PlaceholderAndDestTest(Base):
 
 class SummaryTest(Base):
     def test_figures_are_exact_per_root_and_sources_equal_across_roots(self):
-        """GIVEN copied files, a placeholder, a non-media subfolder, and two archive roots with distinct free space WHEN plan_manifests runs THEN per-root counts and free space match exactly and row sources match across roots (Phase B1 backup-plan)."""
+        """GIVEN copied files, a placeholder, a non-media subfolder, and two archive roots with distinct free space
+        WHEN plan_manifests runs
+        THEN per-root counts and free space match exactly and row sources match across roots (Phase B1 backup-plan)."""
         self.make("shoot-a", "IMG_0001.ARW", data=b"12345")
         self.make("shoot-a", "IMG_0002.ARW", data=b"123")
         self.make("shoot-a", "left", "n.txt")
@@ -439,12 +489,16 @@ class SummaryTest(Base):
         self.assertEqual([r.source for r in first.rows], [r.source for r in other.rows])
 
     def test_every_root_never_scanned_raises(self):
-        """GIVEN no completed files scan for any configured library root WHEN plan_manifests runs THEN ManifestError is raised (Rule 1, Phase B1 backup-plan)."""
+        """GIVEN no completed files scan for any configured library root
+        WHEN plan_manifests runs
+        THEN ManifestError is raised (Rule 1, Phase B1 backup-plan)."""
         with self.assertRaises(ManifestError):
             self.plan()
 
     def test_an_unread_root_is_listed_while_a_complete_one_still_plans(self):
-        """GIVEN one completely scanned library root and one unscanned library root WHEN plan_manifests runs THEN the unscanned root is listed in unread_roots while the scanned root still plans (Rule 1, Phase B1 backup-plan)."""
+        """GIVEN one completely scanned library root and one unscanned library root
+        WHEN plan_manifests runs
+        THEN the unscanned root is listed in unread_roots while the scanned root still plans (Rule 1, Phase B1 backup-plan)."""
         self.make("shoot-a", "IMG_0001.ARW")
         self.scan()
         other = os.path.join(self.tmp, "lib2")
@@ -453,7 +507,9 @@ class SummaryTest(Base):
         self.assertEqual(self.sources(plan), ["shoot-a/IMG_0001.ARW"])
 
     def test_an_unread_root_with_an_older_complete_scan_gives_no_row(self):
-        """GIVEN a library root whose older complete files scan is superseded by a partial scan WHEN plan_manifests runs THEN ManifestError is raised because no complete latest scan remains (Rule 1, Phase B1 backup-plan)."""
+        """GIVEN a library root whose older complete files scan is superseded by a partial scan
+        WHEN plan_manifests runs
+        THEN ManifestError is raised because no complete latest scan remains (Rule 1, Phase B1 backup-plan)."""
         self.make("shoot-a", "IMG_0001.ARW")
         self.scan()
         newer = store.begin_scan(self.conn, self.lib, "files")
@@ -472,7 +528,9 @@ class NoSideEffectTest(Base):
         return sorted(found)
 
     def test_planning_changes_nothing_and_is_repeatable(self):
-        """GIVEN a scanned photo library WHEN plan_manifests runs twice THEN library files are unchanged, no archive root is created, plans are equal, and rows are sorted (Rule 15, Phase B1 backup-plan)."""
+        """GIVEN a scanned photo library
+        WHEN plan_manifests runs twice
+        THEN library files are unchanged, no archive root is created, plans are equal, and rows are sorted (Rule 15, Phase B1 backup-plan)."""
         self.make("shoot-a", "IMG_0001.ARW")
         self.make("shoot-b", "IMG_0002.ARW")
         self.scan()

@@ -56,7 +56,9 @@ class ReportTest(unittest.TestCase):
         report.write_report(self.out, sections, COVERAGE, LIMITS)
 
     def test_output_rules(self):
-        """GIVEN report sections with non-ASCII paths WHEN write_report runs THEN all 11 UTF-8 BOM CSVs and LF-only summary.md are written with reason next to status in section 1 (report format)."""
+        """GIVEN report sections with non-ASCII paths
+        WHEN write_report runs
+        THEN all 11 UTF-8 BOM CSVs and LF-only summary.md are written with reason next to status in section 1 (report format)."""
         sections = empty_sections()
         sections[8] = [blank_row(8, path="D:/lib/Zoë/IMG_0001.ARW")]
         self.write(sections)
@@ -70,12 +72,16 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(header[header.index("status") + 1], "reason")
 
     def test_every_section_ends_with_how_decided(self):
-        """GIVEN all report section definitions in SECTIONS WHEN inspected THEN every section's last column is how_decided (report promise)."""
+        """GIVEN all report section definitions in SECTIONS
+        WHEN inspected
+        THEN every section's last column is how_decided (report promise)."""
         for section in report.SECTIONS.values():
             self.assertEqual(section.columns[-1], "how_decided")
 
     def test_invalid_row_raises_and_writes_nothing(self):
-        """GIVEN rows with missing, extra, or renamed columns, empty/None how_decided, or non-int bytes WHEN write_report runs THEN ValueError is raised and no output directory is created (refusal before write)."""
+        """GIVEN rows with missing, extra, or renamed columns, empty/None how_decided, or non-int bytes
+        WHEN write_report runs
+        THEN ValueError is raised and no output directory is created (refusal before write)."""
         good = blank_row(7)
         cases = {
             "missing": {k: v for k, v in good.items() if k != "files"},
@@ -95,14 +101,18 @@ class ReportTest(unittest.TestCase):
                 self.assertFalse(os.path.exists(self.out))
 
     def test_missing_limit_is_key_error_and_writes_nothing(self):
-        """GIVEN a limits dict missing a section key WHEN write_report runs THEN KeyError is raised and no output directory is created (refusal before write)."""
+        """GIVEN a limits dict missing a section key
+        WHEN write_report runs
+        THEN KeyError is raised and no output directory is created (refusal before write)."""
         limits = {k: v for k, v in LIMITS.items() if k != 5}
         with self.assertRaises(KeyError):
             report.write_report(self.out, empty_sections(), COVERAGE, limits)
         self.assertFalse(os.path.exists(self.out))
 
     def test_failed_write_raises_and_leaves_existing_report_unchanged(self):
-        """GIVEN an existing report directory where a .tmp target cannot be written WHEN write_report fails with OSError THEN existing files remain byte-unchanged and no .tmp files remain (atomic report write)."""
+        """GIVEN an existing report directory where a .tmp target cannot be written
+        WHEN write_report fails with OSError
+        THEN existing files remain byte-unchanged and no .tmp files remain (atomic report write)."""
         self.write(empty_sections())
         before = self.snapshot()
         os.mkdir(os.path.join(self.out, "05_external_copies.csv.tmp"))  # the fifth write fails
@@ -115,7 +125,9 @@ class ReportTest(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "nt", "a file held open blocks os.replace only on Windows")
     def test_refused_replace_leaves_no_summary_and_no_tmp_files(self):
-        """GIVEN an open CSV file blocking os.replace on Windows WHEN write_report fails with OSError THEN no .tmp files or updated summary.md remain (atomic report write)."""
+        """GIVEN an open CSV file blocking os.replace on Windows
+        WHEN write_report fails with OSError
+        THEN no .tmp files or updated summary.md remain (atomic report write)."""
         self.write(empty_sections())
         sections = empty_sections()
         sections[1] = [blank_row(1, catalog="new.lrcat")]
@@ -127,7 +139,9 @@ class ReportTest(unittest.TestCase):
         self.assertNotIn("summary.md", names)
 
     def test_summary_opens_with_coverage_and_empty_sections_print_zero(self):
-        """GIVEN coverage metadata, limits, and empty sections WHEN write_report runs THEN summary.md opens with Coverage, lists scans and limits, and prints zero totals for empty sections (report summary)."""
+        """GIVEN coverage metadata, limits, and empty sections
+        WHEN write_report runs
+        THEN summary.md opens with Coverage, lists scans and limits, and prints zero totals for empty sections (report summary)."""
         self.write(empty_sections())
         text = self.summary()
         self.assertTrue(text.startswith("# Coverage"))
@@ -140,7 +154,9 @@ class ReportTest(unittest.TestCase):
             self.assertIn(needle, text)
 
     def test_a_catalog_reason_ends_its_summary_line_and_a_catalog_without_one_has_none(self):
-        """GIVEN catalogs with and without a reason string WHEN write_report runs THEN summary.md appends ': <reason>' only when non-empty (report summary)."""
+        """GIVEN catalogs with and without a reason string
+        WHEN write_report runs
+        THEN summary.md appends ': <reason>' only when non-empty (report summary)."""
         coverage = {**COVERAGE, "catalogs": [
             {"catalog": "cat-a.lrcat", "status": "unreadable", "reason": "why-a", "limits_coverage": True},
             {"catalog": "cat-b.lrcat", "status": "ok", "reason": "", "limits_coverage": False}]}
@@ -150,7 +166,9 @@ class ReportTest(unittest.TestCase):
         self.assertIn("- cat-b.lrcat: ok", lines)
 
     def test_generated_time_is_read_back_from_a_written_summary(self):
-        """GIVEN a written summary.md vs one lacking Generated: WHEN read_generated runs THEN the timestamp is returned or None when absent (report summary)."""
+        """GIVEN a written summary.md vs one lacking Generated:
+        WHEN read_generated runs
+        THEN the timestamp is returned or None when absent (report summary)."""
         self.write(empty_sections())
         path = os.path.join(self.out, "summary.md")
         self.assertEqual(report.read_generated(path), "2026-02-03T04:05:06Z")
@@ -159,14 +177,18 @@ class ReportTest(unittest.TestCase):
         self.assertIsNone(report.read_generated(path))
 
     def test_totals_equal_row_sums(self):
-        """GIVEN section 7 rows with byte sizes WHEN write_report runs THEN summary.md states matching row count and byte sum (report summary)."""
+        """GIVEN section 7 rows with byte sizes
+        WHEN write_report runs
+        THEN summary.md states matching row count and byte sum (report summary)."""
         sections = empty_sections()
         sections[7] = [blank_row(7, folder="D:/a", bytes="5"), blank_row(7, folder="D:/b", bytes="7")]
         self.write(sections)
         self.assertIn("Rows: 2\nBytes: 12\n", self.summary())
 
     def test_container_reclaimable_counts_only_yes_rows(self):
-        """GIVEN section 9 container rows with reclaimable yes, no, and unverified WHEN write_report runs THEN Total size sums all rows while Reclaimable sums only yes rows (Rule 11 / Section 9)."""
+        """GIVEN section 9 container rows with reclaimable yes, no, and unverified
+        WHEN write_report runs
+        THEN Total size sums all rows while Reclaimable sums only yes rows (Rule 11 / Section 9)."""
         sections = empty_sections()
         sections[9] = [
             blank_row(9, bytes="100", reclaimable="yes"),
@@ -179,7 +201,9 @@ class ReportTest(unittest.TestCase):
         self.assertIn("Reclaimable: 100", text)
 
     def test_by_folder_top_ten_and_case_folding(self):
-        """GIVEN more than ten folders with case-variant spellings in section 3 WHEN write_report runs THEN case variants fold under the first spelling and only the top ten folders appear (report summary)."""
+        """GIVEN more than ten folders with case-variant spellings in section 3
+        WHEN write_report runs
+        THEN case variants fold under the first spelling and only the top ten folders appear (report summary)."""
         sections = empty_sections()
         rows = [blank_row(3, folder=f"D:/f{i:02d}", bytes=str(100 + i)) for i in range(11)]
         rows += [blank_row(3, folder="D:/F00", bytes="1000"), blank_row(3, folder="D:/solo", bytes="900")]
@@ -192,7 +216,9 @@ class ReportTest(unittest.TestCase):
         self.assertNotIn("| D:/f01 |", text)  # the eleventh-largest folder is cut
 
     def test_section_5_totals_and_tables_split_by_kind_section_4_does_not(self):
-        """GIVEN section 5 year/backup_only rows and section 4 mixed-kind rows WHEN write_report runs THEN section 5 splits totals and top-ten tables by kind while section 4 aggregates together (Section 5)."""
+        """GIVEN section 5 year/backup_only rows and section 4 mixed-kind rows
+        WHEN write_report runs
+        THEN section 5 splits totals and top-ten tables by kind while section 4 aggregates together (Section 5)."""
         sections = empty_sections()
         sections[5] = [blank_row(5, kind="year", folder="D:/a", bytes="5"),
                        blank_row(5, kind="backup_only", folder="D:/a", bytes="7")]
@@ -219,7 +245,9 @@ class ReportTest(unittest.TestCase):
         self.assertIn("| D:/b | 70 |", four)
 
     def test_needs_eye_counts_per_kind(self):
-        """GIVEN section 4 rows of multiple kinds WHEN write_report runs THEN summary.md lists counts per kind (Section 4)."""
+        """GIVEN section 4 rows of multiple kinds
+        WHEN write_report runs
+        THEN summary.md lists counts per kind (Section 4)."""
         sections = empty_sections()
         sections[4] = [blank_row(4, kind="same_file"), blank_row(4, kind="same_file"),
                        blank_row(4, kind="not_compared")]
@@ -229,7 +257,9 @@ class ReportTest(unittest.TestCase):
         self.assertIn("Kind not_compared: 1", text)
 
     def test_two_writes_are_byte_identical(self):
-        """GIVEN identical inputs WHEN write_report runs twice THEN all written files are byte-identical (deterministic report output)."""
+        """GIVEN identical inputs
+        WHEN write_report runs twice
+        THEN all written files are byte-identical (deterministic report output)."""
         sections = empty_sections()
         sections[3] = [blank_row(3, bytes="3")]
         self.write(sections)
