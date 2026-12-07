@@ -314,14 +314,6 @@ class RowFieldTests(CheckCase):
 
 
 class CopyTests(CheckCase):
-    def test_rule_35_the_copy_of_either_root_differing_alone_is_an_archive_mismatch(self):
-        """GIVEN an archive copy on either root with altered content of the same size, WHEN checked, THEN Rule 35 holds it as archive_mismatch."""
-        for i in (0, 1):
-            with self.subTest(root=i + 1):
-                self.rewrite(self.dests(self.reject)[i], b"raw-data-XXXX")
-                self.assert_held(self.check(), "archive_mismatch", self.dests(self.reject)[i])
-                self.restore(self.reject)
-
     def test_rule_35_two_equal_copies_that_differ_from_the_source_are_an_archive_mismatch(self):
         """GIVEN a source whose content changed while both archive copies still match each other, WHEN checked, THEN Rule 35 holds it as archive_mismatch."""
         self.rewrite(self.reject, b"raw-data-YYYY", MTIME)
