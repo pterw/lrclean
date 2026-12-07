@@ -73,6 +73,7 @@ def family(fx: Fixture, folder: str = "shoot-a"):
 
 class UndoRestoreTests(unittest.TestCase):
     def test_rule_40_rows_and_files_replayed_newest_first(self):
+        """GIVEN two staged rows with sidecars, WHEN undone, THEN Rule 40 replays rows newest-first and restores sidecars before each reject."""
         with fixture() as fx:
             first = fx.stage("shoot-a/IMG_0001.ARW", 0, "reject", 2), fx.stage("shoot-a/IMG_0001.xmp", 0, "sidecar", 2)
             second = fx.stage("shoot-a/IMG_0002.ARW", 1, "reject", 2), fx.stage("shoot-a/IMG_0002.xmp", 1, "sidecar", 2)
@@ -84,12 +85,14 @@ class UndoRestoreTests(unittest.TestCase):
                              [second[1].original, second[0].original, first[1].original, first[0].original])
 
     def test_rule_40_row_result_names_source_files_and_reason(self):
+        """GIVEN a staged reject and sidecar listed sidecar-first, WHEN undone, THEN Rule 40 returns RowResult naming the reject source and restored files."""
         with fixture() as fx:
             reject, sidecar = fx.stage("shoot-a/IMG_0001.ARW", 4, "reject", 2), fx.stage("shoot-a/x.xmp", 4, "sidecar", 2)
             result, = fx.undo([sidecar, reject])
             self.assertEqual(result, RowResult(4, reject.original, "restored", "", (reject.original, sidecar.original)))
 
     def test_rule_53_a_row_of_kind_copy_is_named_by_its_source_as_a_reject_row_is(self):
+        """GIVEN a staged reject or copy entry preceded by its sidecar, WHEN undone, THEN Rule 53 names the main copy/reject entry as RowResult.source."""
         for kind in ("reject", "copy"):
             with self.subTest(kind), fixture() as fx:
                 main, sidecar = fx.stage("shoot-a/IMG_0001.ARW", 4, kind, 2), fx.stage("shoot-a/x.xmp", 4, "sidecar", 2)
@@ -97,6 +100,7 @@ class UndoRestoreTests(unittest.TestCase):
                 self.assertEqual(result, RowResult(4, main.original, "restored", "", (main.original, sidecar.original)))
 
     def test_rule_40_files_lists_only_the_renames_of_the_row_in_rename_order(self):
+        """GIVEN a three-file family with the middle entry already restored, WHEN undone, THEN Rule 40 renames only the two remaining files in order."""
         with fixture() as fx:
             reject, middle, last = family(fx)
             fx.use_recorder()
@@ -105,6 +109,7 @@ class UndoRestoreTests(unittest.TestCase):
             self.assertEqual([dst for _src, dst in fx.renames], list(result.files))
 
     def test_rule_40_a_file_directly_in_photo_root_is_restored(self):
+        """GIVEN a staged file whose original path is directly inside photo_root, WHEN undone, THEN Rule 40 restores it."""
         with fixture() as fx:
             reject = fx.stage("IMG_0001.ARW", 0)
             result, = fx.undo([reject])
@@ -112,6 +117,7 @@ class UndoRestoreTests(unittest.TestCase):
             self.assertTrue(fx.moved(reject))
 
     def test_rule_40_refusals_hold_the_whole_row_the_offender_not_first(self):
+        """GIVEN a middle family entry failing original, staged, or parent checks, WHEN undone, THEN Rule 40 refuses the whole row with zero renames."""
         def original_exists(fx, middle):
             with open(middle.original, "wb") as handle:
                 handle.write(b"new")
@@ -166,6 +172,7 @@ class UndoRestoreTests(unittest.TestCase):
                     self.assertFalse(os.path.exists(os.path.dirname(middle.original)))
 
     def test_rule_40_a_family_with_a_purged_file_is_refused_and_stays_staged(self):
+        """GIVEN a family where one entry is purged or open_purge done, WHEN undone, THEN Rule 40 refuses the row as purged and moves nothing."""
         for name, state in (("purged", "purged"), ("open_purge placed done", "open_purge")):
             with self.subTest(name), fixture() as fx:
                 reject, middle, last = family(fx)
@@ -177,6 +184,7 @@ class UndoRestoreTests(unittest.TestCase):
                 self.assertTrue(os.path.exists(reject.staged) and os.path.exists(last.staged))
 
     def test_rule_40_a_link_in_the_folders_of_the_target_refuses_the_row(self):
+        """GIVEN a link at photo_root, intermediate, or parent folder of reject or sidecar, WHEN undone, THEN Rule 40 refuses the row as parent_link."""
         cases = (("photo_root", ".", "shoot-a/sub/IMG_0001.xmp"), ("between", "shoot-a", "shoot-a/sub/IMG_0001.xmp"),
                  ("parent", "shoot-a/sub", "shoot-a/sub/IMG_0001.xmp"),
                  ("only the sidecar's folder", "shoot-a/deep", "shoot-a/deep/IMG_0001.xmp"))
@@ -191,6 +199,7 @@ class UndoRestoreTests(unittest.TestCase):
                 self.assertEqual(fx.renames, [])
 
     def test_rule_40_a_folder_with_only_the_reparse_attribute_is_restored_into(self):
+        """GIVEN a parent folder carrying a non-symlink reparse attribute, WHEN undone, THEN Rule 40 allows restoring into it."""
         with fixture() as fx:
             reject = fx.stage("shoot-a/IMG_0001.ARW", 0)
             fx.world.attrs[os.path.normcase(os.path.dirname(reject.original))] = REPARSE
@@ -199,6 +208,7 @@ class UndoRestoreTests(unittest.TestCase):
             self.assertTrue(fx.moved(reject))
 
     def test_rule_38_a_target_outside_photo_root_is_refused_not_renamed(self):
+        """GIVEN an entry whose original target lies outside photo_root, WHEN undone, THEN Rule 38 refuses it as outside_folders with zero renames."""
         with fixture() as fx:
             reject = fx.stage("shoot-a/IMG_0001.ARW", 0)
             outside = os.path.join(fx.world.tmp, "elsewhere", "IMG_0001.ARW")
@@ -210,6 +220,7 @@ class UndoRestoreTests(unittest.TestCase):
             self.assertFalse(os.path.exists(outside))
 
     def test_rule_38_a_path_outside_its_folder_refuses_its_row_whole_and_older_rows_go_on(self):
+        """GIVEN a newer row with staged or original outside its root and an older valid row, WHEN undone, THEN Rule 38 refuses the newer row and restores the older."""
         def staged_outside(fx, entry):
             elsewhere = fx.world.add("shoot-a/other.ARW", b"photo", MTIME)
             st = os.stat(elsewhere)
@@ -230,6 +241,7 @@ class UndoRestoreTests(unittest.TestCase):
                 self.assertTrue(os.path.exists(sidecar.staged) and not os.path.exists(sidecar.original))
 
     def test_rule_40_a_stopped_mover_renames_nothing(self):
+        """GIVEN stop event already set, WHEN undo runs, THEN Rule 40 raises Stopped with zero renames."""
         with fixture() as fx:
             reject = fx.stage("shoot-a/IMG_0001.ARW", 0)
             fx.use_recorder()
@@ -239,6 +251,7 @@ class UndoRestoreTests(unittest.TestCase):
             self.assertEqual(fx.renames, [])
 
     def test_rule_40_the_restore_leaves_the_staging_folders_in_place(self):
+        """GIVEN a staged file restored by undo, WHEN completed, THEN Rule 40 leaves the staging directories on disk."""
         with fixture() as fx:
             reject = fx.stage("shoot-a/IMG_0001.ARW", 0)
             fx.undo([reject])
@@ -255,6 +268,7 @@ class UndoOpenBeginTests(unittest.TestCase):
         return entry
 
     def test_rule_40_a_stage_begin_with_no_end_is_placed_by_looking(self):
+        """GIVEN an open_stage entry in each on-disk location state alongside a normal row, WHEN undone, THEN Rule 40 skips, restores, or refuses unplaced appropriately."""
         cases = {"nothing happened": (True, False, "skipped", ""), "it moved": (False, True, "restored", ""),
                  "both": (True, True, "refused", "unplaced"), "neither": (False, False, "refused", "unplaced")}
         for name, (original_there, staged_there, state, reason) in cases.items():
@@ -267,6 +281,7 @@ class UndoOpenBeginTests(unittest.TestCase):
                 self.assertTrue(fx.moved(other))
 
     def test_rule_40_a_purge_begin_with_no_end_is_placed_by_looking(self):
+        """GIVEN an open_purge entry with staged file gone or present, WHEN undone, THEN Rule 40 refuses as purged or restores the file."""
         cases = {"file gone": (False, "refused", "purged"), "file present": (True, "restored", "")}
         for name, (staged_there, state, reason) in cases.items():
             with self.subTest(name), fixture() as fx:
@@ -275,6 +290,7 @@ class UndoOpenBeginTests(unittest.TestCase):
                 self.assertEqual((result.state, result.reason), (state, reason))
 
     def test_rule_40_a_restore_begin_with_no_end_is_placed_by_looking(self):
+        """GIVEN an open_restore entry at original, staged, or both, WHEN undone, THEN Rule 40 skips, restores, or refuses as unplaced."""
         cases = {"at the original": (True, False, "skipped", ""), "at the staged path": (False, True, "restored", ""),
                  "both": (True, True, "refused", "unplaced")}
         for name, (original_there, staged_there, state, reason) in cases.items():
@@ -284,6 +300,7 @@ class UndoOpenBeginTests(unittest.TestCase):
                 self.assertEqual((result.state, result.reason), (state, reason))
 
     def test_rule_40_a_reject_begin_and_end_with_family_two_restores_the_reject(self):
+        """GIVEN a journal with only the reject entry of a family=2 row, WHEN undone, THEN Rule 40 restores that reject."""
         with fixture() as fx:
             reject = fx.stage("shoot-a/IMG_0001.ARW", 0, "reject", 2)
             common = {"row": 0, "original": reject.original}
@@ -298,6 +315,7 @@ class UndoOpenBeginTests(unittest.TestCase):
 
 class UndoJournalTests(unittest.TestCase):
     def test_rule_39_start_line_first_and_begin_on_disk_inside_the_rename(self):
+        """GIVEN a staged entry undone with start metadata, WHEN rename runs, THEN Rule 39 guarantees start and begin are on disk before rename and end after."""
         with fixture() as fx:
             reject = fx.stage("shoot-a/IMG_0001.ARW", 0)
             seen = []
@@ -309,6 +327,7 @@ class UndoJournalTests(unittest.TestCase):
                              ["start", "begin", "end"])
 
     def test_rule_39_the_restore_begin_holds_what_place_and_entries_read_and_the_next_undo_restores(self):
+        """GIVEN a restore that fails mid-rename after writing begin, WHEN a second undo reads the journal, THEN Rule 39 parses open_restore and completes restoration."""
         with fixture() as fx:
             reject = fx.stage("shoot-a/IMG_0001.ARW", 0, "reject", 2)
 
@@ -328,6 +347,7 @@ class UndoJournalTests(unittest.TestCase):
             self.assertTrue(fx.moved(reject))
 
     def test_rule_40_a_second_undo_finds_nothing_to_do(self):
+        """GIVEN entries already marked restored in the undo journal, WHEN undone again, THEN Rule 40 skips the row with zero renames."""
         with fixture() as fx:
             reject, sidecar = fx.stage("shoot-a/IMG_0001.ARW", 0, "reject", 2), fx.stage("shoot-a/a.xmp", 0, "sidecar", 2)
             self.assertEqual(fx.undo([reject, sidecar])[0].state, "restored")
@@ -339,6 +359,7 @@ class UndoJournalTests(unittest.TestCase):
             self.assertEqual(fx.renames, [])
 
     def test_rule_40_a_dry_run_reports_and_writes_nothing(self):
+        """GIVEN valid and refused staged rows under apply=False, WHEN undone, THEN Rule 40 reports would_restore/refused without writing a journal or renaming."""
         with fixture() as fx:
             good = fx.stage("shoot-a/IMG_0001.ARW", 0)
             bad = fx.stage("shoot-a/IMG_0002.ARW", 1)
