@@ -44,6 +44,7 @@ DELEGATED_STALE_KINDS = frozenset({"removed_root_catalog_changed", "root_not_con
 
 
 def cure(coverage: Coverage) -> str:
+    """Return deduplicated remediation instructions for `coverage.kinds`, or `'run catalogs again'`."""
     found = dict.fromkeys(CURES[kind] for kind in coverage.kinds)
     return "; ".join(found) if found else "run catalogs again"
 
@@ -60,6 +61,7 @@ class Verdict(NamedTuple):
 
 
 def _states(conn, roots: list[str], kind: str) -> list[RootState]:
+    """Return `RootState` entries for each root in `roots` from the latest `kind` scans."""
     latest = {paths.norm(s["root"]): s for s in store.latest_scans(conn, kind)}
     states = []
     for root in roots:
@@ -73,10 +75,12 @@ def _states(conn, roots: list[str], kind: str) -> list[RootState]:
 
 
 def root_states(conn, roots: list[str]) -> list[RootState]:
+    """Return `RootState` entries for `roots` from the latest `files` scans."""
     return _states(conn, roots, "files")
 
 
 def _latest_catalogs(conn, statuses: tuple[str, ...], excluded: list[str]) -> list[sqlite3.Row]:
+    """Return non-excluded catalog rows from the latest `catalogs` scans matching `statuses`."""
     scan_ids = [s["id"] for s in store.latest_scans(conn, "catalogs")]
     if not scan_ids:
         return []
@@ -135,6 +139,7 @@ def coverage(conn, *, catalog_roots: list[str], excluded_catalogs: list[str],
              unlisted_folders: Collection[str] = (),
              gone_roots: Collection[str] = (),
              non_dir_roots: Collection[str] = ()) -> Coverage:
+    """Decide whether catalog scan coverage is complete and return a `Coverage` with limiting causes."""
     limiting: list[str] = []
     kinds: list[str] = []
 
@@ -170,6 +175,7 @@ def coverage(conn, *, catalog_roots: list[str], excluded_catalogs: list[str],
 
 
 def recorded_norms(conn, *, excluded_catalogs: list[str]) -> set[str]:
+    """Return normalized file paths recorded by readable non-excluded catalogs."""
     ids = [r["id"] for r in _latest_catalogs(conn, ("ok", "partial"), excluded_catalogs)]
     if not ids:
         return set()
@@ -178,6 +184,7 @@ def recorded_norms(conn, *, excluded_catalogs: list[str]) -> set[str]:
 
 
 def inventoried_files(conn, roots: list[str], *, photos_only: bool = False) -> list[sqlite3.Row]:
+    """Return inventoried non-container, non-link file rows under complete `roots` (optionally photos only)."""
     ids = sorted({s.scan_id for s in root_states(conn, roots) if s.status == "complete"})
     if not ids:
         return []
@@ -190,6 +197,7 @@ def inventoried_files(conn, roots: list[str], *, photos_only: bool = False) -> l
 
 
 def eligible_files(conn, *, library_roots: list[str]) -> list[sqlite3.Row]:
+    """Return inventoried photo rows under complete `library_roots`."""
     return inventoried_files(conn, library_roots, photos_only=True)
 
 
@@ -212,6 +220,7 @@ class _Ctx(NamedTuple):
 
 
 def _valid_hashes(conn, files) -> dict[int, _Hash]:
+    """Return `{file_id: _Hash}` for stored hashes whose index, size, and mtime still match `files`."""
     by_id = {f["id"]: f for f in files}
     found = {}
     for h in conn.execute('SELECT file_id, file_index, size, mtime_ns, sample, "full" FROM "hash"'):
@@ -222,15 +231,18 @@ def _valid_hashes(conn, files) -> dict[int, _Hash]:
 
 
 def _kind(row) -> str:
+    """Return `'raw'` if `row['ext']` is a raw extension, else `'jpeg'`."""
     return "raw" if row["ext"] in paths.RAW_EXTS else "jpeg"
 
 
 def _stem(row) -> tuple[str, str]:
+    """Return `(folder, stem)` for `row['path_norm']`."""
     folder, name = paths.split_path(row["path_norm"])
     return folder, name.rpartition(".")[0] or name
 
 
 def _aliases(files) -> dict[int, str]:
+    """Return `{file_id: 'volume:file_index'}` for files sharing a non-zero file index (hard links)."""
     names = defaultdict(list)
     for f in files:
         if f["file_index"]:
@@ -239,6 +251,7 @@ def _aliases(files) -> dict[int, str]:
 
 
 def _identity_groups(files, hashes) -> dict[int, list]:
+    """Group files sharing `(kind, size, full_hash)` of size >= 2 and return `{file_id: members}`."""
     groups = defaultdict(list)
     for f in files:
         h = hashes.get(f["id"])
@@ -249,10 +262,12 @@ def _identity_groups(files, hashes) -> dict[int, list]:
 
 
 def _is_recorded(f, c: _Ctx) -> bool:
+    """Return True when file `f`'s normalized path is in the recorded set."""
     return f["path_norm"] in c.recorded
 
 
 def _changes(row, who: str, stat) -> list[str]:
+    """Re-stat `row` on disk and return descriptions of any changes since the scan (rule 13)."""
     try:
         st = stat(paths.fs_path(row["path_orig"]))
     except OSError:
@@ -266,6 +281,7 @@ def _changes(row, who: str, stat) -> list[str]:
 
 
 def _candidate(f, twin, group: str, c: _Ctx):
+    """Decide whether unrecorded file `f` with recorded `twin` is `safe_candidate`, `coverage_incomplete`, or `changed_since_scan`."""
     if not c.cov.complete:
         return "coverage_incomplete", twin["id"], group, NOT_RECORDED + ";".join(c.cov.limiting)
     problems = _changes(f, "file", c.stat) + _changes(twin, "twin", c.stat)
@@ -275,6 +291,7 @@ def _candidate(f, twin, group: str, c: _Ctx):
 
 
 def _grouped(f, members, c: _Ctx):
+    """Classify file `f` in a multi-member identical-hash group and return `(klass, twin_id, group, how)`."""
     group = f"{f['size']}:{c.hashes[f['id']].full[:12]}"
     if id(members) not in c.memo:
         recs = [m for m in members if _is_recorded(m, c)]
@@ -292,6 +309,7 @@ def _grouped(f, members, c: _Ctx):
 
 
 def _ungrouped(f, c: _Ctx):
+    """Classify an unrecorded, ungrouped file `f` as `unique_unrecorded` or `not_compared` and return `(klass, None, '', how)`."""
     h = c.hashes.get(f["id"])
     if not h or not h.sample:
         return "not_compared", None, "", "no valid sample hash"
@@ -305,6 +323,7 @@ def _ungrouped(f, c: _Ctx):
 
 
 def _decide(f, c: _Ctx):
+    """Classify one library photo `f` into `(klass, twin_id, group, how_decided)`."""
     if f["placeholder"]:
         return "placeholder", None, "", "placeholder file; its content was not read"
     if f["id"] in c.aliases:
@@ -319,6 +338,7 @@ def _decide(f, c: _Ctx):
 
 def verdicts(conn, *, library_roots: list[str], excluded_catalogs: list[str],
              coverage: Coverage, stat=os.stat) -> list[Verdict]:
+    """Compute and return a `Verdict` for every eligible photo across complete `library_roots`."""
     files = eligible_files(conn, library_roots=library_roots)
     hashes = _valid_hashes(conn, files)
     by_sample = defaultdict(list)

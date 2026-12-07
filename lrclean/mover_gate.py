@@ -28,16 +28,19 @@ class RunFacts(NamedTuple):
 
 
 def list_approved(computed: str, approved: str) -> Refusal | None:
+    """Decide whether the approved SHA-256 matches the removal list digest (rule 32); return Refusal or None."""
     return None if computed.lower() == (approved or "").lower() else Refusal(
         2, f"the SHA-256 of the list is {computed}, not the approved one: compare it and approve this one")
 
 
 def purge_approved(computed: str, approved: str) -> Refusal | None:
+    """Decide whether the approved SHA-256 matches the purge set digest (rule 41); return Refusal or None."""
     return None if computed.lower() == (approved or "").lower() else Refusal(
         2, f"the SHA-256 of the purge set is {computed}, not the approved one: compare it and approve this one")
 
 
 def _is_dir(path: str, stat) -> bool:
+    """Return True if path exists and is a directory according to stat."""
     try:
         return stat_module.S_ISDIR(stat(paths.fs_path(path)).st_mode)
     except OSError:
@@ -45,6 +48,7 @@ def _is_dir(path: str, stat) -> bool:
 
 
 def _source_problem(sources, *, photo_root: str, keep_out: list[str]) -> str:
+    """Check that every source is below photo_root and outside keep_out roots; return problem text or ''."""
     for source in sources:
         if not backup_plan.is_inside(source, photo_root, below_only=True):
             return f"{source} lies outside photo_root"
@@ -55,6 +59,7 @@ def _source_problem(sources, *, photo_root: str, keep_out: list[str]) -> str:
 
 
 def _config_problem(cfg: dict, base: str, stat, sources) -> str:
+    """Validate mover archive/photo/excluded catalog config and source placement; return problem text or ''."""
     roots, photo_root = cfg.get("archive_roots") or [], cfg.get("photo_root") or ""
     live, excluded = cfg.get("live_catalog"), {paths.norm(p) for p in cfg.get("excluded_catalogs") or []}
     gone = next((root for root in roots if not _is_dir(root, stat)), "")
@@ -70,6 +75,7 @@ def _config_problem(cfg: dict, base: str, stat, sources) -> str:
 
 
 def _lightroom(processes) -> str:
+    """Check running processes for Lightroom or unreadable process list; return problem text or ''."""
     try:
         names = processes()
     except RuntimeError as exc:
@@ -79,12 +85,14 @@ def _lightroom(processes) -> str:
 
 
 def _latest_catalogs(conn) -> list:
+    """Return catalog rows from the latest catalogs scans."""
     ids = [s["id"] for s in store.latest_scans(conn, "catalogs")]
     sql = f'SELECT * FROM "catalog" WHERE scan_id IN ({",".join("?" * len(ids))}) ORDER BY id'
     return conn.execute(sql, ids).fetchall() if ids else []
 
 
 def _has_lock(source: str, stat) -> bool:
+    """Return True if a .lock file exists beside source or cannot be stat'd."""
     try:
         return catalogs.neighbour_stat(source, ".lock", stat) is not None
     except OSError:
@@ -131,6 +139,7 @@ def link_refusal(base: str, is_link, listdir) -> Refusal | None:
 
 
 def _summary_text(ctx, listing) -> str | None:
+    """Read and decode the summary markdown for listing, or return None on OSError."""
     try:
         with ctx.seams.opener(os.path.join(ctx.base, "out", listing.summary)) as handle:
             return handle.read().decode("utf-8", errors="replace")
@@ -139,6 +148,7 @@ def _summary_text(ctx, listing) -> str | None:
 
 
 def _freshness(cfg: dict, ctx, conn, cats, stale, list_sha256, listing, excluded, coverage) -> str:
+    """Verify list summary freshness, SHA-256 match, catalog roles, and staleness (rule 34); return refusal text or ''."""
     text = _summary_text(ctx, listing)
     named = None if text is None else {(kind, int(number)) for kind, number in _SCAN_LINE.findall(text)}
     listed = _LIST_LINE.search(text or "")
@@ -180,7 +190,7 @@ def _freshness(cfg: dict, ctx, conn, cats, stale, list_sha256, listing, excluded
 
 def gather(op: str, *, cfg: dict, ctx, conn, processes, stale, coverage, sources, list_sha256,
            listing=mover_list.REJECTS) -> RunFacts:
-    """Read the facts of rules 33 and 34; `purge` does not read the freshness evidence (rule 33) and gets None."""
+    """Read the facts of rules 33 and 34; `purge` skips the freshness test (rule 34) and gets ''."""
     cats = _latest_catalogs(conn)
     stat = ctx.seams.stat
     excluded = {paths.norm(p) for p in cfg.get("excluded_catalogs") or []}
@@ -192,10 +202,12 @@ def gather(op: str, *, cfg: dict, ctx, conn, processes, stale, coverage, sources
 
 
 def _refusal(code: int, message: str) -> Refusal | None:
+    """Return Refusal(code, message) when message is non-empty, else None."""
     return Refusal(code, message) if message else None
 
 
 def first_refusal(op: str, facts: RunFacts, approval: Refusal | None) -> Refusal | None:
+    """Select the highest-priority refusal for op in rule order (rules 33-34); return Refusal or None."""
     config = _refusal(2, facts.config)
     lightroom, lock = _refusal(3, facts.lightroom), _refusal(3, facts.lock)
     if op == "stage":

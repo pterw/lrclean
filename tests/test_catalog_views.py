@@ -70,6 +70,9 @@ class Base(unittest.TestCase):
 
 class InventoryTest(Base):
     def test_every_catalog_is_a_row_with_stored_values_and_owner_exclusion(self):
+        """GIVEN a readable catalog and an unreadable excluded catalog,
+        WHEN catalog_inventory_rows builds Section 1,
+        THEN both appear with metadata, excluded_by_owner, and reason."""
         a = self.catalog("C:/c/a.lrcat", role="main", wal_bytes=7, has_lock=1)
         self.catalog("C:/c/b.lrcat", status="unreadable", db_version=None, reason="why-b")
         self.record(a, f"{LIB}/x.mp4")
@@ -87,6 +90,9 @@ class InventoryTest(Base):
 
 class DateMatchesTest(unittest.TestCase):
     def test_whole_hour_offsets_within_a_second(self):
+        """GIVEN file mtimes offset by whole hours, half hours, 15 hours, and sub-second or 2s deltas,
+        WHEN date_matches runs,
+        THEN whole hours within 1s match (Section 2)."""
         base = ns(T1)
         for hours, expected in ((1, True), (-3, True), (0.5, False), (15, False), (0, True)):
             with self.subTest(hours=hours):
@@ -95,6 +101,9 @@ class DateMatchesTest(unittest.TestCase):
         self.assertFalse(cv.date_matches(base + 2_000_000_000, T1))
 
     def test_unparseable_text_is_false(self):
+        """GIVEN empty, invalid, or None capture-time strings,
+        WHEN date_matches compares them,
+        THEN it returns False safely (Section 2)."""
         for text in ("", "not a date", None):
             self.assertFalse(cv.date_matches(ns(T1), text))
 
@@ -107,6 +116,9 @@ class ShootTest(Base):
         self.s = self.catalog("C:/c/shoot.lrcat")
 
     def test_counts_split_across_present_and_three_missing_classes(self):
+        """GIVEN shoot records across present, moved, same-name, nothing, and backup matches,
+        WHEN shoot_catalog_rows runs,
+        THEN counts split by class and label backup lower bounds (Section 2)."""
         self.record(self.s, f"{LIB}/a/IMG_0001.ARW")
         self.file(LIB, f"{LIB}/a/IMG_0001.ARW")
         self.record(self.s, f"{LIB}/a/IMG_0002.ARW", T1)
@@ -138,6 +150,9 @@ class ShootTest(Base):
         self.assertIn("lower bound", row["how_decided"])
 
     def test_same_name_with_different_capture_time_is_not_moved(self):
+        """GIVEN missing shoot records matching another catalog's filename with a different or blank capture time,
+        WHEN shoot_catalog_rows runs,
+        THEN they count as same_name_only (Section 2)."""
         self.record(self.s, f"{LIB}/a/IMG_0001.ARW", T1)
         other = self.catalog("C:/c/other.lrcat")
         self.record(other, f"{LIB}/c/IMG_0001.ARW", T2)
@@ -150,6 +165,9 @@ class ShootTest(Base):
         self.assertEqual((row["missing_moved"], row["missing_same_name_only"]), (0, 2))
 
     def test_same_name_and_time_in_two_folders_are_two_photos(self):
+        """GIVEN records sharing filename and capture time in two folders with only one on disk,
+        WHEN shoot_catalog_rows counts them,
+        THEN they count separately as one present and one missing (Section 2)."""
         self.record(self.s, f"{LIB}/day-1/IMG_0001.ARW")
         self.record(self.s, f"{LIB}/day-2/IMG_0001.ARW")
         self.file(LIB, f"{LIB}/day-1/IMG_0001.ARW")
@@ -157,6 +175,9 @@ class ShootTest(Base):
         self.assertEqual((row["records_present"], row["missing_same_name_only"]), (1, 1))
 
     def test_moved_needs_a_readable_non_excluded_catalog_with_an_inventoried_file(self):
+        """GIVEN a missing record matched only in excluded, unreadable, or file-absent catalogs,
+        WHEN shoot_catalog_rows runs,
+        THEN none count as missing_moved (Rule 3, Section 2)."""
         self.record(self.s, f"{LIB}/a/IMG_0001.ARW")
         for name, status in (("excl", "ok"), ("bad", "unreadable"), ("nofile", "ok")):
             other = self.catalog(f"C:/c/{name}.lrcat", status=status)
@@ -167,6 +188,9 @@ class ShootTest(Base):
         self.assertEqual((row["missing_moved"], row["missing_same_name_only"]), (0, 1))
 
     def test_records_under_partial_or_unscanned_root_are_only_not_read(self):
+        """GIVEN shoot records under partial and unscanned roots,
+        WHEN shoot_catalog_rows runs,
+        THEN both count only in records_not_read (Rule 1, Section 2)."""
         self.scan("C:/part", "partial")
         self.record(self.s, "C:/part/IMG_0001.ARW")
         self.record(self.s, "C:/nowhere/IMG_0002.ARW")
@@ -177,6 +201,9 @@ class ShootTest(Base):
             self.assertEqual(row[col], 0, col)
 
     def test_video_and_tiff_records_are_never_missing(self):
+        """GIVEN missing video and TIFF records in a shoot catalog,
+        WHEN shoot_catalog_rows runs,
+        THEN neither counts as missing and how_decided notes they were not checked (Section 2)."""
         self.record(self.s, f"{LIB}/a/clip.mp4")
         self.record(self.s, f"{LIB}/a/scan.tif")
         row = self.shoot()["C:/c/shoot.lrcat"]
@@ -186,10 +213,16 @@ class ShootTest(Base):
         self.assertIn("video", row["how_decided"])
 
     def test_only_shoot_catalogs_are_listed(self):
+        """GIVEN a main catalog and a shoot catalog,
+        WHEN shoot_catalog_rows runs,
+        THEN only the shoot catalog appears in Section 2."""
         self.catalog("C:/c/main.lrcat", role="main")
         self.assertEqual(list(self.shoot()), ["C:/c/shoot.lrcat"])
 
     def test_root_folders_show_absolute_rows_only_with_existence(self):
+        """GIVEN existing/missing absolute catalog_root rows and a relative row,
+        WHEN shoot_catalog_rows builds root_folders,
+        THEN only absolute rows appear with =exists/=missing (Section 2)."""
         self.root_folder(self.s, "C:/p/there")
         self.root_folder(self.s, "C:/p/gone")
         self.root_folder(self.s, "C:/p/rel", via="relative")
@@ -197,6 +230,9 @@ class ShootTest(Base):
         self.assertEqual(row["root_folders"], "C:/p/gone=missing;C:/p/there=exists")
 
     def test_uncatalogued_counts_unrecorded_photos_under_root_folders(self):
+        """GIVEN inventoried files inside an absolute root, a relative root, a prefix-similar sibling, and a sidecar,
+        WHEN shoot_catalog_rows runs,
+        THEN uncatalogued_in_tree counts only photos under the absolute root (Section 2)."""
         self.root_folder(self.s, f"{LIB}/shoot-a")
         self.record(self.s, f"{LIB}/shoot-a/IMG_0001.ARW")
         for path in ("shoot-a/IMG_0001.ARW", "shoot-a/sub/IMG_0002.ARW", "shoot-a/IMG_0003.xmp",
@@ -207,6 +243,9 @@ class ShootTest(Base):
         self.assertEqual(self.shoot()["C:/c/shoot.lrcat"]["uncatalogued_in_tree"], 1)
 
     def test_backup_not_complete_gives_no_backup_count(self):
+        """GIVEN a missing record with a matching file on a partial backup root,
+        WHEN shoot_catalog_rows runs,
+        THEN backup_nothing_lower_bound remains zero (Rule 1)."""
         self.record(self.s, f"{LIB}/a/IMG_0001.ARW")
         self.conn.execute('UPDATE "scan" SET status = ? WHERE id = ?', ("partial", self.scans[BAK]))
         self.file(BAK, f"{BAK}/IMG_0001.ARW", ns(T1))
@@ -214,6 +253,9 @@ class ShootTest(Base):
         self.assertEqual((row["missing_nothing"], row["backup_nothing_lower_bound"]), (1, 0))
 
     def test_record_on_backup_root_is_present_and_a_backup_copy_makes_it_moved(self):
+        """GIVEN a missing library record recorded by another catalog on a complete backup root,
+        WHEN shoot_catalog_rows runs,
+        THEN it counts as missing_moved (Section 2)."""
         self.record(self.s, f"{LIB}/a/IMG_0001.ARW")
         other = self.catalog("C:/c/other.lrcat")
         self.record(other, f"{BAK}/IMG_0001.ARW")
@@ -222,6 +264,9 @@ class ShootTest(Base):
         self.assertEqual((row["missing_moved"], row["missing_nothing"]), (1, 0))
 
     def test_record_on_backup_root_not_complete_is_not_read(self):
+        """GIVEN a shoot record pointing onto a partial backup root,
+        WHEN shoot_catalog_rows runs,
+        THEN it counts in records_not_read rather than records_present (Rule 1)."""
         self.record(self.s, f"{BAK}/IMG_0001.ARW")
         self.conn.execute('UPDATE "scan" SET status = ? WHERE id = ?', ("partial", self.scans[BAK]))
         self.file(BAK, f"{BAK}/IMG_0001.ARW", ns(T1))
@@ -242,6 +287,9 @@ class MissingTest(Base):
             drive_exists=drives)}
 
     def test_record_without_file_is_missing_and_present_via_relative_is_not(self):
+        """GIVEN live records for missing raw/sidecar, relative-present, link, video, and TIFF files,
+        WHEN missing_rows runs,
+        THEN only missing photo and sidecar records appear (Rule 2, Section 8)."""
         self.record(self.live, f"{LIB}/a/IMG_0001.ARW")
         self.record(self.live, f"{LIB}/b/x/IMG_0002.ARW", via="absolute")
         self.record(self.live, f"{LIB}/c/x/IMG_0002.ARW", via="relative")
@@ -261,6 +309,9 @@ class MissingTest(Base):
         self.assertEqual(rows[f"{LIB}/a/IMG_0001.ARW"]["capture_time"], T1)
 
     def test_not_connected_is_kept_apart_and_unscanned_is_never_missing(self):
+        """GIVEN live records under not_connected, partial, unscanned, and missing-drive roots,
+        WHEN missing_rows runs,
+        THEN drive_not_connected and not_read stay distinct from missing (Rule 1, Section 8)."""
         self.scan("C:/off", "not_connected")
         self.scan("C:/part", "partial")
         self.record(self.live, "C:/off/IMG_0001.ARW")
@@ -277,6 +328,9 @@ class MissingTest(Base):
             "Z:/bak/IMG_0005.ARW": "drive_not_connected"})
 
     def test_photo_with_records_in_several_states_takes_the_least_certain(self):
+        """GIVEN one photo with records spanning not_connected, partial, and complete roots,
+        WHEN missing_rows runs,
+        THEN it keeps the least certain state (Rule 1, Section 8)."""
         self.scan("C:/off", "not_connected")
         self.scan("C:/part", "partial")
         for path, via in (("C:/off/x/IMG_0001.ARW", "absolute"), ("C:/part/x/IMG_0001.ARW", "relative"),
@@ -288,12 +342,18 @@ class MissingTest(Base):
         self.assertEqual(states, {"IMG_0001.ARW": "drive_not_connected", "IMG_0002.ARW": "not_read"})
 
     def test_same_name_and_time_in_two_folders_are_two_photos(self):
+        """GIVEN live records with the same name in two folders where one file is absent,
+        WHEN missing_rows runs,
+        THEN only the absent path is reported missing (Section 8)."""
         self.record(self.live, f"{LIB}/day-1/IMG_0001.ARW")
         self.record(self.live, f"{LIB}/day-2/IMG_0001.ARW")
         self.file(LIB, f"{LIB}/day-1/IMG_0001.ARW")
         self.assertEqual(list(self.rows()), [f"{LIB}/day-2/IMG_0001.ARW"])
 
     def test_backup_root_counts_as_scanned_and_other_catalogs_are_not_listed(self):
+        """GIVEN a missing live record on a scanned backup root alongside a shoot record and live=None,
+        WHEN missing_rows runs,
+        THEN only live's missing record lists and live=None returns {} (Section 8)."""
         self.scan(BAK)
         self.record(self.live, f"{BAK}/IMG_0001.ARW")
         other = self.catalog("C:/c/other.lrcat")

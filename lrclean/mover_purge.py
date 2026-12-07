@@ -19,6 +19,7 @@ _COUNTED = ("staged", "purged", "open_purge")
 
 
 def _look(entry: Entry, ctx: Ctx) -> str:
+    """Place an open entry on disk, returning its placement string or empty for closed entries."""
     return place(entry, ctx) if entry.state.startswith("open_") else ""
 
 
@@ -42,19 +43,23 @@ def look_all(entries: list[Entry], ctx: Ctx) -> list[tuple[Entry, str]]:
 
 
 def _staged_now(entry: Entry, look: str) -> bool:
+    """Return True when an entry is currently staged (closed `staged` or unapplied `open_purge`)."""
     return entry.state == "staged" or (entry.state == "open_purge" and look == "not_done")
 
 
 def purge_set(looked: list[tuple[Entry, str]]) -> list[Entry]:
+    """Return the entries from `looked` that are currently staged for purging."""
     return [entry for entry, look in looked if _staged_now(entry, look)]
 
 
 def purge_sha256(looked: list[tuple[Entry, str]]) -> str:
+    """Return the SHA-256 hex digest of the sorted staged paths and hashes in `looked`."""
     lines = sorted(f"{entry.staged}\t{entry.sha256}\n" for entry in purge_set(looked))
     return hashlib.sha256("".join(lines).encode("utf-8", "surrogatepass")).hexdigest()
 
 
 def _staged_reason(entry: Entry, ctx: Ctx) -> str:
+    """Return 'staged_changed' if the staged file's stat or hash differs from `entry`, else ''."""
     try:
         st = ctx.seams.stat(paths.fs_path(entry.staged))
     except OSError:
@@ -99,6 +104,7 @@ def _judge(group, todo, roots, ctx: Ctx, tick, hash_content: bool) -> tuple[str,
 
 
 def _remove(entry: Entry, ctx: Ctx, journal: Journal) -> None:
+    """Journal and delete one staged file inside the staging folder; returns None."""
     guard(ctx, entry.staged, "staging")
     facts = {"row": entry.row, "original": entry.original, "bytes": entry.bytes, "mtime_ns": entry.mtime_ns,
              "file_index": entry.file_index}
@@ -108,6 +114,7 @@ def _remove(entry: Entry, ctx: Ctx, journal: Journal) -> None:
 
 
 def _purge_row(group, roots, ctx: Ctx, journal: Journal, tick, apply: bool) -> RowResult:
+    """Judge one row's staged files and purge or hold them, returning a `RowResult`."""
     first = group[0][0]
     source = next((entry.original for entry, _ in group if entry.kind in MAIN_KINDS), first.original)
     todo = sorted((entry for entry, look in group if _staged_now(entry, look)), key=lambda e: e.kind in MAIN_KINDS)
@@ -137,10 +144,12 @@ def _prune(folder: str, ctx: Ctx) -> None:
 
 
 def _idle() -> None:
+    """No-op tick callback used during a dry run; returns None."""
     pass
 
 
 def _rows(looked: list[tuple[Entry, str]]) -> list[list[tuple[Entry, str]]]:
+    """Group looked entries by row, returning rows with staged, unplaced, or open-in-staging entries."""
     rows: dict[int, list[tuple[Entry, str]]] = {}
     for entry, look in looked:
         rows.setdefault(entry.row, []).append((entry, look))
@@ -151,6 +160,7 @@ def _rows(looked: list[tuple[Entry, str]]) -> list[list[tuple[Entry, str]]]:
 
 def run_purge(looked: list[tuple[Entry, str]], *, roots, ctx: Ctx, journal: Journal, start: dict,
               stall_seconds: float, apply: bool) -> list[RowResult]:
+    """Check and optionally delete staged files for `looked` under the stall watch, returning `RowResult` items."""
     groups = _rows(looked)
     results: list[RowResult] = []
 

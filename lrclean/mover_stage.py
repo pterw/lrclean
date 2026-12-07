@@ -46,6 +46,7 @@ class _Halt(Exception):
 
 
 def _taken(ctx: Ctx, path: str) -> bool:
+    """Return True if `path` exists or cannot be stat'd (fail closed), False only when absent."""
     try:
         ctx.seams.stat(paths.fs_path(path))
     except (FileNotFoundError, NotADirectoryError):
@@ -56,6 +57,7 @@ def _taken(ctx: Ctx, path: str) -> bool:
 
 
 def _look(ctx: Ctx, path: str, reason: str):
+    """Stat `path` via seams and return the stat result, or raise `_Refuse(reason, path)` on OSError."""
     try:
         return ctx.seams.stat(paths.fs_path(path))
     except OSError as exc:
@@ -63,6 +65,7 @@ def _look(ctx: Ctx, path: str, reason: str):
 
 
 def _key(st) -> tuple:
+    """Return `(size, mtime_ns, ino)` identity tuple from stat result `st`."""
     return st.st_size, st.st_mtime_ns, st.st_ino
 
 
@@ -72,12 +75,14 @@ def _original_kind(row: ListRow, file: str) -> str:
 
 
 def _held(index: int, row: ListRow, reason: str, file: str, kind: str, run: _Run) -> RowResult:
+    """Journal a held row if applying and return its 'held' `RowResult`."""
     if run.apply:
         run.journal.write("held", op="stage", row=index, source=row.source, kind=kind, reason=reason, file=file)
     return RowResult(index, row.source, "held", reason, (file,))
 
 
 def _plan(check: RowCheck, ctx: Ctx) -> list[tuple[FileFacts, str]]:
+    """Compute `(FileFacts, staged_path)` pairs after checking source/staging write containment; returns the plan list."""
     plan = [(fact, staged_path(ctx.base, ctx.batch, fact.path)) for fact in check.files]
     for fact, staged in plan:
         check_write(ctx.folders, fact.path, "source")
@@ -86,6 +91,7 @@ def _plan(check: RowCheck, ctx: Ctx) -> list[tuple[FileFacts, str]]:
 
 
 def _refuse(fact: FileFacts, staged: str, run: _Run) -> None:
+    """Check link-in-path, cross-volume, and staging collision rules, raising `_Refuse` on violation; returns None."""
     if link_in_path(run.ctx.folders.photo_root, fact.path, run.ctx):
         raise _Refuse("parent_link", fact.path)
     if other_volume(_look(run.ctx, fact.path, "changed"), run.tool):
@@ -95,6 +101,7 @@ def _refuse(fact: FileFacts, staged: str, run: _Run) -> None:
 
 
 def _stage_file(index: int, fact: FileFacts, staged: str, family: int, run: _Run, done: list) -> None:
+    """Verify source unchanged and journal/rename `fact` into `staged`, appending to `done`; returns None."""
     ctx = run.ctx
     before = _look(ctx, fact.path, "changed")
     if _key(before) != (fact.bytes, fact.mtime_ns, fact.file_index):
@@ -128,6 +135,7 @@ def _stage_file(index: int, fact: FileFacts, staged: str, family: int, run: _Run
 
 
 def _restore(index: int, fact: FileFacts, staged: str, run: _Run) -> None:
+    """Journal and rename `staged` back to `fact.path` on rollback, raising `_BackFailed` on error; returns None."""
     ctx = run.ctx
     guard(ctx, fact.path, "source")
     guard(ctx, staged, "staging")
@@ -145,6 +153,7 @@ def _restore(index: int, fact: FileFacts, staged: str, run: _Run) -> None:
 
 
 def _stage_row(index: int, row: ListRow, check: RowCheck, run: _Run) -> RowResult:
+    """Stage all files of `row` or roll back on `_Refuse`, returning a `RowResult`."""
     plan, done = _plan(check, run.ctx), []
     try:
         for fact, staged in plan:
@@ -163,6 +172,7 @@ def _stage_row(index: int, row: ListRow, check: RowCheck, run: _Run) -> RowResul
 
 
 def _stage_one(index: int, row: ListRow, shared: frozenset, run: _Run) -> RowResult:
+    """Check shared sidecars and row preconditions, then stage `row`, returning a `RowResult`."""
     held = next((side for side in row.sidecars if paths.norm(side) in shared), "")
     if held:
         return _held(index, row, "shared_sidecar", held, "sidecar", run)
@@ -173,12 +183,14 @@ def _stage_one(index: int, row: ListRow, shared: frozenset, run: _Run) -> RowRes
 
 
 def _refuse_existing(ctx: Ctx, journal: Journal) -> None:
+    """Refuse if the batch journal or staging folder already exists, raising `ValueError`; returns None."""
     for path in (journal.path, os.path.join(ctx.base, "work", "staging", ctx.batch)):
         if _taken(ctx, path):
             raise ValueError(f"batch {ctx.batch} already exists: {path}")
 
 
 def _tool_folder(ctx: Ctx):
+    """Stat and return the tool's base folder stat result, or raise `ValueError` if unreadable."""
     try:
         return _look(ctx, ctx.base, "changed")
     except _Refuse as refuse:
@@ -187,7 +199,10 @@ def _tool_folder(ctx: Ctx):
 
 def run_stage(rows: list[ListRow], *, evidence: list, ctx: Ctx, journal: Journal, start: dict,
               stall_seconds: float, apply: bool, shared_paths: frozenset[str]) -> StageOutcome:
-    """`shared_paths`: the `paths.norm` of every sidecar that two rows of the WHOLE approved list name (rule 36)."""
+    """Stage approved `rows` into the batch staging folder under the stall watch and return `StageOutcome`.
+
+    `shared_paths`: the `paths.norm` of every sidecar that two rows of the WHOLE approved list name (rule 36).
+    """
     _refuse_existing(ctx, journal)
     tool = _tool_folder(ctx)
     if apply:

@@ -89,6 +89,9 @@ def pair(scene, **kw):
 
 class RootStateTests(unittest.TestCase):
     def test_rule1_only_the_latest_complete_scan_is_classified(self):
+        """GIVEN a complete scan superseded by a newer complete, partial, running, or not_connected scan
+        WHEN root_states and verdicts run
+        THEN only the latest scan is considered and non-complete scans produce no verdicts (Rule 1)."""
         for status, expected in [("complete", "complete"), ("partial", "partial"),
                                  ("running", "partial"), ("not_connected", "not_connected")]:
             with self.subTest(status):
@@ -104,11 +107,17 @@ class RootStateTests(unittest.TestCase):
                     self.assertEqual(list(scene.run()), ["IMG_0002.ARW@shoot-b"])
 
     def test_rule1_a_root_never_scanned_has_no_verdict(self):
+        """GIVEN a configured library root with no scan rows
+        WHEN root_states runs
+        THEN it reports scan_id=None and status=not_scanned (Rule 1)."""
         scene = Scene()
         state = classify.root_states(scene.conn, ["C:/never"])[0]
         self.assertEqual((state.scan_id, state.status), (None, "not_scanned"))
 
     def test_rule1_eligible_files_skip_cache_unreadable_and_sidecars(self):
+        """GIVEN photo, sidecar, cache, storage, unknown container, unreadable, and link rows
+        WHEN eligible_files and inventoried_files run
+        THEN eligible_files keeps only non-cache photos while inventoried_files includes sidecars (Rule 1 / Rule 11 / Rule 15)."""
         scene = Scene()
         scene.file(f"{LIB}/shoot-a/IMG_0001.ARW")
         scene.file(f"{LIB}/shoot-a/IMG_0001.xmp")
@@ -127,6 +136,9 @@ class RootStateTests(unittest.TestCase):
 
 class RecordedTests(unittest.TestCase):
     def test_rules3_5_a_file_is_recorded_by_every_spelling_and_source(self):
+        """GIVEN catalog records differing in case, slash, Unicode normalization, relative via, sidecar flag, or partial catalog status
+        WHEN verdicts run
+        THEN the matching file is marked recorded (Rule 2 / Rule 3 / Rule 5)."""
         cases = {
             "case": (f"{LIB}/Shoot-A/img_0001.arw", {}),
             "slash": (f"{LIB}\\shoot-a\\IMG_0001.ARW", {}),
@@ -144,6 +156,9 @@ class RecordedTests(unittest.TestCase):
                 self.assertTrue(next(iter(scene.run().values())).recorded)
 
     def test_rule3_a_second_catalog_records(self):
+        """GIVEN a file unrecorded in the first catalog and recorded in a second catalog
+        WHEN verdicts run
+        THEN the file is marked recorded (Rule 3)."""
         scene = Scene()
         scene.file(f"{LIB}/shoot-a/IMG_0001.ARW")
         scene.catalog(SHOOT, [])
@@ -151,6 +166,9 @@ class RecordedTests(unittest.TestCase):
         self.assertTrue(next(iter(scene.run().values())).recorded)
 
     def test_rule3_an_old_state_catalog_still_records(self):
+        """GIVEN a file recorded only in an old_state catalog
+        WHEN verdicts run
+        THEN the file is marked recorded (Rule 3)."""
         scene = Scene()
         scene.file(f"{LIB}/shoot-a/IMG_0001.ARW")
         cid = scene.catalog(SHOOT, [f"{LIB}/shoot-a/IMG_0001.ARW"])
@@ -158,6 +176,9 @@ class RecordedTests(unittest.TestCase):
         self.assertTrue(next(iter(scene.run().values())).recorded)
 
     def test_rule5_an_owner_excluded_catalog_does_not_record(self):
+        """GIVEN a file recorded only in a catalog passed in excluded_catalogs
+        WHEN verdicts run
+        THEN the file is not marked recorded (Rule 3 / Rule 5)."""
         scene = Scene()
         scene.file(f"{LIB}/shoot-a/IMG_0001.ARW")
         scene.catalog(SHOOT, [f"{LIB}/shoot-a/IMG_0001.ARW"])
@@ -165,6 +186,9 @@ class RecordedTests(unittest.TestCase):
         self.assertFalse(next(iter(scene.run(excluded=[SHOOT.upper()]).values())).recorded)
 
     def test_rule3_same_name_elsewhere_and_a_like_named_folder_are_not_recorded(self):
+        """GIVEN catalog records in a different folder or like-named folder
+        WHEN verdicts run
+        THEN files on disk are not marked recorded (Rule 3)."""
         scene = Scene()
         scene.file(f"{LIB}/shoot-a/IMG_0001.ARW")
         scene.file(f"{LIB}/shoot-a-copy/IMG_0002.ARW", content="B")
@@ -172,6 +196,9 @@ class RecordedTests(unittest.TestCase):
         self.assertFalse(any(v.recorded for v in scene.run().values()))
 
     def test_rule3_unrecorded_unreadable_and_empty_catalogs_record_nothing(self):
+        """GIVEN records belonging to unreadable or empty catalogs
+        WHEN recorded_norms runs
+        THEN no path norms are returned (Rule 3)."""
         scene = Scene()
         scene.catalog(SHOOT, [f"{LIB}/shoot-a/IMG_0001.ARW"], status="unreadable")
         scene.catalog(OTHER, [f"{LIB}/shoot-a/IMG_0002.ARW"], status="empty")
@@ -180,6 +207,9 @@ class RecordedTests(unittest.TestCase):
 
 class CoverageTests(unittest.TestCase):
     def test_rule5_a_limiting_catalog_makes_the_would_be_safe_file_incomplete(self):
+        """GIVEN a second catalog with status unreadable, partial, empty, or ok
+        WHEN verdicts run on a twin pair
+        THEN unreadable and partial make coverage_incomplete while empty and ok allow safe_candidate (Rule 5)."""
         for status, limits in [("unreadable", True), ("partial", True), ("empty", False), ("ok", False)]:
             with self.subTest(status):
                 scene = Scene()
@@ -192,6 +222,9 @@ class CoverageTests(unittest.TestCase):
                         "not recorded by the catalogs that could be read; coverage incomplete: "))
 
     def test_rule5_exclusion_is_read_from_the_argument_at_every_verdict(self):
+        """GIVEN an unreadable catalog
+        WHEN verdicts run without and with that catalog in excluded_catalogs
+        THEN the twin shifts from coverage_incomplete to safe_candidate (Rule 5)."""
         scene = Scene()
         scene.catalog(OTHER, [], status="unreadable")
         scene.file(f"{LIB}/shoot-a/IMG_0001.ARW")
@@ -202,6 +235,9 @@ class CoverageTests(unittest.TestCase):
         self.assertEqual(scene.run(excluded=[OTHER.upper()])[key].klass, "safe_candidate")
 
     def test_rule5_a_catalog_root_not_read_whole_limits_coverage(self):
+        """GIVEN a catalog root that is partial, not_connected, running, unscanned, or gone
+        WHEN verdicts run
+        THEN the twin becomes coverage_incomplete naming the root and cause (Rule 5)."""
         for status in ["partial", "not_connected", "running", None, "gone"]:
             with self.subTest(status):
                 scene = Scene(cat_status="complete" if status in (None, "gone") else status)
@@ -219,6 +255,9 @@ class CoverageTests(unittest.TestCase):
                 self.assertIn(f"{root} ({label})", found.how_decided)
 
     def test_rule5_stale_catalogs_limit_unless_the_owner_excluded_them(self):
+        """GIVEN stale, unseen, unreadable, partial, unlisted, gone, or non-directory catalog coverage conditions
+        WHEN coverage and verdicts run
+        THEN all limiting kinds are reported in order unless excluded (Rule 5)."""
         scene = Scene()
         scene.file(f"{LIB}/shoot-a/IMG_0001.ARW")
         scene.file(f"{LIB}/shoot-b/IMG_0001.ARW")
@@ -354,6 +393,9 @@ class CoverageTests(unittest.TestCase):
                 self.assertEqual(list(zip(cov.kinds, cov.limiting)), [(kind, f"{CAT} ({label})")])
 
     def test_rule5_unseen_catalogs_limit_unless_the_owner_excluded_them(self):
+        """GIVEN unseen catalogs or unlisted folders
+        WHEN verdicts run with excluded_catalogs
+        THEN unseen catalogs can be excluded while unlisted folders remain coverage_incomplete (Rule 5)."""
         scene = Scene()
         scene.file(f"{LIB}/shoot-a/IMG_0001.ARW")
         scene.file(f"{LIB}/shoot-b/IMG_0001.ARW")
@@ -369,6 +411,9 @@ class CoverageTests(unittest.TestCase):
                          "coverage_incomplete")
 
     def test_rule5_each_cause_kind_names_a_cure_that_can_work(self):
+        """GIVEN each coverage limiting kind and a mixed tuple
+        WHEN classify.cure runs
+        THEN each kind maps to its distinct workable cure without false advice and mixed causes deduplicate in order (Rule 5)."""
         unreadable = "run catalogs again once the catalog can be read, or add it to excluded_catalogs"
         connect = "connect the drive of the catalog root, then run catalogs again"
         non_dir = "restore the catalog root folder or update catalog_roots, then run catalogs again"
@@ -408,6 +453,9 @@ class CoverageTests(unittest.TestCase):
 
 class IdenticalTests(unittest.TestCase):
     def test_rule8_identical_content_under_two_names_is_a_safe_candidate(self):
+        """GIVEN an unrecorded file with a recorded twin sharing size and full hash
+        WHEN verdicts run
+        THEN the unrecorded file is safe_candidate naming its twin_file_id and group (Rule 8)."""
         scene = Scene()
         scene.file(f"{LIB}/shoot-a/IMG_0001.ARW")
         twin = scene.file(f"{LIB}/shoot-b/IMG_0001.ARW")
@@ -420,6 +468,9 @@ class IdenticalTests(unittest.TestCase):
         self.assertIn(f"{LIB}/shoot-b/IMG_0001.ARW", found.how_decided)
 
     def test_rule8_same_name_with_different_content_is_not_identical(self):
+        """GIVEN two files with the same name, size, and sample hash but different full hashes
+        WHEN verdicts run
+        THEN the unrecorded file is unique_unrecorded (Rule 8)."""
         scene = Scene()
         scene.file(f"{LIB}/shoot-a/IMG_0001.ARW", content="A", sample="same")
         scene.file(f"{LIB}/shoot-b/IMG_0001.ARW", content="B", sample="same")
@@ -429,6 +480,9 @@ class IdenticalTests(unittest.TestCase):
         self.assertEqual(found.group, "")
 
     def test_rule8_equal_sample_alone_with_an_unhashed_collision_is_not_compared(self):
+        """GIVEN a sample-matching twin missing a full hash
+        WHEN verdicts run
+        THEN the unrecorded file is classified as not_compared (Rule 8)."""
         scene = Scene()
         scene.file(f"{LIB}/shoot-a/IMG_0001.ARW", content="A")
         scene.file(f"{LIB}/shoot-b/IMG_0001.ARW", content="A", full="")
@@ -436,6 +490,9 @@ class IdenticalTests(unittest.TestCase):
         self.assertEqual(scene.run()["IMG_0001.ARW@shoot-a"].klass, "not_compared")
 
     def test_rule9_a_stale_hash_row_gives_not_compared(self):
+        """GIVEN a file whose hash row mismatches file_index, size, or mtime_ns
+        WHEN verdicts run
+        THEN it is classified as not_compared (Rule 9)."""
         for field in ["file_index", "size", "mtime_ns"]:
             with self.subTest(field):
                 scene = Scene()
@@ -446,6 +503,9 @@ class IdenticalTests(unittest.TestCase):
                 self.assertEqual(scene.run()["IMG_0001.ARW@shoot-a"].klass, "not_compared")
 
     def test_rule9_a_sample_only_file_beside_a_fully_hashed_one_is_not_compared(self):
+        """GIVEN a file with only a sample hash sharing size and sample with a fully hashed twin
+        WHEN verdicts run
+        THEN it is classified as not_compared (Rule 9)."""
         scene = Scene()
         scene.file(f"{LIB}/shoot-a/IMG_0001.ARW", content="A", sample="same", full="")
         scene.file(f"{LIB}/shoot-b/IMG_0001.ARW", content="B", sample="same")
@@ -453,6 +513,9 @@ class IdenticalTests(unittest.TestCase):
         self.assertEqual(scene.run()["IMG_0001.ARW@shoot-a"].klass, "not_compared")
 
     def test_rule9_duplicates_nothing_needs_every_same_size_file_compared(self):
+        """GIVEN an unhashed or placeholder file of the same size vs another extension
+        WHEN verdicts run
+        THEN same-extension unhashed/placeholder siblings force not_compared while other-extension or different-size files stay unique_unrecorded (Rule 9)."""
         for blind in ["never hashed", "placeholder", "other kind"]:
             with self.subTest(blind):
                 scene = Scene()
@@ -468,6 +531,9 @@ class IdenticalTests(unittest.TestCase):
                 self.assertEqual(found["IMG_0002.ARW@shoot-a"].klass, "unique_unrecorded")
 
     def test_rule9_a_recorded_identical_copy_with_a_stale_hash_leaves_the_file_not_compared(self):
+        """GIVEN an unrecorded file whose recorded twin has a stale hash row
+        WHEN verdicts run
+        THEN the unrecorded file is classified as not_compared (Rule 9)."""
         scene = Scene()
         scene.file(f"{LIB}/shoot-a/IMG_0001.ARW")
         twin = scene.file(f"{LIB}/shoot-b/IMG_0001.ARW")
@@ -476,6 +542,9 @@ class IdenticalTests(unittest.TestCase):
         self.assertEqual(scene.run()["IMG_0001.ARW@shoot-a"].klass, "not_compared")
 
     def test_rule10_two_names_with_one_file_index_are_one_file(self):
+        """GIVEN two paths sharing a nonzero file_index on the same volume
+        WHEN verdicts run
+        THEN both receive klass=same_file and share the alias group (Rule 10)."""
         scene = Scene()
         scene.file(f"{LIB}/shoot-a/IMG_0001.ARW", index=77)
         scene.file(f"{LIB}/shoot-b/IMG_0001.ARW", index=77)
@@ -486,6 +555,9 @@ class IdenticalTests(unittest.TestCase):
         self.assertTrue(found["IMG_0001.ARW@shoot-b"].recorded)
 
     def test_rule10_file_index_zero_never_aliases(self):
+        """GIVEN two paths both having file_index=0
+        WHEN verdicts run
+        THEN they are not aliased as same_file and the unrecorded copy becomes safe_candidate (Rule 10)."""
         scene = Scene()
         scene.file(f"{LIB}/shoot-a/IMG_0001.ARW", index=0)
         scene.file(f"{LIB}/shoot-b/IMG_0001.ARW", index=0)
@@ -493,6 +565,9 @@ class IdenticalTests(unittest.TestCase):
         self.assertEqual(scene.run()["IMG_0001.ARW@shoot-a"].klass, "safe_candidate")
 
     def test_rule8_a_placeholder_twin_is_rejected(self):
+        """GIVEN an unrecorded file whose only recorded twin is a placeholder
+        WHEN verdicts run
+        THEN the placeholder is klass=placeholder and the unrecorded file is not_compared (Rule 7 / Rule 8)."""
         scene = Scene()
         scene.file(f"{LIB}/shoot-a/IMG_0001.ARW")
         scene.file(f"{LIB}/shoot-b/IMG_0001.ARW", placeholder=1)
@@ -504,6 +579,9 @@ class IdenticalTests(unittest.TestCase):
 
 class ResumeTests(unittest.TestCase):
     def test_rule13_a_missing_or_changed_file_or_twin_is_changed_since_scan(self):
+        """GIVEN a safe_candidate pair where file or twin is gone, changed in size/mtime/index, or became a placeholder at report stat
+        WHEN verdicts run
+        THEN the file becomes changed_since_scan naming who changed (Rule 13)."""
         a, b = f"{LIB}/shoot-a/IMG_0001.ARW", f"{LIB}/shoot-b/IMG_0001.ARW"
         cases = [
             ("file gone", a, None, "file"), ("twin gone", b, None, "twin"),
@@ -530,6 +608,9 @@ class ResumeTests(unittest.TestCase):
                 self.assertIn(who, found.how_decided)
 
     def test_rule13_unchanged_files_stay_safe_and_stat_gets_the_fs_path(self):
+        r"""GIVEN an unchanged safe_candidate at a path over 260 chars
+        WHEN verdicts run
+        THEN stat receives the \\?\ fs_path and the verdict remains safe_candidate (Rule 4 / Rule 13)."""
         scene = Scene()
         long_dir = "/".join(["C:/lib", "d" * 120, "e" * 120])
         a, b = f"{long_dir}/IMG_0001.ARW", f"{LIB}/shoot-b/IMG_0001.ARW"
@@ -548,6 +629,9 @@ class ResumeTests(unittest.TestCase):
         self.assertTrue(paths.fs_path(a).startswith("\\\\?\\"))
 
     def test_rule13_a_stored_index_above_2_63_matches_its_signed_stat_value(self):
+        """GIVEN a file with stored signed64 file_index from st_ino >= 2**63
+        WHEN verdicts run
+        THEN fresh stat matches without triggering changed_since_scan (Rule 10 / Rule 13)."""
         scene = Scene()
         scene.file(f"{LIB}/shoot-a/IMG_0001.ARW", index=paths.signed64(2**63 + 5))
         scene.file(f"{LIB}/shoot-b/IMG_0001.ARW")
@@ -557,6 +641,9 @@ class ResumeTests(unittest.TestCase):
         self.assertEqual(found.klass, "safe_candidate")
 
     def test_rule4_files_at_261_character_paths_stay_safe_with_real_stat(self):
+        """GIVEN real files on disk at paths over LONG_LIMIT
+        WHEN verdicts run with real os.stat
+        THEN the unrecorded copy stays safe_candidate (Rule 4 / Rule 13)."""
         with tempfile.TemporaryDirectory() as tmp:
             base = os.path.abspath(tmp).replace("\\", "/")
             deep = [f"{base}/{'d' * 60}/{'e' * 60}/{'f' * 60}/g{'h' * 40}-{tag}/IMG_0001.ARW"
@@ -585,23 +672,35 @@ class GroupTests(unittest.TestCase):
         return {k.split("@")[1]: v for k, v in scene.run().items()}
 
     def test_section4_three_identical_none_recorded_all_need_an_eye(self):
+        """GIVEN three identical unrecorded files
+        WHEN verdicts run
+        THEN all three receive klass=needs_eye_no_recorded in one group (Section 4)."""
         found = self.three([])
         self.assertEqual({v.klass for v in found.values()}, {"needs_eye_no_recorded"})
         self.assertNotIn("unique_unrecorded", {v.klass for v in found.values()})
         self.assertEqual(len({v.group for v in found.values()}), 1)
 
     def test_section4_two_recorded_get_many_recorded_and_the_unrecorded_is_safe(self):
+        """GIVEN three identical files with two recorded and one unrecorded
+        WHEN verdicts run
+        THEN the recorded copies get needs_eye_many_recorded and the unrecorded copy gets safe_candidate (Section 4)."""
         found = self.three([0, 1])
         self.assertEqual(found["shoot-a"].klass, "needs_eye_many_recorded")
         self.assertEqual(found["shoot-b"].klass, "needs_eye_many_recorded")
         self.assertEqual(found["shoot-c"].klass, "safe_candidate")
 
     def test_section3_a_lone_recorded_member_with_unrecorded_copies_stays_recorded(self):
+        """GIVEN three identical files with one recorded and two unrecorded
+        WHEN verdicts run
+        THEN the recorded copy stays klass=recorded and unrecorded copies become safe_candidate (Section 3)."""
         found = self.three([0])
         self.assertEqual(found["shoot-a"].klass, "recorded")
         self.assertEqual(found["shoot-b"].klass, "safe_candidate")
 
     def test_rule12_a_pair_never_changes_the_raws_verdict(self):
+        """GIVEN a raw paired with a same-stem JPEG (recorded or unrecorded) and an unpaired JPEG
+        WHEN verdicts run
+        THEN the raw verdict and how_decided are unchanged while only the paired JPEG notes paired JPEG (Rule 12)."""
         for jpeg_recorded in [False, True]:
             with self.subTest(jpeg_recorded=jpeg_recorded):
                 raw, jpg = f"{LIB}/shoot-a/IMG_0001.ARW", f"{LIB}/shoot-a/IMG_0001.JPG"
@@ -620,6 +719,9 @@ class GroupTests(unittest.TestCase):
                 self.assertNotIn("paired JPEG", raw_now.how_decided)
 
     def test_rule12_a_jpeg_is_never_the_twin_of_a_raw(self):
+        """GIVEN an unrecorded raw and a recorded JPEG sharing size and full hash
+        WHEN verdicts run
+        THEN the raw is not a safe_candidate and has twin_file_id=None (Rule 12)."""
         scene = Scene()
         scene.file(f"{LIB}/shoot-a/IMG_0001.ARW")
         scene.file(f"{LIB}/shoot-b/IMG_0001.JPG")
@@ -629,6 +731,9 @@ class GroupTests(unittest.TestCase):
         self.assertIsNone(found["IMG_0001.ARW@shoot-a"].twin_file_id)
 
     def test_every_verdict_explains_itself_and_recorded_matches_the_catalogs(self):
+        """GIVEN files covering same_file, placeholder, unhashed, and recorded cases
+        WHEN verdicts run
+        THEN every verdict has a non-empty how_decided and recorded matches recorded_norms (report promise)."""
         scene = Scene()
         scene.file(f"{LIB}/shoot-a/IMG_0001.ARW", index=1)
         scene.file(f"{LIB}/shoot-a/IMG_0002.ARW", index=1)

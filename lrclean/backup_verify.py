@@ -25,6 +25,7 @@ class Verified(NamedTuple):
 
 
 def _verify_row(row: Row, stat, attrs_of, opener) -> Verified:
+    """Hash source and destination of `row` and return a `Verified` record with its comparison state."""
     def result(state: str, size: int | None = None, sha256: str = "") -> Verified:
         return Verified(row.source, row.dest, row.bytes if size is None else size, sha256, state)
 
@@ -65,10 +66,12 @@ def _verify_row(row: Row, stat, attrs_of, opener) -> Verified:
 
 def verify_manifest(rows: Sequence[Row], *, stat=os.stat, attrs_of=None,
                     opener=hashing.open_binary) -> list[Verified]:
+    """Verify every row in `rows` by reading source and destination bytes, returning a list of `Verified`."""
     return [_verify_row(row, stat, attrs_of, opener) for row in rows]
 
 
 def write_verified(path: str, items: Sequence[Verified]) -> None:
+    """Write verified `items` as UTF-8 CSV with header `VERIFIED_COLUMNS` to `path` and return None."""
     folder = os.path.dirname(path)
     if folder:
         os.makedirs(paths.fs_path(folder), exist_ok=True)
@@ -79,6 +82,7 @@ def write_verified(path: str, items: Sequence[Verified]) -> None:
 
 
 def read_verified_list(path: str) -> list[Verified]:
+    """Read and validate a verified CSV at `path`, returning a list of `Verified` items."""
     try:
         with open(paths.fs_path(path), encoding="utf-8-sig", newline="") as handle:
             records = list(csv.reader(handle))
@@ -95,4 +99,5 @@ def read_verified_list(path: str) -> list[Verified]:
 
 
 def verify_exit_code(items: Sequence[Verified]) -> int:
+    """Return 0 when every item's state is in `OK_STATES`, else 6."""
     return 0 if all(item.state in OK_STATES for item in items) else 6

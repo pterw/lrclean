@@ -38,6 +38,7 @@ def check_manifest(
     free_bytes=backup_plan.free_space,
     exists=os.path.exists,
 ) -> None:
+    """Validate manifest destination paths, uniqueness, and free space (rule 16); raise ManifestError on failure."""
     real_root = os.path.realpath(archive_roots[n - 1])
     real_libraries = [os.path.realpath(library) for library in library_roots]
     seen: set[str] = set()
@@ -71,6 +72,7 @@ def check_manifest(
 
 
 def source_changed(row: Row, *, stat=os.stat, attrs_of=None) -> bool:
+    """Return True when the source is missing, an online-only placeholder, or changed in size or mtime (rule 20)."""
     try:
         st = stat(paths.fs_path(row.source))
     except OSError:
@@ -80,10 +82,12 @@ def source_changed(row: Row, *, stat=os.stat, attrs_of=None) -> bool:
 
 
 def _dest_placeholder(row: Row, st, attrs_of) -> bool:
+    """Return True when the destination stat reports an online-only placeholder."""
     return paths.is_placeholder(attrs_of(row.dest, st) if attrs_of else getattr(st, "st_file_attributes", 0))
 
 
 def open_part(path: str):
+    """Open a new part file exclusively for binary writing and return the handle."""
     return open(paths.fs_path(path), "xb")
 
 
@@ -108,6 +112,7 @@ class _Ticked:
 
 
 def ticked(opener, tick):
+    """Wrap `opener` so opening and every read call `tick`, returning the wrapped opener."""
     def open_(path):
         handle = opener(path)
         try:
@@ -121,6 +126,7 @@ def ticked(opener, tick):
 
 
 def _remove_part(part: str) -> None:
+    """Delete a leftover part file if it exists; return None."""
     if os.path.exists(paths.fs_path(part)):
         os.remove(paths.fs_path(part))
 
@@ -136,6 +142,7 @@ def copy_row(
     rename=os.rename,
     utime=os.utime,
 ) -> tuple[str, str]:
+    """Copy one manifest row atomically via a part file and verify it, returning `(state, sha256)`."""
     if row.action == "skip_placeholder":
         return SKIPPED_PLACEHOLDER, ""
     part = row.dest + PART_SUFFIX
@@ -152,6 +159,7 @@ def copy_row(
 
 
 def _copy(row, part, tick, stat, attrs_of, open_, writer, rename, utime) -> tuple[str, str]:
+    """Check source and destination state, copy and verify bytes, and return `(state, sha256)`."""
     if source_changed(row, stat=stat, attrs_of=attrs_of):
         return CHANGED, ""
     if os.path.exists(paths.fs_path(row.dest)):
@@ -207,10 +215,12 @@ class RunOutcome(NamedTuple):
 
 
 def exit_code(outcome: RunOutcome) -> int:
+    """Return 5 if stalled, 6 if any row had conflict, change, failure, or dest placeholder, else 0."""
     return 5 if outcome.stalled else 6 if any(r.state in (CONFLICT, CHANGED, FAILED, DEST_PLACEHOLDER) for r in outcome.results) else 0
 
 
 def journal_name(n: int, started: str) -> str:
+    """Return the backup journal filename for archive root `n` and start timestamp `started`."""
     return f"backup-{n}-{started.replace('-', '').replace(':', '')}.jsonl"
 
 
@@ -231,6 +241,7 @@ def _verified_end(line: str):
 
 
 def read_verified(journal_dir: str, n: int) -> dict[tuple[str, str], tuple[int, int, str, int, int]]:
+    """Read backup journals for archive root `n` and return verified `(source, dest)` facts."""
     try:
         names = sorted(os.listdir(paths.fs_path(journal_dir)))
     except OSError:
@@ -254,6 +265,7 @@ class Journal:
         self._checked = False
 
     def write(self, event: str, **fields) -> None:
+        """Append a timestamped JSON event line to the journal, fsync it, and return None."""
         line = json.dumps({"event": event, "at": store.utc_now(), **fields})
         with self.lock, open(paths.fs_path(self.path), "a+b") as handle:
             if not self._checked:
@@ -269,6 +281,7 @@ class Journal:
 
 
 def _dest_stat(dest: str) -> tuple[int, int] | None:
+    """Return `(st_size, st_mtime_ns)` for `dest`, or None if stat fails."""
     try:
         st = os.stat(paths.fs_path(dest))
     except OSError:
@@ -292,6 +305,7 @@ def _journal_sha(row: Row, verified, stat, attrs_of) -> str:
 
 
 def _run_copy(row: Row, **copy_args) -> tuple[str, str]:
+    """Call `copy_row` and convert unexpected exceptions to `(FAILED, '')`."""
     try:
         return copy_row(row, **copy_args)
     except Exception:
@@ -315,6 +329,7 @@ def run_manifest(
     writer=open_part,
     rename=os.rename
 ) -> RunOutcome:
+    """Execute and journal all rows in `rows` with a stall watchdog, returning a `RunOutcome`."""
     os.makedirs(paths.fs_path(journal_dir), exist_ok=True)
     if not rows:
         return RunOutcome([], False)
@@ -391,11 +406,13 @@ def dry_run(
     attrs_of=None,
     exists=os.path.exists,
 ) -> list[tuple[int, str]]:
+    """Evaluate each manifest row without writing to disk and return `(index, verdict)` pairs."""
     verified = read_verified(journal_dir, n)
     return [(i, _verdict(row, verified, stat, attrs_of, exists)) for i, row in enumerate(rows)]
 
 
 def _verdict(row: Row, verified, stat, attrs_of, exists) -> str:
+    """Decide the dry-run status string for `row` against source, destination, and journal."""
     if row.action == "skip_placeholder":
         return "skip_placeholder"
     if source_changed(row, stat=stat, attrs_of=attrs_of):

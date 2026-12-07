@@ -21,6 +21,7 @@ class Section:
 
 
 def _section(number: int, filename: str, title: str, columns: str) -> Section:
+    """Construct and return a `Section` appending the `how_decided` column."""
     return Section(number, filename, title, tuple(columns.split(", ")) + (HOW,))
 
 
@@ -51,6 +52,7 @@ SECTIONS: dict[int, Section] = {
 
 
 def _validate(sections: Mapping[int, Sequence[Mapping]], limits: Mapping[int, str]) -> None:
+    """Validate `sections` keys, non-empty `how_decided`, and whole-integer `bytes` before writing; returns None."""
     for number, section in SECTIONS.items():
         limits[number]  # a missing key is a KeyError
         expected = set(section.columns)
@@ -66,6 +68,7 @@ def _validate(sections: Mapping[int, Sequence[Mapping]], limits: Mapping[int, st
 
 
 def _write_csv(path: str, section: Section, rows: Sequence[Mapping]) -> None:
+    """Write `section` columns and `rows` to CSV `path` with UTF-8 BOM; returns None."""
     with open(path, "w", encoding="utf-8-sig", newline="") as handle:
         writer = csv.writer(handle)
         writer.writerow(section.columns)
@@ -74,6 +77,7 @@ def _write_csv(path: str, section: Section, rows: Sequence[Mapping]) -> None:
 
 
 def _bytes(row: Mapping, column: str = "bytes") -> int:
+    """Extract whole integer byte count from `row[column]`, raising `ValueError` on floats."""
     value = row[column] or 0
     if isinstance(value, float):
         raise ValueError(f"{column} is not whole: {value!r}")
@@ -81,6 +85,7 @@ def _bytes(row: Mapping, column: str = "bytes") -> int:
 
 
 def _by_folder(rows: Sequence[Mapping], title: str) -> list[str]:
+    """Summarize top ten folders by byte total as Markdown table lines and return them."""
     totals: dict[str, int] = {}
     spelling: dict[str, str] = {}
     for row in rows:
@@ -94,6 +99,7 @@ def _by_folder(rows: Sequence[Mapping], title: str) -> list[str]:
 
 
 def _section_block(section: Section, rows: Sequence[Mapping], limit: str) -> list[str]:
+    """Render and return Markdown summary lines for one report `section`."""
     lines = [f"## {section.number}. {section.title} ({section.filename})", "", f"Rows: {len(rows)}"]
     by_kind = {kind: [r for r in rows if r["kind"] == kind] for kind in ("year", "backup_only")} \
         if section.number == 5 else {}
@@ -119,6 +125,7 @@ def _section_block(section: Section, rows: Sequence[Mapping], limit: str) -> lis
 
 
 def _coverage_block(coverage: Mapping) -> list[str]:
+    """Render and return Markdown coverage header lines from `coverage`."""
     lines = ["# Coverage", "", f"{GENERATED}{coverage['generated']}", "", "## Roots", ""]
     lines += [f"- {r['root']}: {r['status']}" for r in coverage["roots"]] or ["- none"]
     lines += ["", "## Catalogs", ""]
@@ -154,6 +161,7 @@ def write_report(
     coverage: Mapping,
     limits: Mapping[int, str],
 ) -> None:
+    """Validate and atomically write all 11 report CSVs and `summary.md` into `out_dir`; returns None."""
     _validate(sections, limits)
     lines = _coverage_block(coverage)
     for number, section in SECTIONS.items():

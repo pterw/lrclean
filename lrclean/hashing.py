@@ -10,10 +10,12 @@ CHUNK = 64 * 1024
 
 
 def open_binary(path: str):
+    """Open the filesystem path of path in binary read mode and return the file handle."""
     return open(paths.fs_path(path), "rb")
 
 
 def sample_hash(path: str, size: int, opener=open_binary) -> str:
+    """Compute and return the SHA-256 hex digest of size plus the first and last 64 KiB chunks of path."""
     digest = hashlib.sha256(f"{size}:".encode())
     with opener(path) as handle:
         digest.update(handle.read(CHUNK))
@@ -24,6 +26,7 @@ def sample_hash(path: str, size: int, opener=open_binary) -> str:
 
 
 def full_hash(path: str, opener=open_binary) -> str:
+    """Compute and return the full-file SHA-256 hex digest of path."""
     digest = hashlib.sha256()
     with opener(path) as handle:
         for block in iter(lambda: handle.read(1024 * 1024), b""):
@@ -33,6 +36,7 @@ def full_hash(path: str, opener=open_binary) -> str:
 
 def hash_one(conn, file_row, *, want_full: bool, opener=open_binary, stat=os.stat,
              now=store.utc_now) -> str:
+    """Sample- and optionally full-hash one file_row if unchanged and not a placeholder; return status string."""
     if file_row["placeholder"]:
         return "skipped_placeholder"
     path = file_row["path_orig"]
@@ -65,18 +69,21 @@ def hash_one(conn, file_row, *, want_full: bool, opener=open_binary, stat=os.sta
 
 
 def _photo_rows(conn, scan_id: int) -> list:
+    """Return non-cache photo file rows for scan_id ordered by id."""
     rows = conn.execute('SELECT * FROM "file" WHERE scan_id = ? ORDER BY id', (scan_id,))
     return [r for r in rows
             if r["ext"] in paths.PHOTO_EXTS and not r["container"].startswith("cache:")]
 
 
 def _sample_of(conn, file_id: int) -> str:
+    """Return the stored sample hash for file_id."""
     return conn.execute('SELECT sample FROM "hash" WHERE file_id = ?',
                         (file_id,)).fetchone()["sample"]
 
 
 def hash_files(conn, *, library_roots: list[str], backup_roots: list[str],
                opener=open_binary, stat=os.stat, now=store.utc_now) -> dict:
+    """Hash library and size-matching backup photos across complete scans, upgrading collisions to full hashes; return status counts."""
     counts = dict.fromkeys(
         ("sampled", "full", "skipped_placeholder", "changed", "unreadable", "reused"), 0)
     kinds = {"hashed": "sampled"}
@@ -84,6 +91,7 @@ def hash_files(conn, *, library_roots: list[str], backup_roots: list[str],
     # A file that passes the sample pass but fails only in the full pass is counted
     # under "sampled" and again under "unreadable"/"changed"; this is intended.
     def run(row, want_full):
+        """Hash row via hash_one and tally its status in counts; return status."""
         status = hash_one(conn, row, want_full=want_full, opener=opener, stat=stat, now=now)
         if want_full and status == "reused":
             return status

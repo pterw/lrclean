@@ -45,6 +45,7 @@ class ManifestError(ValueError):
 
 
 def write_manifest(path: str, rows: Sequence[Row]) -> None:
+    """Write manifest `rows` as UTF-8 CSV with header `COLUMNS` to `path` and return None."""
     folder = os.path.dirname(path)
     if folder:
         os.makedirs(paths.fs_path(folder), exist_ok=True)
@@ -55,6 +56,7 @@ def write_manifest(path: str, rows: Sequence[Row]) -> None:
 
 
 def _parse_row(record: list[str], number: int) -> Row:
+    """Validate and parse CSV `record` at row `number` into a `Row`, raising `ManifestError` if invalid."""
     if len(record) != len(COLUMNS):
         raise ManifestError(f"row {number}: expected {len(COLUMNS)} columns")
     source, dest, size, mtime_ns, action, reason = record
@@ -70,6 +72,7 @@ def _parse_row(record: list[str], number: int) -> Row:
 
 
 def read_manifest(path: str) -> list[Row]:
+    """Read and validate a backup manifest CSV at `path`, returning a list of `Row` objects."""
     try:
         with open(paths.fs_path(path), encoding="utf-8-sig", newline="") as handle:
             records = list(csv.reader(handle))
@@ -81,10 +84,12 @@ def read_manifest(path: str) -> list[Row]:
 
 
 def _key(path: str) -> str:
+    """Return the normalized comparison key for `path`."""
     return paths.norm(os.path.normpath(path))
 
 
 def is_inside(path: str, root: str, *, below_only: bool = False) -> bool:
+    """Return True if `path` is inside `root` (or strictly below when `below_only` is True)."""
     inner, outer = _key(path), _key(root)
     if inner == outer:
         return not below_only
@@ -98,6 +103,7 @@ def check_archive_roots(
     own_dir: str,
     volume_of=paths.volume,
 ) -> None:
+    """Validate that `archive_roots` are absolute, on distinct volumes, and disjoint from protected folders; return None."""
     if not archive_roots:
         raise ValueError("no archive root given")
     seen: dict[str, str] = {}
@@ -117,6 +123,7 @@ def check_archive_roots(
 
 
 def archive_index(rows: Sequence[Row], archive_roots: list[str]) -> int:
+    """Return the 1-based archive root index holding every row's destination, raising `ManifestError` otherwise."""
     if not rows:
         raise ManifestError("manifest has no rows")
     found: set[int] = set()
@@ -136,6 +143,7 @@ def archive_index(rows: Sequence[Row], archive_roots: list[str]) -> int:
 
 
 def free_space(path: str) -> int:
+    """Return free disk bytes on the volume of the deepest existing ancestor of `path`."""
     probe = os.path.abspath(path)
     while not os.path.exists(paths.fs_path(probe)):
         parent = os.path.dirname(probe)
@@ -241,6 +249,7 @@ def _source_row(path: str, stat, attrs_of) -> Row | None:
 
 
 def _list_folders(selected: dict[str, str], pruned, scandir, stat, attrs_of) -> _Listing:
+    """List non-catalog files in each selected folder and return a `_Listing`."""
     rows: list[Row] = []
     unread: list[str] = []
     listed = left_out = catalog_files = unstatted = 0
@@ -272,6 +281,7 @@ def _list_folders(selected: dict[str, str], pruned, scandir, stat, attrs_of) -> 
 
 
 def _root_plan(archive_root: str, listing: _Listing, photo_root: str, free_bytes) -> RootPlan:
+    """Build a `RootPlan` mapping `listing.rows` into `archive_root` relative to `photo_root`."""
     rows = [
         row._replace(dest=os.path.join(archive_root, os.path.relpath(row.source, photo_root)))
         for row in listing.rows
@@ -296,6 +306,7 @@ def plan_manifests(
     stat=os.stat,
     free_bytes=free_space,
 ) -> BackupPlan:
+    """Scan `photo_root` and build a `BackupPlan` across `archive_roots`, returning the plan."""
     states = classify.root_states(conn, library_roots)
     read = [s.root for s in states if s.status == "complete"]
     unread = [s.root for s in states if s.status != "complete"]
@@ -320,6 +331,7 @@ def plan_manifests(
 
 
 def _summary_text(plan: BackupPlan) -> str:
+    """Format `plan` as a Markdown summary string and return it."""
     lines = ["# Backup plan", ""]
     if plan.unread_folders:
         lines += [
@@ -359,6 +371,7 @@ def _summary_text(plan: BackupPlan) -> str:
 
 
 def write_plan(out_dir: str, plan: BackupPlan) -> list[str]:
+    """Write per-root manifest CSVs and `backup-summary.md` to `out_dir`, returning written file paths."""
     os.makedirs(paths.fs_path(out_dir), exist_ok=True)
     written = []
     for n, root in enumerate(plan.roots, start=1):

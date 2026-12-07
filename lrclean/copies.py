@@ -48,6 +48,7 @@ class Built(NamedTuple):
 
 
 def _purged_rows(path: str):
+    """Yield (bytes, sha256) pairs for purged reject rows in a purge result CSV, raising PurgeResultError if malformed."""
     try:
         with open(path, newline="", encoding="utf-8-sig") as handle:
             table = list(csv.reader(handle))
@@ -66,6 +67,7 @@ def _purged_rows(path: str):
 
 
 def read_purged(out_dir: str) -> Purged:
+    """Read all purge-<batch>.csv files in out_dir and return a Purged summary indexed by file size."""
     try:
         names = sorted(n for n in os.listdir(out_dir) if n.startswith("purge-") and n.endswith(".csv")
                        and mover_files.valid_batch(n[len("purge-"):-len(".csv")]))
@@ -89,6 +91,7 @@ class _Stat:
         self._stat, self._seen = stat, {}
 
     def __call__(self, path):
+        """Return cached os.stat result for path, or re-raise its cached OSError."""
         if path not in self._seen:
             try:
                 self._seen[path] = self._stat(path)
@@ -99,6 +102,7 @@ class _Stat:
         return self._seen[path]
 
     def get(self, path):
+        """Return os.stat result for path, or None if stat raised OSError."""
         try:
             return self(path)
         except OSError:
@@ -132,10 +136,12 @@ class _World(NamedTuple):
 
 
 def _triple(row) -> tuple[int, int, int]:
+    """Return (size, mtime_ns, file_index) identity tuple for a file row."""
     return row["size"], row["mtime_ns"], row["file_index"]
 
 
 def _candidates(files, hashes: reject_twin.HashIndex) -> list[_Cand]:
+    """Group inventoried photo rows by normalized path and return sorted _Cand records."""
     grouped: dict[str, list] = {}
     for row in files:
         if row["ext"] in paths.PHOTO_EXTS:
@@ -157,25 +163,30 @@ def _group(c: _Cand, w: _World, digest: str | None = None) -> tuple[reject_twin.
 
 
 def _keeps(view, pn: str) -> bool:
+    """Decide whether a catalog view holds an active (non-rejected) absolute record for pn; return bool."""
     return pn in view.absolute and not rejects.is_rejected(view, pn)
 
 
 def _twin_rejected(c: _Cand, w: _World, digest: str | None = None) -> bool:
+    """Decide whether any live catalog rejects a matching-hash twin without another keeping it; return bool."""
     names = [h.path_norm for h in _group(c, w, digest)]
     return any(rejects.is_rejected(v, n) for v in w.live for n in names) and not any(_keeps(v, n) for v in w.live for n in names)
 
 
 def _placeholder(c: _Cand, w: _World) -> bool:
+    """Decide whether the candidate file on disk has cloud placeholder attributes; return bool."""
     st = w.st.get(paths.fs_path(c.path))
     return st is not None and paths.is_placeholder(w.attrs_of(c.path, st) if w.attrs_of else getattr(st, "st_file_attributes", 0))
 
 
 def _changed(c: _Cand, w: _World) -> bool:
+    """Decide whether the candidate is inconsistent across scans or changed on disk since inventory; return bool."""
     st = w.st.get(paths.fs_path(c.path))
     return not c.consistent or st is None or (st.st_size, st.st_mtime_ns, paths.signed64(st.st_ino)) != (c.size, c.mtime_ns, c.file_index)
 
 
 def _archive(c: _Cand, w: _World) -> list[tuple[str, str]]:
+    """Return (archive_state, dest_path) for the candidate across each archive root."""
     st = w.st.get(paths.fs_path(c.path))
     return [reject_archive.archive_state(ev, c.path, st, stat=w.st, attrs_of=w.attrs_of) for ev in w.evidence]
 
@@ -193,6 +204,7 @@ _HOLDS = {
 
 
 def _sha(c: _Cand, w: _World) -> str:
+    """Return the candidate's full SHA-256 from counted hashes or by hashing its content."""
     return c.counted.full if c.counted else w.hasher(c.path)
 
 
@@ -204,12 +216,14 @@ def _purged_match(c: _Cand, w: _World) -> str | None:
 
 
 def _shoot_reject(w: _World, n: str) -> bool:
+    """Decide whether path n is rejected in a shoot catalog, unrecorded in live catalogs, and has no kept/worked copy; return bool."""
     if not any(rejects.is_rejected(v, n) for v in w.shoot) or any(n in v.photos or n in v.sidecars for v in w.live):
         return False
     return not any(rejects.is_kept(v, n) or rejects.work_of(v, n) for v in w.views)
 
 
 def _row(c: _Cand, w: _World, twin: str) -> CopyRow:
+    """Construct and return a CopyRow for candidate c with archive destinations and optional twin path."""
     return CopyRow(c.path, c.size, c.mtime_ns, tuple(dest for _, dest in _archive(c, w)), twin)
 
 
@@ -234,6 +248,7 @@ def _judge(c: _Cand, w: _World) -> tuple[str, CopyRow | None]:
 
 
 def _sidecar_keys(files, views) -> frozenset:
+    """Return normalized base keys for all sidecar files on disk or recorded in catalog views."""
     names = [r["path_norm"] for r in files if r["ext"] in paths.SIDECAR_EXTS]
     names += [n for v in views for n in v.sidecars if os.path.splitext(n)[1][1:] in paths.SIDECAR_EXTS]
     return frozenset(rejects.base_index(names))
@@ -241,6 +256,7 @@ def _sidecar_keys(files, views) -> frozenset:
 
 def build(files, views, evidence, hashes, purged: Purged, *, photo_root: str, coverage, stat=os.stat,
           attrs_of=None, hasher=hashing.full_hash) -> Built:
+    """Decide which unrecorded photo copies qualify for removal (rules 46-48, 50) and return Built."""
     if not coverage.complete:
         raise Incomplete("catalog coverage is incomplete: " + "; ".join(coverage.limiting)
                          + "; " + classify.cure(coverage))
