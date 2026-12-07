@@ -87,6 +87,7 @@ class Tmp(unittest.TestCase):
 
 class TestRecords(Tmp):
     def test_sidecar_variants_and_relative_path_rule_2(self):
+        """GIVEN sidecarExtensions variants and a relative root, WHEN read_snapshot runs, THEN absolute and relative records are built for raw and each sidecar (Rule 2)."""
         for sidecars, expected in (("JPG", {"jpg"}), ("xmp", {"xmp"}), ("jpg,xmp", {"jpg", "xmp"}),
                                    ("xmp,acr", {"xmp", "acr"})):
             with self.subTest(sidecars=sidecars):
@@ -106,6 +107,7 @@ class TestRecords(Tmp):
                 self.assertTrue(os.path.exists(main["path_orig"]))
 
     def test_virtual_copy_takes_master_capture_time_rule_2(self):
+        """GIVEN a master image and a virtual copy with its own captureTime, WHEN read_snapshot runs, THEN the copy's record takes its master's capture time (Rule 2)."""
         source = self.path("cat", "main.lrcat")
         synth.make_catalog(source, [
             {"base": "IMG_1", "capture": "2024-01-01T00:00:00"},
@@ -116,6 +118,7 @@ class TestRecords(Tmp):
 
 
     def test_a_file_with_a_virtual_copy_is_recorded_once_rule_2(self):
+        """GIVEN one AgLibraryFile referenced by a master and a virtual copy, WHEN read_snapshot runs, THEN one absolute and one relative record are emitted (Rule 2)."""
         source = self.path("cat", "main.lrcat")
         synth.make_catalog(source, [{"base": "IMG_1", "root_relative": "../photos/"}])
         con = sqlite3.connect(source)
@@ -130,6 +133,7 @@ class TestRecords(Tmp):
 
 class TestSnapshot(Tmp):
     def test_same_name_in_two_folders_gets_two_snapshots_rule_6(self):
+        """GIVEN two catalogs sharing a filename in different folders with -wal and -shm, WHEN snapshot_catalog copies both, THEN each gets a distinct folder with its sidecar files (Rule 6)."""
         a, b = self.path("a", "main.lrcat"), self.path("b", "main.lrcat")
         for src in (a, b):
             synth.make_catalog(src, [])
@@ -142,6 +146,7 @@ class TestSnapshot(Tmp):
             self.assertTrue(os.path.exists(snap + "-shm"))
 
     def test_earlier_snapshot_files_are_replaced_and_nothing_else_deleted_rule_6(self):
+        """GIVEN an earlier snapshot with -wal/-shm and unrelated neighbour files, WHEN source -wal/-shm are removed and snapshot_catalog re-runs, THEN stale -wal/-shm go while neighbours stay (Rule 6)."""
         source = self.path("a", "main.lrcat")
         synth.make_catalog(source, [])
         for suffix in ("-wal", "-shm"):
@@ -161,6 +166,7 @@ class TestSnapshot(Tmp):
         self.assertTrue(all(os.path.exists(n) for n in neighbours))
 
     def test_work_dir_inside_the_catalog_folder_is_refused_and_nothing_created_rule_6(self):
+        """GIVEN work_dir spellings inside the catalog's folder, WHEN snapshot_catalog runs, THEN ValueError is raised without writing while a sibling work_dir succeeds (Rule 6)."""
         source = self.path("a", "main.lrcat")
         synth.make_catalog(source, [])
         before = listing(os.path.dirname(source))
@@ -182,6 +188,7 @@ class TestSnapshot(Tmp):
         self.assertTrue(os.path.exists(catalogs.snapshot_catalog(source, sibling, NONE_RUNNING)))
 
     def test_a_work_dir_that_resolves_into_the_catalog_folder_through_a_link_is_refused_rule_6(self):
+        """GIVEN a work_dir reaching the catalog folder through a directory junction, WHEN snapshot_catalog runs, THEN ValueError is raised and the source stays untouched (Rule 6)."""
         source = self.path("a", "main.lrcat")
         synth.make_catalog(source, [])
         home = os.path.dirname(source)
@@ -200,6 +207,7 @@ class TestSnapshot(Tmp):
         self.assertEqual(sorted(os.listdir(home)), names)
 
     def test_a_snapshot_folder_that_is_itself_a_link_to_the_catalog_folder_is_refused_rule_6(self):
+        """GIVEN a snapshot directory that is a junction to the catalog folder, WHEN snapshot_catalog checks it, THEN ValueError is raised and the source stays untouched (Rule 6)."""
         source = self.path("a", "main.lrcat")
         synth.make_catalog(source, [])
         home = os.path.dirname(source)
@@ -219,6 +227,7 @@ class TestSnapshot(Tmp):
         self.assertEqual(sorted(os.listdir(home)), names)
 
     def test_work_dir_inside_the_catalog_folder_gives_an_unreadable_row_rule_6(self):
+        """GIVEN a catalog scan with work_dir inside the catalog's folder, WHEN scan_catalogs runs, THEN the catalog is stored as unreadable (Rule 6)."""
         source = self.path("a", "main.lrcat")
         synth.make_catalog(source, [])
         conn = self.conn()
@@ -227,6 +236,7 @@ class TestSnapshot(Tmp):
         self.assertEqual(conn.execute("SELECT status FROM catalog").fetchone()[0], "unreadable")
 
     def test_online_only_catalog_file_is_never_copied_and_the_earlier_snapshot_stays(self):
+        """GIVEN .lrcat, -wal, or -shm marked online-only, WHEN snapshot_catalog runs on existing and fresh work dirs, THEN it raises without copying or altering snapshots (Rule 6, Rule 7)."""
         source = self.path("a", "main.lrcat")
         synth.make_catalog(source, [])
         for suffix in ("-wal", "-shm"):
@@ -248,6 +258,7 @@ class TestSnapshot(Tmp):
         self.assertEqual(os.listdir(fresh), [])
 
     def test_online_only_catalog_is_an_unreadable_row_and_the_scan_goes_on(self):
+        """GIVEN two catalogs where one is online-only, WHEN scan_catalogs runs, THEN the placeholder is stored unreadable while the other completes ok (Rule 5, Rule 7)."""
         for name in ("shoot-a", "shoot-b"):
             synth.make_catalog(self.path(name, "main.lrcat"), [])
         conn = self.conn()
@@ -261,6 +272,7 @@ class TestSnapshot(Tmp):
         self.assertEqual(conn.execute("SELECT status FROM scan").fetchone()[0], "complete")
 
     def test_a_stat_that_fails_on_a_catalog_file_is_an_unreadable_row_with_nothing_copied(self):
+        """GIVEN stat raising PermissionError or OSError on fitting -wal/-shm names, WHEN scanning or snapshotting, THEN nothing copies and the catalog is unreadable (Rule 6)."""
         synth.make_catalog(self.path("shoot-a", "main.lrcat"), [])
         conn = self.conn()
         denied_work = os.path.join(self.tmp, "denied-work")
@@ -298,6 +310,7 @@ class TestSnapshot(Tmp):
         return a, b
 
     def test_a_catalog_that_vanishes_before_the_copy_is_unreadable_not_empty_issue_34(self):
+        """GIVEN a catalog that disappears between discovery and copy alongside another catalog, WHEN scan_catalogs runs, THEN the missing one is unreadable with copy-failed reason (Rule 5, Rule 6)."""
         a, b = self.make_pair()
         calls = []
 
@@ -319,6 +332,7 @@ class TestSnapshot(Tmp):
         self.assertEqual(rows["shoot-b"], ("ok", ""))
 
     def test_a_wal_file_that_cannot_be_read_marks_that_catalog_and_the_scan_goes_on_issue_35(self):
+        """GIVEN a catalog whose -wal stat raises PermissionError alongside another catalog, WHEN scan_catalogs runs, THEN the first is unreadable naming -wal while the scan finishes (Rule 5, Rule 6)."""
         a, b = self.make_pair()
         with open(a + "-wal", "wb") as handle:
             handle.write(b"x" * 10)
@@ -357,6 +371,7 @@ class TestSnapshot(Tmp):
         return source
 
     def test_a_snapshot_folder_name_is_cut_to_255_units_and_stays_stable_issue_18(self):
+        """GIVEN 248-to-255 UTF-16 unit catalog names including astral characters, WHEN snapshot_catalog names folders, THEN names trim stably to 255 units and copy exact bytes (Rule 6)."""
         cases = {248: name_of(248), 249: name_of(249), 255: name_of(255), 252: ASTRAL}
         self.assertEqual(len(ASTRAL), 129)
         for units, name in cases.items():
@@ -387,6 +402,7 @@ class TestSnapshot(Tmp):
                 self.assertEqual(catalogs.snapshot_catalog(source, self.work, NONE_RUNNING), snap)
 
     def test_a_catalog_name_of_247_units_is_read_and_248_to_255_are_unreadable_with_sqlite_reason_issue_18(self):
+        """GIVEN 247-to-255-unit catalog names where SQLite fails to open 248+, WHEN scan_catalogs runs, THEN 247 is ok and 248+ are unreadable with SQLite's reason (Rule 6)."""
         sources = {u: self.long_copy(f"shoot-{u}", name_of(u)) for u in (247, 248, 252, 255)}
         unread = tuple(name_of(u) for u in (248, 252, 255))
         self.assertGreater(paths.name_units(name_of(252) + "-wal"), paths.NAME_LIMIT)
@@ -412,6 +428,7 @@ class TestSnapshot(Tmp):
                 self.assertNotIn("the attributes of", rows[units]["reason"])
 
     def test_lightroom_listed_refuses_before_copy_rule_6(self):
+        """GIVEN running_processes returning lightroom.exe, WHEN snapshot_catalog is called, THEN LightroomRunning is raised before creating work/catalogs (Rule 6)."""
         source = self.path("a", "main.lrcat")
         synth.make_catalog(source, [])
         with self.assertRaises(catalogs.LightroomRunning):
@@ -419,6 +436,7 @@ class TestSnapshot(Tmp):
         self.assertFalse(os.path.exists(os.path.join(self.work, "catalogs")))
 
     def test_unlistable_processes_refuse_the_copy_rule_6(self):
+        """GIVEN processes raising an error, WHEN snapshot_catalog runs, THEN the failure propagates before creating work/catalogs (Rule 6)."""
         source = self.path("a", "main.lrcat")
         synth.make_catalog(source, [])
 
@@ -430,6 +448,7 @@ class TestSnapshot(Tmp):
         self.assertFalse(os.path.exists(os.path.join(self.work, "catalogs")))
 
     def test_stale_lock_does_not_refuse_and_unclean_rows_are_read_rule_6(self):
+        """GIVEN an unclean catalog with .lock and -wal while Lightroom is closed, WHEN scan_catalogs runs, THEN has_lock=1, wal_bytes>0, and WAL records are stored (Rule 6)."""
         source = self.path("a", "main.lrcat")
         synth.make_unclean(source, [{"base": "IMG_7"}])
         before = os.stat(source)
@@ -444,6 +463,7 @@ class TestSnapshot(Tmp):
         self.assertEqual(conn.execute("SELECT COUNT(*) FROM record WHERE via = 'absolute'").fetchone()[0], 1)
 
     def test_source_folder_is_untouched_rule_6(self):
+        """GIVEN an unclean catalog with -wal and -shm, WHEN snapshot_catalog and read_snapshot run, THEN the source directory listing is byte-identical afterward (Rule 6, Rule 15)."""
         source = self.path("a", "main.lrcat")
         synth.make_unclean(source, [{"base": "IMG_7"}])
         before = listing(os.path.dirname(source))
@@ -451,6 +471,7 @@ class TestSnapshot(Tmp):
         self.assertEqual(listing(os.path.dirname(source)), before)
 
     def test_is_stale_rule_6(self):
+        """GIVEN catalog size/mtime, lock errors, and >255-unit -wal/.lock names, WHEN is_stale checks them, THEN mismatches and readable errors report stale while >255-unit names count as absent (Rule 6)."""
         source = self.path("a", "main.lrcat")
         synth.make_catalog(source, [])
         st = os.stat(source)
@@ -475,6 +496,7 @@ class TestSnapshot(Tmp):
                 self.assertEqual(catalogs.is_stale(long, 7, 11, 0, 0, stat=invalid_for(suffix, long)), stale)
 
     def test_wal_and_lock_are_read_before_the_copy_rule_6(self):
+        """GIVEN a -wal growth and .lock creation occurring during copy, WHEN scan_catalogs records metadata, THEN pre-copy values are stored so is_stale catches the change (Rule 6)."""
         source = self.path("a", "main.lrcat")
         synth.make_catalog(source, [])
         with open(source + "-wal", "wb") as handle:
@@ -499,6 +521,7 @@ class TestSnapshot(Tmp):
                                           row["wal_bytes"], row["has_lock"]))
 
     def test_is_stale_counts_a_changed_wal_file_or_a_new_lock(self):
+        """GIVEN -wal size changes, appearance, disappearance, unreadable stat, or a new .lock, WHEN is_stale checks them, THEN any change or -wal read error reports stale (Rule 6)."""
         source = self.path("a", "main.lrcat")
         synth.make_catalog(source, [])
         st = os.stat(source)
@@ -528,6 +551,7 @@ class TestSnapshot(Tmp):
 
 class TestStatuses(Tmp):
     def test_four_statuses_in_one_run_rule_5(self):
+        """GIVEN ok, partial, empty, and unreadable catalogs in one root, WHEN scan_catalogs runs, THEN all four statuses, reasons, and ok/partial records are stored (Rule 5)."""
         synth.make_catalog(self.path("r", "ok.lrcat"), [{"base": "IMG_5"}])
         synth.make_catalog(self.path("r", "partial.lrcat"), [{"base": "IMG_6"}], omit_tables=("Adobe_images",))
         synth.make_empty_shell(self.path("r", "empty.lrcat"))
@@ -549,6 +573,7 @@ class TestStatuses(Tmp):
         self.assertGreater(partial, 0)
 
     def test_read_error_after_some_records_is_partial_rule_5(self):
+        """GIVEN a catalog whose second row fails decoding after the first succeeded, WHEN read_snapshot runs, THEN status is partial and the first record is kept (Rule 5)."""
         source = self.path("a", "main.lrcat")
         synth.make_catalog(source, [{"base": "IMG_1"}, {"base": "IMG_2"}])
         con = sqlite3.connect(source)
@@ -560,6 +585,7 @@ class TestStatuses(Tmp):
         self.assertEqual({os.path.basename(r["path_orig"]) for r in got.records}, {"IMG_1.arw"})
 
     def test_read_error_before_any_record_is_unreadable_rule_5(self):
+        """GIVEN a catalog whose first row fails decoding before any record is read, WHEN read_snapshot runs, THEN status is unreadable (Rule 5)."""
         source = self.path("a", "main.lrcat")
         synth.make_catalog(source, [{"base": "IMG_1"}])
         con = sqlite3.connect(source)
@@ -619,6 +645,7 @@ class TestUnreadableReasons(Tmp):
         return source, extra
 
     def test_every_path_to_unreadable_records_its_reason_in_the_row_the_csv_and_the_summary(self):
+        """GIVEN every unreadable failure path including multi-line OS errors, WHEN scanned and written to report, THEN distinct single-line reasons match across row, CSV, and summary (Rule 5)."""
         conn = self.conn()
         sources = {}
         for name in UNREADABLE_REASONS:
@@ -663,6 +690,7 @@ class TestUnreadableReasons(Tmp):
 
 class TestRunningProcesses(unittest.TestCase):
     def test_names_are_lower_case_and_bounded_to_30_seconds_rule_6(self):
+        """GIVEN mixed-case tasklist CSV output, WHEN catalogs.running_processes runs, THEN it enforces a 30s timeout and returns lowercased names (Rule 6)."""
         done = subprocess.CompletedProcess(
             [], 0, stdout='"Lightroom.exe","12","Console","1","1 K"\n"System","4","","0","1 K"\n')
         with mock.patch("lrclean.catalogs.subprocess.run", return_value=done) as run:
@@ -670,6 +698,7 @@ class TestRunningProcesses(unittest.TestCase):
         self.assertEqual(run.call_args.kwargs["timeout"], 30)
 
     def test_a_list_that_cannot_be_read_raises_rule_6(self):
+        """GIVEN missing tasklist, timeout, error exit, bad UTF-8, or empty output, WHEN running_processes runs, THEN ProcessListUnreadable is raised (Rule 6)."""
         empty = subprocess.CompletedProcess([], 0, stdout="")
         for failure in (FileNotFoundError("no tasklist"),
                         subprocess.TimeoutExpired("tasklist", 30),
@@ -688,6 +717,7 @@ class TestRunningProcesses(unittest.TestCase):
                 self.assertNotIn("is running", str(caught.exception))
 
     def test_a_failing_tasklist_is_not_read_as_nothing_running_rule_6(self):
+        """GIVEN subprocess.run raising CalledProcessError under check=True, WHEN running_processes calls it, THEN ProcessListUnreadable is raised rather than empty list (Rule 6)."""
         def fake(*args, **kw):
             if kw.get("check"):
                 raise subprocess.CalledProcessError(1, "tasklist")
@@ -710,6 +740,7 @@ class TestFind(Tmp):
         return asked, scandir
 
     def test_pruned_folders_are_not_listed_rule_14(self):
+        """GIVEN own_dir and excluded paths in differing case alongside sibling prefixes, WHEN find_catalogs walks the root, THEN own_dir and excluded dirs are never entered (Rule 14)."""
         root = os.path.join(self.tmp, "r")
         for rel in ("own/x.lrcat", "x/y/in.lrcat", "x2/keep.lrcat", "keep/k.lrcat"):
             synth.make_tree(root, {rel: b"c"})
@@ -725,6 +756,7 @@ class TestFind(Tmp):
         self.assertIn(paths.norm(os.path.join(root, "x2")), asked)
 
     def test_a_directory_link_is_not_entered_rule_14(self):
+        """GIVEN a directory junction alongside a real folder holding a catalog, WHEN find_catalogs walks the root, THEN the junction is skipped and only the real catalog is found (Rule 14, Rule 15)."""
         root = os.path.join(self.tmp, "r")
         real = os.path.join(root, "real")
         synth.make_catalog(self.path("r", "real", "main.lrcat"), [])
@@ -736,6 +768,7 @@ class TestFind(Tmp):
         self.assertEqual((found, unlisted), ([os.path.join(real, "main.lrcat")], []))
 
     def test_own_snapshots_inside_root_are_ignored_rule_14(self):
+        """GIVEN own_dir located inside a scanned catalog root, WHEN scan_catalogs and find_catalogs run twice, THEN snapshot copies under own_dir are never discovered (Rule 14)."""
         root = os.path.join(self.tmp, "r")
         own = os.path.join(root, "own")
         synth.make_catalog(self.path("r", "shoot", "main.lrcat"), [])
@@ -750,6 +783,7 @@ class TestFind(Tmp):
         self.assertEqual(len(runs[0]), 1)
 
     def test_role_is_live_only_when_given_rule_5(self):
+        """GIVEN a catalog scanned without live_catalog vs matching an uppercase live_catalog, WHEN scan_catalogs assigns roles, THEN role is shoot unless named live_catalog (Rule 5)."""
         source = self.path("r", "live", "main.lrcat")
         synth.make_catalog(source, [])
         for given, role in ((None, "shoot"), (source.upper(), "live")):
@@ -760,6 +794,7 @@ class TestFind(Tmp):
                 self.assertEqual(conn.execute("SELECT role FROM catalog").fetchone()[0], role)
 
     def test_old_state_role(self):
+        """GIVEN a catalog path listed in old_states, WHEN scan_catalogs stores it, THEN its role is stored as old_state rather than guessed (frozen schema / config)."""
         source = self.path("r", "old", "main.lrcat")
         synth.make_catalog(source, [])
         conn = self.conn()
@@ -769,12 +804,14 @@ class TestFind(Tmp):
 
 class TestRootStates(Tmp):
     def test_missing_root_is_not_connected_with_no_rows_rule_5(self):
+        """GIVEN a missing catalog root folder, WHEN scan_catalogs runs, THEN scan status is not_connected with zero catalog rows (Rule 1, Rule 5)."""
         conn = self.conn()
         self.scan(conn, [os.path.join(self.tmp, "gone")])
         self.assertEqual(conn.execute("SELECT status, kind FROM scan").fetchone()[:], ("not_connected", "catalogs"))
         self.assertEqual(conn.execute("SELECT COUNT(*) FROM catalog").fetchone()[0], 0)
 
     def test_unlistable_folder_makes_scan_partial_but_keeps_others_rule_5(self):
+        """GIVEN a root with one readable folder and one unlistable folder, WHEN find_catalogs and scan_catalogs run, THEN scan is partial and the readable catalog is stored (Rule 5)."""
         root = os.path.join(self.tmp, "r")
         synth.make_catalog(self.path("r", "a", "one.lrcat"), [])
         os.makedirs(os.path.join(root, "locked"))
@@ -794,6 +831,7 @@ class TestRootStates(Tmp):
         self.assertEqual(conn.execute("SELECT COUNT(*) FROM catalog").fetchone()[0], 1)
 
     def test_lightroom_running_leaves_scan_partial_and_reraises_rule_5(self):
+        """GIVEN a catalog with -wal when Lightroom runs or process listing fails, WHEN scan_catalogs runs, THEN .lrcat is checked before -wal, scan is partial, and the error reraises (Rule 5, Rule 6)."""
         source = self.path("r", "a", "one.lrcat")
         synth.make_catalog(source, [])
         with open(source + "-wal", "wb") as handle:
@@ -823,6 +861,7 @@ class TestRootStates(Tmp):
 
 class TestRootFolders(Tmp):
     def test_root_rows_for_each_via_c35_c41(self):
+        """GIVEN catalog roots with relative, None, and empty relative paths, WHEN scan_catalogs and read_snapshot run, THEN normalized catalog_root rows match without trailing slashes (Rule 2)."""
         source = self.path("cat", "main.lrcat")
         synth.make_catalog(source, [
             {"root": "c:/shoot-a/", "root_relative": "../photos/"},
