@@ -5,7 +5,8 @@ import sys
 from collections import Counter
 
 from lrclean import (backup_plan, cli_common, mover_files, mover_gate, mover_journal, mover_list,
-                   mover_purge, mover_seams, mover_stage, mover_undo, paths, reject_archive, store)
+                   mover_purge, mover_seams, mover_stage, mover_undo, paths, reject_archive,
+                   scan_state, store)
 
 def _mover(command):
     """A refusal of the B2 mover gives its own code; any other `ValueError` (a list, a journal) is exit 2;
@@ -156,9 +157,18 @@ def _load_journal(run: cli_common._Run):
 def _refusals(run: cli_common._Run, op: str, ctx, sources: list, approval, list_sha256: str | None = None,
               listing=mover_list.REJECTS) -> None:
     """Gather mover gate facts for op and raise the first applicable Refusal, if any."""
-    stale = cli_common._stale_catalogs(run)
+    stale = scan_state.stale_catalogs(run.conn, stat=run.stat)
+    unseen, unlisted = scan_state.unseen_catalogs(
+        run.conn, catalog_roots=run.cfg["catalog_roots"], own_dir=run.base,
+        exclude=cli_common._exclude(run), scandir=run.scandir,
+    )
+    coverage = scan_state.coverage_of(
+        run.conn, catalog_roots=run.cfg["catalog_roots"],
+        excluded_catalogs=run.cfg["excluded_catalogs"],
+        stale=stale, unseen=unseen, unlisted=unlisted, stat=run.stat,
+    )
     facts = mover_gate.gather(op, cfg=run.cfg, ctx=ctx, conn=run.conn, processes=run.processes, stale=stale,
-                              coverage=cli_common._coverage_of(run, stale, *cli_common._unseen_catalogs(run)),
+                              coverage=coverage,
                               sources=sources, list_sha256=list_sha256, listing=listing)
     cli_common._refuse(mover_gate.first_refusal(op, facts, approval))
 
