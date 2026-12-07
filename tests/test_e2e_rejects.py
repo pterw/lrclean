@@ -117,7 +117,9 @@ class RejectCheckEndToEndTests(E2eCase):
         return {os.path.basename(r["source"]).upper(): r for r in read_csv(self.out("reject-removal-list.csv"))}
 
     def test_each_verdict_arises_from_its_own_reject_rules_29_30(self):
-        """GIVEN rejected files spanning kept, work, changed, missing, placeholder, outside_backup, old-state pick, and clean states, WHEN rejects runs, THEN each row receives its expected verdict and archive states (Rules 29, 30)."""
+        """GIVEN rejected files spanning kept, work, changed, missing, placeholder, outside_backup, old-state pick, and clean states,
+        WHEN rejects runs,
+        THEN each row receives its expected verdict and archive states (Rules 29, 30)."""
         self.back_up_then_spoil()
         found = self.check_rejects()
         verdicts = {name: row["verdict"] for name, row in found.items()}
@@ -138,7 +140,9 @@ class RejectCheckEndToEndTests(E2eCase):
         self.assertEqual(states["IMG_0009.ARW"], ("outside_backup",) * 2)
 
     def test_on_list_reject_carries_its_sidecar_and_both_destinations_rules_29_30(self):
-        """GIVEN an on_list reject with a recorded .xmp sidecar and two verified archive copies, WHEN rejects runs, THEN reject-removal-list.csv includes the sidecar, byte counts, mtime_ns, and both archive destinations (Rules 29, 30)."""
+        """GIVEN an on_list reject with a recorded .xmp sidecar and two verified archive copies,
+        WHEN rejects runs,
+        THEN reject-removal-list.csv includes the sidecar, byte counts, mtime_ns, and both archive destinations (Rules 29, 30)."""
         self.back_up_then_spoil()
         self.check_rejects()
         removal = self.removal()
@@ -153,7 +157,9 @@ class RejectCheckEndToEndTests(E2eCase):
             self.assertEqual(paths.norm(row[f"dest_{n}"]), paths.norm(self.dest(n, f"{SHOOT}/IMG_0001.ARW")))
 
     def test_pair_held_by_old_state_work_travels_together_and_a_clean_pair_has_one_row_rules_29_30_rc19_rc23(self):
-        """GIVEN a RAW+JPEG pair with develop work in old_states and a clean rejected pair, WHEN rejects runs, THEN the held pair stays off the removal list together and the clean pair emits one raw row carrying the JPEG sidecar (Rules 29, 30, RC-19, RC-23)."""
+        """GIVEN a RAW+JPEG pair with develop work in old_states and a clean rejected pair,
+        WHEN rejects runs,
+        THEN the held pair stays off the removal list together and the clean pair emits one raw row carrying the JPEG sidecar (Rules 29, 30, RC-19, RC-23)."""
         self.back_up()
         found = self.check_rejects()
         raw, jpeg = found["IMG_0100.ARW"], found["IMG_0100.JPG"]
@@ -170,7 +176,9 @@ class RejectCheckEndToEndTests(E2eCase):
                          [paths.norm(self.source("pairs/IMG_0101.JPG"))])
 
     def test_unreadable_shoot_catalog_in_a_second_run_lists_nothing_rule_5(self):
-        """GIVEN a shoot catalog made unreadable before a second catalogs and rejects run, WHEN rejects runs, THEN every row becomes coverage_incomplete, the removal list is empty, and rejects-summary.md names the limiting catalog (Rule 5)."""
+        """GIVEN a shoot catalog made unreadable before a second catalogs and rejects run,
+        WHEN rejects runs,
+        THEN every row becomes coverage_incomplete, the removal list is empty, and rejects-summary.md names the limiting catalog (Rule 5)."""
         self.back_up()
         self.assertEqual(self.check_rejects()["IMG_0001.ARW"]["verdict"], "on_list")
         synth.make_unreadable(self.shoot_b)
@@ -183,7 +191,9 @@ class RejectCheckEndToEndTests(E2eCase):
         self.assertTrue([line for line in lines if line.startswith("- limiting:") and self.shoot_b in line], lines)
 
     def test_flag_set_after_the_catalogs_step_exits_4_until_catalogs_runs_again_rule_25(self):
-        """GIVEN a live catalog modified after the catalogs scan, WHEN rejects runs, THEN it exits 4 leaving out/ unchanged until catalogs rescans and updates the verdict to kept_in_live (Rule 25)."""
+        """GIVEN a live catalog modified after the catalogs scan,
+        WHEN rejects runs,
+        THEN it exits 4 leaving out/ unchanged until catalogs rescans and updates the verdict to kept_in_live (Rule 25)."""
         self.run_steps("catalogs")
         self.assertEqual(self.check_rejects()["IMG_0001.ARW"]["verdict"], "outside_backup")  # `out/` is not empty
         before = self.out_bytes()
@@ -203,7 +213,9 @@ class RejectCheckEndToEndTests(E2eCase):
         self.assertEqual(self.check_rejects()["IMG_0001.ARW"]["verdict"], "kept_in_live")
 
     def test_library_catalogs_and_archives_are_unchanged_and_nothing_is_removed_rule_31_r17(self):
-        """GIVEN a tree with rejects ready for removal, WHEN rejects runs, THEN library, catalog, and archive trees remain untouched and every removal source and destination still exists (Rule 31, R17)."""
+        """GIVEN a tree with rejects ready for removal,
+        WHEN rejects runs,
+        THEN library, catalog, and archive trees remain untouched and every removal source and destination still exists (Rule 31, R17)."""
         self.back_up_then_spoil()
         roots = [self.lib, self.cats, *self.archives]
         before = listing(roots, self.base)
@@ -278,7 +290,9 @@ class RejectTwinLiftEndToEndTests(E2eCase):
         return rows[paths.norm(self.source(self.REJECT))]
 
     def test_rule_26a_lifts_the_hold_on_a_reject_whose_twin_shares_its_settings(self):
-        """GIVEN a live-rejected file with develop work and a byte-identical kept twin sharing identical settings, WHEN the full chain through rejects runs, THEN Rule 26a lifts the hold onto reject-removal-list.csv while leaving files untouched (Rule 26a, Rule 31)."""
+        """GIVEN a live-rejected file with develop work and a byte-identical kept twin sharing identical settings,
+        WHEN the full chain through rejects runs,
+        THEN Rule 26a lifts the hold onto reject-removal-list.csv while leaving files untouched (Rule 26a, Rule 31)."""
         before = listing([self.lib, self.cats], self.base)
         self.run_chain()
         archives = listing(self.archives, "")
@@ -296,7 +310,9 @@ class RejectTwinLiftEndToEndTests(E2eCase):
         self.assertTrue(os.path.exists(self.source(self.REJECT)))
 
     def test_twin_changed_after_the_hash_keeps_the_reject_for_work_rule_26a_1(self):
-        """GIVEN a kept twin modified after hashing, WHEN rejects runs, THEN the reject falls back to kept_for_work and the removal list is empty (Rule 26a.1)."""
+        """GIVEN a kept twin modified after hashing,
+        WHEN rejects runs,
+        THEN the reject falls back to kept_for_work and the removal list is empty (Rule 26a.1)."""
         self.run_chain()
         with open(self.source(self.TWIN), "r+b") as handle:
             handle.write(b"Z")
@@ -307,7 +323,9 @@ class RejectTwinLiftEndToEndTests(E2eCase):
         self.assertEqual(read_csv(self.out("reject-removal-list.csv")), [])
 
     def test_a_shoot_catalog_that_rejects_it_too_keeps_the_reject_for_work_rule_26a_3(self):
-        """GIVEN a shoot catalog that also rejects the file with develop work, WHEN the chain through rejects runs, THEN the reject stays kept_for_work with an empty removal list (Rule 26a.3)."""
+        """GIVEN a shoot catalog that also rejects the file with develop work,
+        WHEN the chain through rejects runs,
+        THEN the reject stays kept_for_work with an empty removal list (Rule 26a.3)."""
         os.remove(self.shoot)
         synth.make_catalog(self.shoot, [*self.shoot_entries, self.reject_entry])
         self.run_chain()

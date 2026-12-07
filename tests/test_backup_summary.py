@@ -45,7 +45,9 @@ class WritePlanTest(unittest.TestCase):
             return handle.read().decode("utf-8")
 
     def test_manifests_follow_root_order_read_back_equal_and_repeat_byte_identical(self):
-        """GIVEN a backup plan with two archive roots WHEN write_plan runs twice THEN manifests follow root order, round-trip via read_manifest, and repeat byte-identical (Phase B1 backup-plan)."""
+        """GIVEN a backup plan with two archive roots
+        WHEN write_plan runs twice
+        THEN manifests follow root order, round-trip via read_manifest, and repeat byte-identical (Phase B1 backup-plan)."""
         written = backup_plan.write_plan(self.out, self.plan)
         for n, root in enumerate(self.plan.roots, start=1):
             path = os.path.join(self.out, f"backup-manifest-{n}.csv")
@@ -56,7 +58,9 @@ class WritePlanTest(unittest.TestCase):
         self.assertEqual({p: _read(p) for p in written}, first)
 
     def test_each_root_section_holds_its_own_labelled_figures_and_uses_lf_only(self):
-        """GIVEN a backup plan with distinct per-root counts and outside/unread totals WHEN write_plan writes backup-summary.md THEN output uses LF only and each archive root section holds its own labelled figures (Phase B1 backup-plan)."""
+        """GIVEN a backup plan with distinct per-root counts and outside/unread totals
+        WHEN write_plan writes backup-summary.md
+        THEN output uses LF only and each archive root section holds its own labelled figures (Phase B1 backup-plan)."""
         backup_plan.write_plan(self.out, self.plan)
         text = self._summary()
         self.assertNotIn("\r", text)
@@ -77,7 +81,9 @@ class WritePlanTest(unittest.TestCase):
             self.assertIn(needle, text)
 
     def test_root_whose_bytes_exceed_free_space_says_so_and_a_fitting_root_does_not(self):
-        """GIVEN one archive root with enough free space and one short on free space WHEN write_plan writes backup-summary.md THEN only the short root reports the deficit in bytes (Phase B1 backup-plan)."""
+        """GIVEN one archive root with enough free space and one short on free space
+        WHEN write_plan writes backup-summary.md
+        THEN only the short root reports the deficit in bytes (Phase B1 backup-plan)."""
         backup_plan.write_plan(self.out, self.plan)
         fitting, short = [part.splitlines() for part in
                           self._summary().split("## Archive root ")[1:]]
@@ -85,7 +91,9 @@ class WritePlanTest(unittest.TestCase):
         self.assertFalse([line for line in fitting if "NOT ENOUGH" in line])
 
     def test_selection_section_lists_extensions_counts_and_the_tally_once_before_outside(self):
-        """GIVEN a backup plan with link counts and unselected-extension tallies WHEN write_plan writes backup-summary.md THEN the Selection section appears once before Outside the photo folder with sorted design extensions and counts (Phase B1 backup-plan)."""
+        """GIVEN a backup plan with link counts and unselected-extension tallies
+        WHEN write_plan writes backup-summary.md
+        THEN the Selection section appears once before Outside the photo folder with sorted design extensions and counts (Phase B1 backup-plan)."""
         backup_plan.write_plan(self.out, self.plan)
         text = self._summary()
         self.assertEqual(text.count("## Selection"), 1)
@@ -101,7 +109,9 @@ class WritePlanTest(unittest.TestCase):
             "  - txt: 9", "  - (none): 5", "  - xmp: 5", "  - zip: 2"])
 
     def test_a_plan_with_unread_folders_opens_with_them_and_one_without_has_no_such_section(self):
-        """GIVEN a backup plan with unread_folders followed by one without WHEN write_plan writes backup-summary.md THEN the unread-folders warning opens the summary when present and disappears when absent (Phase B1 backup-plan)."""
+        """GIVEN a backup plan with unread_folders followed by one without
+        WHEN write_plan writes backup-summary.md
+        THEN the unread-folders warning opens the summary when present and disappears when absent (Phase B1 backup-plan)."""
         folders = ("C:/lib/shoot-a", "C:/lib/shoot-b")
         backup_plan.write_plan(self.out, self.plan._replace(unread_folders=folders))
         opened = self._summary().splitlines()
@@ -115,7 +125,9 @@ class WritePlanTest(unittest.TestCase):
         self.assertNotIn("NOT READ", self._summary())
 
     def test_manifest_of_a_root_missing_from_the_new_plan_is_removed_and_nothing_else(self):
-        """GIVEN stale higher-numbered manifests and an unrelated file in out WHEN write_plan runs with fewer archive roots THEN stale manifests are removed while unrelated files stay untouched (Phase B1 known limits)."""
+        """GIVEN stale higher-numbered manifests and an unrelated file in out
+        WHEN write_plan runs with fewer archive roots
+        THEN stale manifests are removed while unrelated files stay untouched (Phase B1 known limits)."""
         backup_plan.write_plan(self.out, self.plan)
         for name in ("backup-manifest-3.csv", "backup-manifest-12.csv", "notes.txt"):
             with open(os.path.join(self.out, name), "w", encoding="utf-8") as handle:
@@ -125,7 +137,9 @@ class WritePlanTest(unittest.TestCase):
                          ["backup-manifest-1.csv", "backup-summary.md", "notes.txt"])
 
     def test_only_listed_files_are_created_and_nothing_under_an_archive_root(self):
-        """GIVEN a backup plan for two archive roots WHEN write_plan runs THEN only the returned manifest and summary files exist in out and no archive root directory is created (Phase B1 backup-plan)."""
+        """GIVEN a backup plan for two archive roots
+        WHEN write_plan runs
+        THEN only the returned manifest and summary files exist in out and no archive root directory is created (Phase B1 backup-plan)."""
         written = backup_plan.write_plan(self.out, self.plan)
         found = [os.path.join(self.out, name) for name in os.listdir(self.out)]
         self.assertEqual(sorted(written), sorted(found))

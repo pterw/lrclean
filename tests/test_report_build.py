@@ -159,7 +159,9 @@ class ReportBuildTests(unittest.TestCase):
         self.top = self._tmp.name
 
     def test_build_report_returns_all_sections_without_writing_or_printing(self):
-        """GIVEN a scanned and hashed library database with no out/ folder, WHEN build_report runs directly without cli.main, THEN it returns ReportResult with all 11 sections, coverage, and limits without writing files or printing to stdout/stderr."""
+        """GIVEN a scanned and hashed library database with no out/ folder,
+        WHEN build_report runs directly without cli.main,
+        THEN it returns ReportResult with all 11 sections, coverage, and limits without writing files or printing to stdout/stderr."""
         world = _make_world(self.top)
         conn = _populate_db(world)
         self.addCleanup(conn.close)
@@ -197,7 +199,9 @@ class ReportBuildTests(unittest.TestCase):
         self.assertTrue(result.sections[8])
 
     def test_build_report_preserves_observation_order(self):
-        """GIVEN a library with a shoot catalog root and an unscanned-drive live record, WHEN build_report runs with recording seams, THEN observation happens in exact Q4 order: freshness, stale, unseen, coverage_of, now(), single classify.verdicts pass, section 2 exists probe, then section 8 drive_exists probe."""
+        """GIVEN a library with a shoot catalog root and an unscanned-drive live record,
+        WHEN build_report runs with recording seams,
+        THEN observation happens in exact Q4 order: freshness, stale, unseen, coverage_of, now(), single classify.verdicts pass, section 2 exists probe, then section 8 drive_exists probe."""
         world = _make_world(self.top)
         conn = _populate_db(world)
         self.addCleanup(conn.close)
@@ -296,7 +300,9 @@ class ReportBuildTests(unittest.TestCase):
         self.assertIn(f"{shoot_root_path}=missing", by_cat[world["shoot_cat"]]["root_folders"])
 
     def test_build_report_materializes_data_eagerly(self):
-        """GIVEN a ReportResult returned by build_report, WHEN the shoot root, candidate files, and catalogs are deleted or modified on disk afterward, THEN result.sections and result.coverage already hold the observed values unchanged."""
+        """GIVEN a ReportResult returned by build_report,
+        WHEN the shoot root, candidate files, and catalogs are deleted or modified on disk afterward,
+        THEN result.sections and result.coverage already hold the observed values unchanged."""
         world = _make_world(self.top)
         conn = _populate_db(world)
         self.addCleanup(conn.close)
@@ -336,7 +342,9 @@ class ReportBuildTests(unittest.TestCase):
         self.assertEqual(result.limits, snap_limits)
 
     def test_build_report_freshness_refusals(self):
-        """GIVEN missing library scan, catalogs-after-files, mixed inventory runs, or unmatched live_catalog/old_states, WHEN build_report runs, THEN ReportNotFresh is raised with note_old_report=False only for missing library scan and note_old_report=True for the rest."""
+        """GIVEN missing library scan, catalogs-after-files, mixed inventory runs, or unmatched live_catalog/old_states,
+        WHEN build_report runs,
+        THEN ReportNotFresh is raised with note_old_report=False only for missing library scan and note_old_report=True for the rest."""
         with self.subTest("missing library scan"):
             sub = os.path.join(self.top, "missing_lib")
             world = _make_world(sub)
@@ -418,7 +426,9 @@ class ReportBuildTests(unittest.TestCase):
             self.assertIn(missing_old, str(ctx.exception))
 
     def test_build_report_plus_write_report_matches_cli_report_bytes(self):
-        """GIVEN identical library state and fixed now timestamp, WHEN report.write_report writes build_report output vs cli.main report, THEN summary.md and all 11 CSV files are byte-identical."""
+        """GIVEN identical library state and fixed now timestamp,
+        WHEN report.write_report writes build_report output vs cli.main report,
+        THEN summary.md and all 11 CSV files are byte-identical."""
         world = _make_world(self.top)
         base = world["base"]
         for cmd in ("catalogs", "inventory", "hash"):
@@ -456,7 +466,9 @@ class ReportBuildTests(unittest.TestCase):
                 self.assertEqual(direct_bytes[name], cli_bytes[name])
 
     def test_pilot_modules_have_no_cli_imports_and_are_discovered(self):
-        """GIVEN lrclean/scan_state.py, lrclean/report_build.py, and pyproject.toml, WHEN inspected via AST and package discovery, THEN neither module imports any cli* module (nor report in report_build) and both are discovered under packages = ['lrclean']."""
+        """GIVEN lrclean/scan_state.py, lrclean/report_build.py, and pyproject.toml,
+        WHEN inspected via AST and package discovery,
+        THEN neither module imports any cli* module (nor report in report_build) and both are discovered under packages = ['lrclean']."""
         repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         for mod_name in ("scan_state", "report_build"):
             path = os.path.join(repo_root, "lrclean", f"{mod_name}.py")

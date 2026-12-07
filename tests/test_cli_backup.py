@@ -32,7 +32,9 @@ class BackupPlanTests(CliCase):
         return sorted((d, tuple(sorted(f))) for d, _, f in os.walk(root))
 
     def test_issue25_a_missing_archive_drive_is_refused_before_the_database_opens(self):
-        """GIVEN an archive_roots entry on a disconnected drive, WHEN backup-plan runs, THEN it exits 2 naming the missing drive before opening the database or creating out/."""
+        """GIVEN an archive_roots entry on a disconnected drive,
+        WHEN backup-plan runs,
+        THEN it exits 2 naming the missing drive before opening the database or creating out/."""
         missing = "Q:\\arch2"
         self.assertNotEqual(os.path.splitdrive(os.path.abspath(self.arch1))[0] + "\\", "Q:\\")
         self.volumes = {self.arch1: "x:", missing: "y:"}
@@ -47,12 +49,16 @@ class BackupPlanTests(CliCase):
         self.assertFalse(os.path.exists(self.out_dir()))
 
     def test_config_without_archive_roots_still_runs_phase_a(self):
-        """GIVEN a config omitting archive_roots, WHEN catalogs runs, THEN Phase A still succeeds with exit 0."""
+        """GIVEN a config omitting archive_roots,
+        WHEN catalogs runs,
+        THEN Phase A still succeeds with exit 0."""
         self.write_config(self.config)
         self.assertEqual(self.run_cli("catalogs")[0], 0)
 
     def test_wrong_archive_roots_type_is_refused_for_every_subcommand(self):
-        """GIVEN archive_roots configured as a non-list or containing non-strings, WHEN any subcommand runs, THEN it exits 2 naming archive_roots."""
+        """GIVEN archive_roots configured as a non-list or containing non-strings,
+        WHEN any subcommand runs,
+        THEN it exits 2 naming archive_roots."""
         for bad in (self.arch1, [5]):
             for argv in (("catalogs",), ("inventory",), ("backup-plan",), ("verify", self.lib)):
                 with self.subTest(bad=bad, argv=argv):
@@ -62,7 +68,9 @@ class BackupPlanTests(CliCase):
                     self.assertIn("archive_roots", err)
 
     def test_bad_archive_roots_are_refused_and_create_nothing(self):
-        """GIVEN missing archive_roots, a root inside a library root, or two roots on one volume, WHEN backup-plan runs, THEN it exits 2 naming archive_roots without creating output or archive folders."""
+        """GIVEN missing archive_roots, a root inside a library root, or two roots on one volume,
+        WHEN backup-plan runs,
+        THEN it exits 2 naming archive_roots without creating output or archive folders."""
         cases = {
             "missing key": self.config,
             "inside a library root": {**self.config, "archive_roots": [os.path.join(self.lib, "a")]},
@@ -78,7 +86,9 @@ class BackupPlanTests(CliCase):
                 self.assertFalse(os.path.exists(self.arch1))
 
     def test_archive_root_inside_the_tool_folder_is_refused_by_the_own_folder_check(self):
-        """GIVEN an archive root inside an external tool base folder, WHEN backup-plan runs, THEN the own-folder check exits 2 naming archive_roots and writes nothing."""
+        """GIVEN an archive root inside an external tool base folder,
+        WHEN backup-plan runs,
+        THEN the own-folder check exits 2 naming archive_roots and writes nothing."""
         # a base folder outside every library root: only the own-folder check can refuse
         self.base = os.path.join(self.top, "tool-elsewhere")
         self.write_config({**self.config, "archive_roots": [os.path.join(self.base, "a")]})
@@ -88,7 +98,9 @@ class BackupPlanTests(CliCase):
         self.assertFalse(os.path.exists(self.out_dir()))
 
     def test_injected_stat_attrs_of_and_free_bytes_reach_the_planner(self):
-        """GIVEN injected stat, attrs_of, and free_bytes seams, WHEN backup-plan runs, THEN the manifest marks placeholders as skip_placeholder and backup-summary.md reports the free-space shortfall."""
+        """GIVEN injected stat, attrs_of, and free_bytes seams,
+        WHEN backup-plan runs,
+        THEN the manifest marks placeholders as skip_placeholder and backup-summary.md reports the free-space shortfall."""
         for step in ("catalogs", "inventory"):
             self.assertEqual(self.run_cli(step)[0], 0)
 
@@ -111,7 +123,9 @@ class BackupPlanTests(CliCase):
         self.assertIn("- NOT ENOUGH FREE SPACE: needs 4 more bytes", summary)
 
     def test_plan_writes_numbered_manifests_and_summary_only_in_out(self):
-        """GIVEN an inventoried library and two archive roots, WHEN backup-plan runs, THEN numbered manifests and backup-summary.md are written only in out/ while library and archive roots remain untouched."""
+        """GIVEN an inventoried library and two archive roots,
+        WHEN backup-plan runs,
+        THEN numbered manifests and backup-summary.md are written only in out/ while library and archive roots remain untouched."""
         for step in ("catalogs", "inventory"):
             self.assertEqual(self.run_cli(step)[0], 0)
         before = self.listing(self.lib)
@@ -136,7 +150,9 @@ class BackupPlanTests(CliCase):
             return handle.read()
 
     def test_summary_tallies_unselected_folders_by_count_then_extension(self):
-        """GIVEN folders without photos or videos, WHEN backup-plan runs, THEN backup-summary.md tallies unselected folders and extensions sorted by count then name."""
+        """GIVEN folders without photos or videos,
+        WHEN backup-plan runs,
+        THEN backup-summary.md tallies unselected folders and extensions sorted by count then name."""
         synth.make_tree(self.lib, {
             "notes/a.txt": b"a", "notes/b.txt": b"b", "notes/c.xmp": b"c",
             "more/d.zip": b"d", "more/noext": b"e"})
@@ -150,7 +166,9 @@ class BackupPlanTests(CliCase):
                          ["  - txt: 2", "  - (none): 1", "  - xmp: 1", "  - zip: 1"])
 
     def test_exclude_from_the_configuration_keeps_a_folder_out_of_the_walk(self):
-        """GIVEN a folder listed in config exclude, WHEN backup-plan runs, THEN files inside the excluded folder are omitted from the manifest."""
+        """GIVEN a folder listed in config exclude,
+        WHEN backup-plan runs,
+        THEN files inside the excluded folder are omitted from the manifest."""
         synth.make_tree(self.lib, {"skipped/IMG_0003.JPG": b"j", "kept/IMG_0004.JPG": b"k"})
         self.write_config({**self.config, "archive_roots": [self.arch1, self.arch2],
                            "exclude": [os.path.join(self.lib, "skipped")]})
@@ -162,7 +180,9 @@ class BackupPlanTests(CliCase):
         self.assertEqual(names, ["IMG_0001.ARW", "IMG_0002.ARW", "IMG_0004.JPG"])
 
     def test_a_folder_that_cannot_be_listed_opens_the_summary_and_the_plan_still_exits_zero(self):
-        """GIVEN a folder raising PermissionError during backup-plan, WHEN backup-plan runs, THEN it exits 0 and lists the unreadable folder at the top of backup-summary.md."""
+        """GIVEN a folder raising PermissionError during backup-plan,
+        WHEN backup-plan runs,
+        THEN it exits 0 and lists the unreadable folder at the top of backup-summary.md."""
         for step in ("catalogs", "inventory"):
             self.assertEqual(self.run_cli(step)[0], 0)
         bad = os.path.join(self.lib, "shoot-a")
@@ -184,7 +204,9 @@ class BackupPlanTests(CliCase):
         self.assertEqual(len(self.stdout.splitlines()), 2)
 
     def test_a_second_plan_and_apply_changes_nothing_in_the_archive_root(self):
-        """GIVEN an already-applied backup archive, WHEN backup-plan and backup-run --apply run a second time, THEN all files verify unchanged with no .lrclean-part leftovers."""
+        """GIVEN an already-applied backup archive,
+        WHEN backup-plan and backup-run --apply run a second time,
+        THEN all files verify unchanged with no .lrclean-part leftovers."""
         for step in ("catalogs", "inventory"):
             self.assertEqual(self.run_cli(step)[0], 0)
         manifest = os.path.join(self.out_dir(), "backup-manifest-1.csv")
@@ -214,7 +236,9 @@ class BackupPlanTests(CliCase):
         return sorted(found)
 
     def test_plan_without_a_files_scan_exits_four(self):
-        """GIVEN no prior files scan, WHEN backup-plan runs, THEN it exits 4 naming files scan and writes no output."""
+        """GIVEN no prior files scan,
+        WHEN backup-plan runs,
+        THEN it exits 4 naming files scan and writes no output."""
         code, err = self.plan()
         self.assertEqual(code, 4)
         self.assertIn("files scan", err)
@@ -251,7 +275,9 @@ class BackupCase(CliCase):
 
 class BackupRunTests(BackupCase):
     def test_bad_archive_roots_are_refused_and_create_nothing(self):
-        """GIVEN missing, overlapping, or same-volume archive_roots, WHEN backup-run or backup-verify runs, THEN each exits 2 naming archive_roots and leaves the tree unchanged."""
+        """GIVEN missing, overlapping, or same-volume archive_roots,
+        WHEN backup-run or backup-verify runs,
+        THEN each exits 2 naming archive_roots and leaves the tree unchanged."""
         cases = {
             "missing key": self.config,
             "inside a library root": {**self.config, "archive_roots": [os.path.join(self.lib, "a")]},
@@ -276,7 +302,9 @@ class BackupRunTests(BackupCase):
                 self.assertEqual(self.tree(), before)
 
     def test_dry_run_creates_nothing_and_opens_no_database(self):
-        """GIVEN a valid copy manifest, WHEN backup-run runs without --apply, THEN it exits 0 printing planned copy actions without modifying files or opening the database."""
+        """GIVEN a valid copy manifest,
+        WHEN backup-run runs without --apply,
+        THEN it exits 0 printing planned copy actions without modifying files or opening the database."""
         before = self.tree()
         code, err = self.go("backup-run", self.manifest)
         self.assertEqual((code, err), (0, ""))
@@ -286,7 +314,9 @@ class BackupRunTests(BackupCase):
         self.assertIn(" copy ", self.stdout)
 
     def test_a_manifest_for_the_second_archive_root_reads_its_space_and_writes_its_journal(self):
-        """GIVEN a manifest targeting the second archive root while the first has zero free space, WHEN dry-run and --apply run, THEN only the second root's free space is checked and its backup-2-* journal is written."""
+        """GIVEN a manifest targeting the second archive root while the first has zero free space,
+        WHEN dry-run and --apply run,
+        THEN only the second root's free space is checked and its backup-2-* journal is written."""
         self.write_manifest(["IMG_0001.ARW", "IMG_0002.ARW"], dest_root=self.arch2)
         synth.make_tree(self.arch2, {"shoot-a/IMG_0001.ARW": b"a" * 100})
         dest_exists = os.path.join(self.arch2, "shoot-a", "IMG_0001.ARW")
@@ -316,7 +346,9 @@ class BackupRunTests(BackupCase):
         self.assertEqual(set(reads), {self.arch2})
 
     def test_apply_copies_a_clean_tree_with_exit_zero_and_a_tally(self):
-        """GIVEN a valid copy manifest, WHEN backup-run --apply executes, THEN files are copied identically, stdout reports verified=2, a journal is written, and no sqlite file is created."""
+        """GIVEN a valid copy manifest,
+        WHEN backup-run --apply executes,
+        THEN files are copied identically, stdout reports verified=2, a journal is written, and no sqlite file is created."""
         code, err = self.go("backup-run", self.manifest, "--apply")
         self.assertEqual((code, err), (0, ""))
         with open(os.path.join(self.arch1, "shoot-a", "IMG_0002.ARW"), "rb") as handle:
@@ -326,14 +358,18 @@ class BackupRunTests(BackupCase):
         self.assertFalse(os.path.exists(self.sqlite))
 
     def test_apply_with_a_conflicting_destination_exits_six(self):
-        """GIVEN a destination file differing from the manifest source, WHEN backup-run --apply runs, THEN it exits 6 and reports conflict=1."""
+        """GIVEN a destination file differing from the manifest source,
+        WHEN backup-run --apply runs,
+        THEN it exits 6 and reports conflict=1."""
         synth.make_tree(self.arch1, {"shoot-a/IMG_0001.ARW": b"other"})
         code, _ = self.go("backup-run", self.manifest, "--apply")
         self.assertEqual(code, 6)
         self.assertIn("conflict=1", self.stdout)
 
     def test_a_refused_manifest_exits_two_and_creates_no_journal_folder(self):
-        """GIVEN a manifest with an outside destination, malformed CSV, short row, or missing path, WHEN backup-run --apply runs, THEN it exits 2 and creates no journal or outside folder."""
+        """GIVEN a manifest with an outside destination, malformed CSV, short row, or missing path,
+        WHEN backup-run --apply runs,
+        THEN it exits 2 and creates no journal or outside folder."""
         outside = os.path.join(self.top, "elsewhere")
         with self.subTest("dest outside every archive root"):
             self.write_manifest(["IMG_0001.ARW"], dest_root=outside)
@@ -357,7 +393,9 @@ class BackupRunTests(BackupCase):
         self.assertFalse(os.path.exists(outside))
 
     def test_a_part_file_destination_is_refused_by_both_modes_before_any_write(self):
-        """GIVEN a manifest row whose destination ends with .lrclean-part, WHEN backup-run runs in dry-run or --apply mode, THEN it exits 2 naming destination and source before any write."""
+        """GIVEN a manifest row whose destination ends with .lrclean-part,
+        WHEN backup-run runs in dry-run or --apply mode,
+        THEN it exits 2 naming destination and source before any write."""
         dest = os.path.join(self.arch1, "shoot-a", "IMG_0001.ARW")
         rows = []
         for name, target in (("IMG_0002.ARW", dest + backup.PART_SUFFIX), ("IMG_0001.ARW", dest)):
@@ -378,7 +416,9 @@ class BackupRunTests(BackupCase):
                 self.assertFalse(os.path.exists(self.journal_dir))
 
     def test_stall_seconds_must_be_a_finite_number_above_zero(self):
-        """GIVEN invalid or valid --stall-seconds values, WHEN cli.main parses backup-run, THEN non-positive or non-finite values exit 2 before reading files while 0.05 runs cleanly."""
+        """GIVEN invalid or valid --stall-seconds values,
+        WHEN cli.main parses backup-run,
+        THEN non-positive or non-finite values exit 2 before reading files while 0.05 runs cleanly."""
         for value in ("nan", "inf", "0", "-1"):
             with self.subTest(value=value):
                 before = self.tree()
@@ -397,7 +437,9 @@ class BackupRunTests(BackupCase):
             self.assertEqual(aborted, [])
 
     def test_a_manifest_bigger_than_the_free_space_exits_two_and_creates_nothing(self):
-        """GIVEN free space smaller than the manifest's required bytes, WHEN backup-run runs in dry-run or --apply mode, THEN it exits 2 and creates no journal or archive directory."""
+        """GIVEN free space smaller than the manifest's required bytes,
+        WHEN backup-run runs in dry-run or --apply mode,
+        THEN it exits 2 and creates no journal or archive directory."""
         for extra in ((), ("--apply",)):
             with self.subTest(extra=extra):
                 before = self.tree()
@@ -409,7 +451,9 @@ class BackupRunTests(BackupCase):
                 self.assertEqual(self.tree(), before)
 
     def test_a_source_that_became_a_placeholder_is_changed_and_never_opened(self):
-        """GIVEN a source file that became an online-only placeholder after planning, WHEN backup-run runs in dry-run or --apply mode, THEN it reports changed and never opens the placeholder (Rule 7)."""
+        """GIVEN a source file that became an online-only placeholder after planning,
+        WHEN backup-run runs in dry-run or --apply mode,
+        THEN it reports changed and never opens the placeholder (Rule 7)."""
         opened = []
 
         def opener(path):
@@ -433,7 +477,9 @@ class BackupRunTests(BackupCase):
             self.assertFalse([p for p in opened if p.endswith("IMG_0002.ARW")])
 
     def test_a_file_that_appears_before_the_rename_is_never_overwritten(self):
-        """GIVEN a destination file appearing concurrently before the part rename on Windows, WHEN backup-run --apply runs, THEN it exits 6 with failed and preserves the existing file."""
+        """GIVEN a destination file appearing concurrently before the part rename on Windows,
+        WHEN backup-run --apply runs,
+        THEN it exits 6 with failed and preserves the existing file."""
         if os.name != "nt":
             self.skipTest("only the Windows rename refuses to replace a file")
         dest = os.path.join(self.arch1, "shoot-a", "IMG_0001.ARW")
@@ -451,7 +497,9 @@ class BackupRunTests(BackupCase):
             self.assertEqual(handle.read(), b"other")
 
     def test_stall_seconds_reaches_the_watchdog(self):
-        """GIVEN an opener blocking beyond --stall-seconds 0.05 with monotonic clock, WHEN backup-run --apply runs, THEN the watchdog triggers abort code 5 and exits 5."""
+        """GIVEN an opener blocking beyond --stall-seconds 0.05 with monotonic clock,
+        WHEN backup-run --apply runs,
+        THEN the watchdog triggers abort code 5 and exits 5."""
         release = threading.Event()
         known = set(threading.enumerate())
 
@@ -474,7 +522,9 @@ class BackupRunTests(BackupCase):
         self.assertIn("stalled", err)
 
     def test_a_stall_in_a_backup_run_test_is_recorded_and_the_test_run_goes_on(self):
-        """GIVEN a blocked opener and a clock seam jumping past the default stall limit, WHEN backup-run --apply runs, THEN the abort seam records code 5 and the process continues cleanly."""
+        """GIVEN a blocked opener and a clock seam jumping past the default stall limit,
+        WHEN backup-run --apply runs,
+        THEN the abort seam records code 5 and the process continues cleanly."""
         held, release = threading.Event(), threading.Event()
         known = set(threading.enumerate())
 
@@ -497,7 +547,9 @@ class BackupRunTests(BackupCase):
         self.assertIn("stalled", err)
 
     def test_a_child_process_that_stalls_exits_five_and_journals_it(self):
-        """GIVEN a child process whose opener stalls indefinitely with --stall-seconds 0.5, WHEN backup-run --apply runs, THEN the process exits 5 and records a stalled journal event."""
+        """GIVEN a child process whose opener stalls indefinitely with --stall-seconds 0.5,
+        WHEN backup-run --apply runs,
+        THEN the process exits 5 and records a stalled journal event."""
         script = os.path.join(self.top, "child.py")
         root = os.path.dirname(os.path.dirname(os.path.abspath(cli.__file__)))
         with open(script, "w", encoding="utf-8", newline="\n") as handle:
@@ -535,7 +587,9 @@ class BackupVerifyTests(BackupCase):
         self.verified = os.path.join(self.out_dir(), "backup-verified-1.csv")
 
     def test_identical_copies_exit_zero_and_write_the_verified_list(self):
-        """GIVEN archive copies matching their sources, WHEN backup-verify runs, THEN it exits 0, writes backup-verified-1.csv with identical states, and opens no database or journal."""
+        """GIVEN archive copies matching their sources,
+        WHEN backup-verify runs,
+        THEN it exits 0, writes backup-verified-1.csv with identical states, and opens no database or journal."""
         code, err = self.go("backup-verify", self.manifest)
         self.assertEqual((code, err), (0, ""))
         with open(self.verified, encoding="utf-8-sig", newline="") as handle:
@@ -544,7 +598,9 @@ class BackupVerifyTests(BackupCase):
         self.assertFalse(os.path.exists(self.journal_dir))
 
     def test_a_changed_destination_byte_exits_six(self):
-        """GIVEN a destination file with one altered byte, WHEN backup-verify runs, THEN it exits 6 and writes backup-verified-1.csv."""
+        """GIVEN a destination file with one altered byte,
+        WHEN backup-verify runs,
+        THEN it exits 6 and writes backup-verified-1.csv."""
         with open(os.path.join(self.arch1, "shoot-a", "IMG_0001.ARW"), "r+b") as handle:
             handle.write(b"X")
         code, _ = self.go("backup-verify", self.manifest)
@@ -552,7 +608,9 @@ class BackupVerifyTests(BackupCase):
         self.assertTrue(os.path.exists(self.verified))
 
     def test_a_destination_that_cannot_be_read_exits_six(self):
-        """GIVEN an unreadable destination file raising OSError, WHEN backup-verify runs, THEN it exits 6."""
+        """GIVEN an unreadable destination file raising OSError,
+        WHEN backup-verify runs,
+        THEN it exits 6."""
         dest = os.path.join(self.arch1, "shoot-a", "IMG_0001.ARW")
 
         def opener(path):
@@ -564,7 +622,9 @@ class BackupVerifyTests(BackupCase):
         self.assertEqual(code, 6)
 
     def test_a_manifest_outside_every_archive_root_exits_two(self):
-        """GIVEN a manifest whose destination lies outside every archive root, WHEN backup-verify runs, THEN it exits 2 and writes no verification CSV."""
+        """GIVEN a manifest whose destination lies outside every archive root,
+        WHEN backup-verify runs,
+        THEN it exits 2 and writes no verification CSV."""
         self.write_manifest(["IMG_0001.ARW"], dest_root=os.path.join(self.top, "elsewhere"))
         code, err = self.go("backup-verify", self.manifest)
         self.assertEqual(code, 2)
@@ -572,7 +632,9 @@ class BackupVerifyTests(BackupCase):
         self.assertFalse(os.path.exists(self.verified))
 
     def test_a_report_path_that_is_a_manifest_source_or_dest_is_refused_and_nothing_is_written(self):
-        """GIVEN a manifest whose source or destination collides with backup-verified-1.csv, WHEN backup-verify runs, THEN it exits 2 naming the report path without reading files or overwriting it."""
+        """GIVEN a manifest whose source or destination collides with backup-verified-1.csv,
+        WHEN backup-verify runs,
+        THEN it exits 2 naming the report path without reading files or overwriting it."""
         # A second tool folder inside the selected folder `shoot-a`, as the outside read built it.
         second = os.path.join(self.lib, "shoot-a")
         report = os.path.join(second, "out", "backup-verified-1.csv")

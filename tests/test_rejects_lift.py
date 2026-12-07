@@ -93,19 +93,25 @@ class Scene:
 
 class LiftTest(unittest.TestCase):
     def test_all_conditions_holding_lift_the_develop_hold_and_name_the_twin_and_the_work(self):
-        """GIVEN a developed reject and twin satisfying all Rule 26a conditions WHEN decide runs THEN the develop hold is lifted to on_list naming twin and settings (Rule 26a / Rule 28)."""
+        """GIVEN a developed reject and twin satisfying all Rule 26a conditions
+        WHEN decide runs
+        THEN the develop hold is lifted to on_list naming twin and settings (Rule 26a / Rule 28)."""
         got = Scene().decide()[P]
         self.assertEqual((got.verdict, got.twin, got.twin_settings, got.developed_in),
                          (ON_LIST, T_ORIG, S, [(LIVE, "live", "develop")]))
 
     def test_the_default_hashes_lift_nothing_rule_26_unchanged(self):
-        """GIVEN a developed reject and EMPTY hashes WHEN decide runs THEN Rule 26 holds unchanged with kept_for_work and empty twin fields (Rule 26 / Rule 26a)."""
+        """GIVEN a developed reject and EMPTY hashes
+        WHEN decide runs
+        THEN Rule 26 holds unchanged with kept_for_work and empty twin fields (Rule 26 / Rule 26a)."""
         scene = Scene()
         got = scene.decide(hashes=EMPTY)[P]
         self.assertEqual((got.verdict, got.twin, got.twin_settings), (KEPT_FOR_WORK, "", ""))
 
     def test_a_lifted_reject_held_by_another_verdict_keeps_its_twin_columns(self):
-        """GIVEN a reject whose develop hold lifts under Rule 26a while another verdict holds it WHEN decide runs THEN the other verdict wins and twin columns stay set (Rule 26a / Rule 30)."""
+        """GIVEN a reject whose develop hold lifts under Rule 26a while another verdict holds it
+        WHEN decide runs
+        THEN the other verdict wins and twin columns stay set (Rule 26a / Rule 30)."""
         def coverage(scene):
             scene.kw["complete"] = False
 
@@ -132,7 +138,9 @@ class LiftTest(unittest.TestCase):
                                  (verdict, T_ORIG, S, [(LIVE, "live", "develop")]))
 
     def test_a_missing_reject_has_no_counted_hash_so_its_develop_work_still_keeps_it(self):
-        """GIVEN a developed reject missing from disk WHEN decide runs THEN it has no counted hash so kept_for_work wins without lifting (Rule 26a condition 1 / Rule 30)."""
+        """GIVEN a developed reject missing from disk
+        WHEN decide runs
+        THEN it has no counted hash so kept_for_work wins without lifting (Rule 26a condition 1 / Rule 30)."""
         scene = Scene()
         del scene.world.files[paths.norm(P)]
         got = scene.decide()[P]
@@ -165,7 +173,9 @@ class ConditionTest(unittest.TestCase):
                 self.assertEqual((got.verdict, got.twin, got.twin_settings), (verdict, "", ""))
 
     def test_condition_2_the_twin_stays_each_fact_failing_alone(self):
-        """GIVEN a scene where each requirement of Rule 26a condition 2 fails alone WHEN decide runs THEN kept_for_work holds the reject with empty twin fields (Rule 26a condition 2)."""
+        """GIVEN a scene where each requirement of Rule 26a condition 2 fails alone
+        WHEN decide runs
+        THEN kept_for_work holds the reject with empty twin fields (Rule 26a condition 2)."""
         placeholder = lambda path, st: PLACEHOLDER_ATTR if "shoot-b" in path.lower() else 0
 
         def attrs_of(scene):
@@ -198,13 +208,17 @@ class ConditionTest(unittest.TestCase):
         })
 
     def test_a_twin_with_one_matching_live_image_among_others_stays(self):
-        """GIVEN a twin with several live images where one has developed=1 and matching settings WHEN decide runs THEN condition 2 holds and the twin is named (Rule 26a condition 2)."""
+        """GIVEN a twin with several live images where one has developed=1 and matching settings
+        WHEN decide runs
+        THEN condition 2 holds and the twin is named (Rule 26a condition 2)."""
         scene = Scene()
         images(scene.live, t=((1, U), (0, U), (1, S)))
         self.assertEqual(scene.decide()[P].twin, T_ORIG)
 
     def test_condition_3_a_shoot_catalog_that_records_the_reject_holds_it(self):
-        """GIVEN a shoot catalog recording the reject as a photo, sidecar, or relative form WHEN decide runs THEN Rule 26a condition 3 prevents lifting (Rule 26a condition 3)."""
+        """GIVEN a shoot catalog recording the reject as a photo, sidecar, or relative form
+        WHEN decide runs
+        THEN Rule 26a condition 3 prevents lifting (Rule 26a condition 3)."""
         both = dict(picks={T: [0], P: [-1]}, developed={T: [0], P: [0]})
         self.check({
             "records and rejects it as a photo": (_shoot(**both), KEPT_FOR_WORK),
@@ -214,7 +228,9 @@ class ConditionTest(unittest.TestCase):
         })
 
     def test_condition_3_other_roles_and_unread_catalogs_do_not_hold(self):
-        """GIVEN the reject recorded in an old_state, excluded, or unreadable catalog WHEN decide runs THEN condition 3 still holds and the twin lifts it (Rule 26a condition 3)."""
+        """GIVEN the reject recorded in an old_state, excluded, or unreadable catalog
+        WHEN decide runs
+        THEN condition 3 still holds and the twin lifts it (Rule 26a condition 3)."""
         for name, over in {"old state": {"role": "old_state"}, "excluded": {"excluded": True},
                            "unreadable": {"status": "unreadable"}}.items():
             with self.subTest(name):
@@ -223,11 +239,15 @@ class ConditionTest(unittest.TestCase):
                 self.assertEqual(scene.decide()[P].twin, T_ORIG)
 
     def test_condition_4_a_pick_in_an_old_state_keeps_the_reject(self):
-        """GIVEN an old_state catalog holding pick=1 on the reject WHEN decide runs THEN Rule 26a condition 4 leaves it kept_for_work (Rule 26a condition 4 / Rule 26)."""
+        """GIVEN an old_state catalog holding pick=1 on the reject
+        WHEN decide runs
+        THEN Rule 26a condition 4 leaves it kept_for_work (Rule 26a condition 4 / Rule 26)."""
         self.check({"pick 1 in an old state": (_extra(old_state(P, 0, None, pick=1)), KEPT_FOR_WORK)})
 
     def test_condition_5_the_settings_of_every_image_of_the_reject_must_match_one_digest(self):
-        """GIVEN any reject image (including virtual copy, old_state, or second live catalog) with differing, empty, or unreadable settings WHEN decide runs THEN kept_for_work holds it (Rule 26a condition 5)."""
+        """GIVEN any reject image (including virtual copy, old_state, or second live catalog) with differing, empty, or unreadable settings
+        WHEN decide runs
+        THEN kept_for_work holds it (Rule 26a condition 5)."""
         two = ((1, S), (1, U))
         self.check({
             "other settings on the reject": (_images(p=((1, U),)), KEPT_FOR_WORK),
@@ -248,7 +268,9 @@ class ConditionTest(unittest.TestCase):
         })
 
     def test_condition_5_an_image_developed_0_is_not_counted_and_the_same_settings_everywhere_lift(self):
-        """GIVEN an extra reject image with developed=0 or an old_state image with matching settings WHEN decide runs THEN Rule 26a condition 5 lifts the reject to on_list (Rule 26a condition 5)."""
+        """GIVEN an extra reject image with developed=0 or an old_state image with matching settings
+        WHEN decide runs
+        THEN Rule 26a condition 5 lifts the reject to on_list (Rule 26a condition 5)."""
         cases = {"another image developed 0 with other settings": lambda s: images(s.live, p=((1, S), (0, U))),
                  "another image developed 0 with empty settings, first": lambda s: images(s.live, p=((0, None), (1, S))),
                  "an old state with the same settings": lambda s: s.extra.append(old_state(P, 1, S))}
@@ -262,7 +284,9 @@ class ConditionTest(unittest.TestCase):
 
 class FamilyTest(unittest.TestCase):
     def test_both_copies_rejects_the_one_a_shoot_catalog_records_stays_and_the_other_goes(self):
-        """GIVEN two identical developed rejects where a shoot catalog records and rejects only T WHEN decide runs THEN P lifts to on_list naming T and T stays kept_for_work (Rule 26a conditions 2-3)."""
+        """GIVEN two identical developed rejects where a shoot catalog records and rejects only T
+        WHEN decide runs
+        THEN P lifts to on_list naming T and T stays kept_for_work (Rule 26a conditions 2-3)."""
         scene = Scene()
         scene.world.clean(T)
         scene.live.update(picks={P: [-1], T: [-1]})
@@ -272,7 +296,9 @@ class FamilyTest(unittest.TestCase):
         self.assertEqual((got[T].verdict, got[T].twin), (KEPT_FOR_WORK, ""))
 
     def test_the_first_candidate_by_path_that_passes_condition_2_is_the_twin(self):
-        """GIVEN two candidate twins where the earlier path either fails or passes condition 2 WHEN decide runs THEN the first passing twin in path order is chosen (Rule 26a)."""
+        """GIVEN two candidate twins where the earlier path either fails or passes condition 2
+        WHEN decide runs
+        THEN the first passing twin in path order is chosen (Rule 26a)."""
         for name, shoot_records_t0, want in (("the earlier one fails", False, T_ORIG), ("both pass", True, T0_ORIG)):
             with self.subTest(name):
                 scene = Scene()
@@ -284,7 +310,9 @@ class FamilyTest(unittest.TestCase):
                 self.assertEqual(scene.decide()[P].twin, want)
 
     def test_a_twin_that_is_an_existing_sidecar_of_another_lifted_reject_holds_that_row_rule_29(self):
-        """GIVEN a lifted reject whose twin is also an existing sidecar of another lifted reject WHEN decide runs THEN the twin stays off the list and holds that other reject kept (Rule 26a / Rule 29)."""
+        """GIVEN a lifted reject whose twin is also an existing sidecar of another lifted reject
+        WHEN decide runs
+        THEN the twin stays off the list and holds that other reject kept (Rule 26a / Rule 29)."""
         y, z = "d:/lib/shoot-b/img_0001.dng", "d:/lib/shoot-c/img_0001.dng"
         scene = Scene()
         for path in (y, T):
@@ -299,7 +327,9 @@ class FamilyTest(unittest.TestCase):
         self.assertNotIn(T, got)
 
     def test_a_sidecars_own_develop_work_still_holds_the_lifted_row(self):
-        """GIVEN a lifted reject whose sidecar has develop work in an old_state catalog WHEN decide runs THEN the reject keeps its twin column but is held kept_for_work by the sidecar (Rule 26a / Rule 29)."""
+        """GIVEN a lifted reject whose sidecar has develop work in an old_state catalog
+        WHEN decide runs
+        THEN the reject keeps its twin column but is held kept_for_work by the sidecar (Rule 26a / Rule 29)."""
         scene = Scene()
         scene.world.clean(SIDE)
         scene.live["sidecars"] = [SIDE]
@@ -328,19 +358,25 @@ class StoredImagesTest(unittest.TestCase):
         return scene.decide(views)[P]
 
     def test_a_stored_path_with_two_settings_keeps_the_reject_whichever_comes_first(self):
-        """GIVEN stored SQLite image rows for the reject with two distinct settings in either order WHEN latest_views and decide run THEN kept_for_work holds it (Rule 26a condition 5)."""
+        """GIVEN stored SQLite image rows for the reject with two distinct settings in either order
+        WHEN latest_views and decide run
+        THEN kept_for_work holds it (Rule 26a condition 5)."""
         for name, rows in {"S first": [(1, S), (1, U)], "U first": [(1, U), (1, S)]}.items():
             with self.subTest(name):
                 got = self.decide(rows)
                 self.assertEqual((got.verdict, got.twin), (KEPT_FOR_WORK, ""))
 
     def test_one_digest_on_two_stored_images_lifts(self):
-        """GIVEN two stored SQLite image rows for the reject sharing digest S WHEN latest_views and decide run THEN the develop hold lifts to on_list (Rule 26a condition 5)."""
+        """GIVEN two stored SQLite image rows for the reject sharing digest S
+        WHEN latest_views and decide run
+        THEN the develop hold lifts to on_list (Rule 26a condition 5)."""
         got = self.decide([(1, S), (1, S)])
         self.assertEqual((got.verdict, got.twin, got.twin_settings), (ON_LIST, T_ORIG, S))
 
     def test_an_old_row_with_null_settings_keeps_and_the_same_digest_does_not(self):
-        """GIVEN an old_state stored SQLite row with NULL versus matching settings WHEN latest_views and decide run THEN NULL gives kept_for_work and matching S gives on_list (Rule 26a condition 5)."""
+        """GIVEN an old_state stored SQLite row with NULL versus matching settings
+        WHEN latest_views and decide run
+        THEN NULL gives kept_for_work and matching S gives on_list (Rule 26a condition 5)."""
         for name, settings, verdict in (("NULL", None, KEPT_FOR_WORK), ("the same digest", S, ON_LIST)):
             with self.subTest(name):
                 self.assertEqual(self.decide([(1, S)], [(1, settings)]).verdict, verdict)

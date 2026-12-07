@@ -38,7 +38,9 @@ class MixedInventoryTests(CliCase):
             conn.close()
 
     def test_report_refuses_a_root_last_scanned_by_an_earlier_inventory_run(self):
-        """GIVEN configured roots whose latest files scans come from different inventory runs, WHEN report runs, THEN it exits 4 naming the stale root without writing output (Rule 1)."""
+        """GIVEN configured roots whose latest files scans come from different inventory runs,
+        WHEN report runs,
+        THEN it exits 4 naming the stale root without writing output (Rule 1)."""
         refused = {
             "the last root is old": ((self.lib, self.lib2), self.backup),
             "only the middle root is old": ((self.lib, self.backup), self.lib2),
@@ -57,7 +59,9 @@ class MixedInventoryTests(CliCase):
                 self.assertFalse(os.path.exists(self.out_dir()))
 
     def test_report_refuses_an_old_root_after_a_root_never_scanned(self):
-        """GIVEN an unscanned backup root ordered ahead of a stale scanned backup root, WHEN report runs, THEN it exits 4 naming the old root without writing output (Rule 1)."""
+        """GIVEN an unscanned backup root ordered ahead of a stale scanned backup root,
+        WHEN report runs,
+        THEN it exits 4 naming the old root without writing output (Rule 1)."""
         never = os.path.join(self.top, "backup2")
         self.fresh_inventory()
         self.write_config({**self.config, "library_roots": [self.lib],
@@ -70,7 +74,9 @@ class MixedInventoryTests(CliCase):
         self.assertFalse(os.path.exists(self.out_dir()))
 
     def test_report_lists_every_latest_catalogs_scan_and_only_the_files_scans_of_configured_roots(self):
-        """GIVEN extra historical files and catalogs scans for unconfigured roots, WHEN report runs, THEN summary.md lists every latest catalogs scan and only configured files scans (Rule 1)."""
+        """GIVEN extra historical files and catalogs scans for unconfigured roots,
+        WHEN report runs,
+        THEN summary.md lists every latest catalogs scan and only configured files scans (Rule 1)."""
         other = os.path.join(self.top, "other")
         self.assertNotIn(other, (self.cats, self.lib, self.lib2, self.backup))
         self.fresh_inventory()
@@ -102,7 +108,9 @@ class MixedInventoryTests(CliCase):
         self.assertNotIn(f"files scan {files_id} of {other}", text)
 
     def test_report_refuses_unmatched_role_entry_with_exit_four(self):
-        """GIVEN an old_states entry matching no catalog in the latest scan, WHEN report runs, THEN it exits 4 naming old_states and the path without writing output."""
+        """GIVEN an old_states entry matching no catalog in the latest scan,
+        WHEN report runs,
+        THEN it exits 4 naming old_states and the path without writing output."""
         self.fresh_inventory()
         bad = os.path.join(self.cats, "shoot-x.lrcat")
         self.assertNotEqual(paths.norm(bad), paths.norm(self.catalog))
@@ -116,7 +124,9 @@ class MixedInventoryTests(CliCase):
         self.assertEqual(self.rows("SELECT COUNT(*) FROM scan")[0][0], before_rows)
 
     def test_report_does_not_refuse_a_root_never_scanned_or_not_connected(self):
-        """GIVEN a backup root that was never scanned or was disconnected during inventory, WHEN report runs, THEN it succeeds with exit 0 (Rule 1)."""
+        """GIVEN a backup root that was never scanned or was disconnected during inventory,
+        WHEN report runs,
+        THEN it succeeds with exit 0 (Rule 1)."""
         with self.subTest("a backup root never scanned"):
             self.fresh_inventory()
             self.write_config({**self.config, "backup_roots": [self.backup,
@@ -129,7 +139,9 @@ class MixedInventoryTests(CliCase):
             self.assertEqual(self.run_cli("report"), (0, ""))
 
     def test_refused_report_gives_the_old_reports_time_and_changes_nothing(self):
-        """GIVEN an existing out/ report and a subsequent catalogs rescan, interrupted inventory, or missing/corrupt summary time, WHEN report refuses, THEN it exits 4 naming the stale report warning and leaves out/ unchanged (Rule 1)."""
+        """GIVEN an existing out/ report and a subsequent catalogs rescan, interrupted inventory, or missing/corrupt summary time,
+        WHEN report refuses,
+        THEN it exits 4 naming the stale report warning and leaves out/ unchanged (Rule 1)."""
         def snapshot():
             return {n: pathlib.Path(self.out_dir(), n).read_bytes() for n in os.listdir(self.out_dir())}
 
@@ -190,7 +202,9 @@ class PartialRootTests(CliCase):
         return self.unlistable(os.path.join(self.lib, "shoot-a"))
 
     def test_inventory_names_the_partial_root_and_folder_and_backup_plan_names_the_cause(self):
-        """GIVEN an unreadable folder during inventory, WHEN inventory and backup-plan run, THEN inventory prints the partial root and exclude advice and backup-plan exits 4 repeating them (Rule 1)."""
+        """GIVEN an unreadable folder during inventory,
+        WHEN inventory and backup-plan run,
+        THEN inventory prints the partial root and exclude advice and backup-plan exits 4 repeating them (Rule 1)."""
         self.assertEqual(self.run_cli("catalogs")[0], 0)
         folder = os.path.join(self.lib, "shoot-a")
         self.write_config({**self.config, "archive_roots": [os.path.join(self.top, "arch1")]})
@@ -203,7 +217,9 @@ class PartialRootTests(CliCase):
         self.assertNotIn("run inventory first", err)
 
     def test_the_exclude_advice_appears_once_when_any_root_named_has_an_unreadable_path(self):
-        """GIVEN one root with an interrupted scan and another with an unreadable path, WHEN backup-plan runs, THEN it exits 4 naming both causes and prints the exclude advice once (Rule 1)."""
+        """GIVEN one root with an interrupted scan and another with an unreadable path,
+        WHEN backup-plan runs,
+        THEN it exits 4 naming both causes and prints the exclude advice once (Rule 1)."""
         lib2 = os.path.join(self.top, "lib2")
         synth.make_tree(lib2, {"shoot-c/IMG_0010.ARW": b"c" * 100})
         self.assertNotEqual(lib2, self.lib)
@@ -228,7 +244,9 @@ class PartialRootTests(CliCase):
                 self.assertEqual(err.count(cli_common._EXCLUDE_ADVICE), 1)
 
     def test_every_partial_root_of_the_run_gets_its_own_line(self):
-        """GIVEN unreadable subfolders across multiple roots, WHEN inventory runs, THEN stdout prints one partial-root line per affected root and the exclude advice once."""
+        """GIVEN unreadable subfolders across multiple roots,
+        WHEN inventory runs,
+        THEN stdout prints one partial-root line per affected root and the exclude advice once."""
         self.assertEqual(self.run_cli("catalogs")[0], 0)
         a, b = (os.path.join(self.lib, name) for name in ("shoot-a", "shoot-b"))
         os.makedirs(b)
@@ -248,7 +266,9 @@ class PartialRootTests(CliCase):
         self.assertEqual(len(lines), 4)  # the count, the two roots, the advice once
 
     def test_a_file_that_cannot_be_read_is_cured_by_excluding_its_folder_not_the_file(self):
-        """GIVEN an unreadable file in a subfolder, WHEN inventory runs with no exclude, file exclude, or parent-folder exclude, THEN only excluding the parent folder yields a clean scan."""
+        """GIVEN an unreadable file in a subfolder,
+        WHEN inventory runs with no exclude, file exclude, or parent-folder exclude,
+        THEN only excluding the parent folder yields a clean scan."""
         folder = os.path.join(self.lib, "shoot-a")
         unreadable = os.path.join(folder, "IMG_0002.ARW")
         real = os.stat
@@ -272,7 +292,9 @@ class PartialRootTests(CliCase):
                 self.assertEqual(len(lines), 3 if partial else 1)  # a clean inventory has no advice line
 
     def test_verify_under_a_partial_root_names_it_and_advises_exclude_only_for_an_unreadable_path(self):
-        """GIVEN a partial or unfinished files scan, WHEN verify runs for a folder under that root, THEN it exits 4 and includes exclude advice only when an unreadable path caused the partial scan (Rule 1)."""
+        """GIVEN a partial or unfinished files scan,
+        WHEN verify runs for a folder under that root,
+        THEN it exits 4 and includes exclude advice only when an unreadable path caused the partial scan (Rule 1)."""
         self.assertEqual(self.run_cli("catalogs")[0], 0)
         shoot_a = os.path.join(self.lib, "shoot-a")
         for root, folder in ((self.lib, shoot_a), (self.lib, self.lib), (shoot_a, self.lib)):
@@ -304,7 +326,9 @@ class PartialRootTests(CliCase):
                 self.assertNotIn("exclude", err)
 
     def test_verify_of_a_folder_under_a_complete_root_names_no_partial_root(self):
-        """GIVEN one partial root and one complete root with an empty folder, WHEN verify runs on the empty folder, THEN it exits 4 prompting to run inventory first without naming the other partial root."""
+        """GIVEN one partial root and one complete root with an empty folder,
+        WHEN verify runs on the empty folder,
+        THEN it exits 4 prompting to run inventory first without naming the other partial root."""
         lib2 = os.path.join(self.top, "lib2")
         synth.make_tree(lib2, {"shoot-c/IMG_0010.ARW": b"c" * 100})
         empty = os.path.join(lib2, "empty")
@@ -320,7 +344,9 @@ class PartialRootTests(CliCase):
         self.assertNotIn("partial root", err)
 
     def test_a_backup_root_that_is_not_connected_is_not_reported_as_a_partial_root(self):
-        """GIVEN a disconnected backup root, WHEN inventory runs, THEN the scan is stored as not_connected and stdout reports no partial root (Rule 1)."""
+        """GIVEN a disconnected backup root,
+        WHEN inventory runs,
+        THEN the scan is stored as not_connected and stdout reports no partial root (Rule 1)."""
         shutil.rmtree(self.backup)
         self.assertEqual(self.run_cli("catalogs")[0], 0)
         self.assertEqual(self.run_cli("inventory"), (0, ""))
@@ -329,7 +355,9 @@ class PartialRootTests(CliCase):
                                    f"'{self.backup}'"), [("not_connected",)])
 
     def test_a_file_directly_in_a_root_is_not_cured_by_excluding_the_root_and_the_advice_says_so(self):
-        """GIVEN an unreadable file or root directly in a library or backup root even when excluded, WHEN inventory runs, THEN it remains partial and prints the folder-level exclude advice."""
+        """GIVEN an unreadable file or root directly in a library or backup root even when excluded,
+        WHEN inventory runs,
+        THEN it remains partial and prints the folder-level exclude advice."""
         real = os.stat
 
         def stat(path, *args, **kwargs):
@@ -357,7 +385,9 @@ class PartialRootTests(CliCase):
             os.remove(os.path.join(root, "IMG_0003.ARW"))
 
     def test_backup_plan_for_a_root_with_no_files_scan_still_says_run_inventory_first(self):
-        """GIVEN a library root with no files scan, WHEN backup-plan runs, THEN it exits 4 prompting to run inventory first (Rule 1)."""
+        """GIVEN a library root with no files scan,
+        WHEN backup-plan runs,
+        THEN it exits 4 prompting to run inventory first (Rule 1)."""
         self.write_config({**self.config, "archive_roots": [os.path.join(self.top, "arch1")]})
         code, err = self.run_cli("backup-plan", volume_of=lambda p: p)
         self.assertEqual(code, 4)
@@ -365,7 +395,9 @@ class PartialRootTests(CliCase):
 
 class VerifyFolderTests(CliCase):
     def test_any_spelling_of_the_folder_finds_the_same_files_and_an_unknown_one_exits_four(self):
-        """GIVEN relative, dot-segment, absolute, and nonexistent folder spellings, WHEN verify runs, THEN valid spellings produce identical folder-scoped output with mismatch=1 and unknown folders exit 4."""
+        """GIVEN relative, dot-segment, absolute, and nonexistent folder spellings,
+        WHEN verify runs,
+        THEN valid spellings produce identical folder-scoped output with mismatch=1 and unknown folders exit 4."""
         synth.make_tree(self.lib, {"shoot-b/IMG_0003.ARW": b"n" * 100})  # a file with no copy
         chunk = 64 * 1024  # a sample reads the first and last chunk only: only the middle differs
         synth.make_tree(self.lib, {"shoot-a/IMG_0004.ARW": b"m" * chunk + b"p" * chunk + b"m" * chunk})
@@ -393,7 +425,9 @@ class VerifyFolderTests(CliCase):
         self.assertIn(os.path.join(self.lib, "no-such-folder"), err)
 
     def test_a_folder_that_holds_no_raw_file_exits_four(self):
-        """GIVEN a prefix match, JPEG-only folder, or sidecar-only folder with no raw files, WHEN verify runs on it, THEN it exits 4 naming the folder."""
+        """GIVEN a prefix match, JPEG-only folder, or sidecar-only folder with no raw files,
+        WHEN verify runs on it,
+        THEN it exits 4 naming the folder."""
         synth.make_tree(self.lib, {"jpg-only/IMG_0005.JPG": b"j", "xmp-only/IMG_0006.xmp": b"x"})
         for step in ("catalogs", "inventory", "hash"):
             self.assertEqual(self.run_cli(step)[0], 0)

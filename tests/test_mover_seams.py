@@ -28,13 +28,17 @@ class WorldCase(unittest.TestCase):
 
 class AllowedTests(WorldCase):
     def test_rule_38_each_kind_allows_a_file_in_its_own_folder(self):
-        """GIVEN paths inside each kind's folder WHEN allowed checks them THEN Rule 38 returns True."""
+        """GIVEN paths inside each kind's folder
+        WHEN allowed checks them
+        THEN Rule 38 returns True."""
         for kind, folder in self.dirs.items():
             with self.subTest(kind):
                 self.assertTrue(mover_seams.allowed(self.folders, os.path.join(folder, "a", "f.txt"), kind))
 
     def test_rule_38_each_kind_refuses_a_path_of_another_kind(self):
-        """GIVEN a path belonging to a different kind WHEN allowed checks it THEN Rule 38 returns False."""
+        """GIVEN a path belonging to a different kind
+        WHEN allowed checks it
+        THEN Rule 38 returns False."""
         for kind in self.dirs:
             for other, folder in self.dirs.items():
                 if other != kind:
@@ -42,13 +46,17 @@ class AllowedTests(WorldCase):
                         self.assertFalse(mover_seams.allowed(self.folders, os.path.join(folder, "f"), kind))
 
     def test_rule_38_a_sibling_folder_with_a_common_prefix_is_not_under_the_folder(self):
-        """GIVEN a sibling folder sharing a name prefix WHEN allowed checks it THEN Rule 38 returns False."""
+        """GIVEN a sibling folder sharing a name prefix
+        WHEN allowed checks it
+        THEN Rule 38 returns False."""
         for kind, folder in self.dirs.items():
             with self.subTest(kind):
                 self.assertFalse(mover_seams.allowed(self.folders, folder + "-x/f", kind))
 
     def test_rule_38_the_write_folder_itself_is_allowed_but_the_photo_root_itself_is_not_and_a_climb_is_refused(self):
-        """GIVEN each folder root or a parent climb WHEN allowed checks THEN only write roots pass and climbs fail Rule 38."""
+        """GIVEN each folder root or a parent climb
+        WHEN allowed checks
+        THEN only write roots pass and climbs fail Rule 38."""
         for kind, folder in self.dirs.items():
             with self.subTest(kind=kind, case="folder"):
                 self.assertEqual(mover_seams.allowed(self.folders, folder, kind), kind != "source")
@@ -56,7 +64,9 @@ class AllowedTests(WorldCase):
                 self.assertFalse(mover_seams.allowed(self.folders, os.path.join(folder, "..", "..", "f"), kind))
 
     def test_rule_38_a_path_that_is_not_absolute_is_refused_even_if_it_resolves_inside_the_folder(self):
-        """GIVEN bare or relative paths resolving inside a folder WHEN allowed checks them THEN Rule 38 returns False."""
+        """GIVEN bare or relative paths resolving inside a folder
+        WHEN allowed checks them
+        THEN Rule 38 returns False."""
         for kind, folder in self.dirs.items():
             with self.subTest(kind=kind, case="bare"):
                 self.assertFalse(mover_seams.allowed(self.folders, "f", kind))
@@ -69,7 +79,9 @@ class AllowedTests(WorldCase):
         self.assertFalse(mover_seams.allowed(self.folders, relative, "journal"))
 
     def test_rule_38_a_name_in_another_case_or_with_forward_slashes_is_the_same_folder(self):
-        """GIVEN uppercase or forward-slash spellings WHEN allowed checks them THEN Rule 38 treats them as the same folder."""
+        """GIVEN uppercase or forward-slash spellings
+        WHEN allowed checks them
+        THEN Rule 38 treats them as the same folder."""
         for kind, folder in self.dirs.items():
             with self.subTest(kind=kind, case="upper"):
                 self.assertTrue(mover_seams.allowed(self.folders, os.path.join(folder.upper(), "f"), kind))
@@ -77,7 +89,9 @@ class AllowedTests(WorldCase):
                 self.assertTrue(mover_seams.allowed(self.folders, folder.replace("\\", "/") + "/f", kind))
 
     def test_rule_38_an_archive_root_and_a_backup_root_are_refused_for_every_kind(self):
-        """GIVEN paths under archive or backup roots WHEN allowed checks any kind THEN Rule 38 returns False."""
+        """GIVEN paths under archive or backup roots
+        WHEN allowed checks any kind
+        THEN Rule 38 returns False."""
         backup_root = os.path.join(self.world.tmp, "backup-1")
         for root in (*self.world.archive_roots, backup_root):
             for kind in self.dirs:
@@ -85,16 +99,22 @@ class AllowedTests(WorldCase):
                     self.assertFalse(mover_seams.allowed(self.folders, os.path.join(root, "f"), kind))
 
     def test_rule_38_source_refuses_a_path_outside_photo_root(self):
-        """GIVEN a path outside photo_root WHEN allowed checks source THEN Rule 38 returns False."""
+        """GIVEN a path outside photo_root
+        WHEN allowed checks source
+        THEN Rule 38 returns False."""
         outside = os.path.join(self.world.tmp, "elsewhere", "f")
         self.assertFalse(mover_seams.allowed(self.folders, outside, "source"))
 
     def test_rule_38_an_unknown_kind_is_refused(self):
-        """GIVEN an unknown kind name WHEN allowed checks a path THEN Rule 38 returns False."""
+        """GIVEN an unknown kind name
+        WHEN allowed checks a path
+        THEN Rule 38 returns False."""
         self.assertFalse(mover_seams.allowed(self.folders, os.path.join(self.dirs["out"], "f"), "other"))
 
     def test_rule_38_check_write_raises_write_refused_for_a_refused_path_only(self):
-        """GIVEN allowed and disallowed paths WHEN check_write runs THEN Rule 38 raises WriteRefused only on the bad path."""
+        """GIVEN allowed and disallowed paths
+        WHEN check_write runs
+        THEN Rule 38 raises WriteRefused only on the bad path."""
         mover_seams.check_write(self.folders, os.path.join(self.dirs["out"], "f"), "out")
         with self.assertRaises(WriteRefused):
             mover_seams.check_write(self.folders, os.path.join(self.dirs["out"], "f"), "staging")
@@ -102,31 +122,41 @@ class AllowedTests(WorldCase):
 
 class GuardTests(WorldCase):
     def test_rule_43_guard_passes_while_running_and_refuses_a_bad_path(self):
-        """GIVEN an unset stop flag WHEN guard checks good and bad paths THEN Rule 43 passes good and refuses bad."""
+        """GIVEN an unset stop flag
+        WHEN guard checks good and bad paths
+        THEN Rule 43 passes good and refuses bad."""
         mover_seams.guard(self.ctx, os.path.join(self.dirs["staging"], "f"), "staging")
         with self.assertRaises(WriteRefused):
             mover_seams.guard(self.ctx, os.path.join(self.dirs["out"], "f"), "staging")
 
     def test_rule_43_guard_raises_stopped_once_stop_is_set(self):
-        """GIVEN stop is set and valid paths WHEN guard runs THEN Rule 43 raises Stopped."""
+        """GIVEN stop is set and valid paths
+        WHEN guard runs
+        THEN Rule 43 raises Stopped."""
         self.ctx.stop.set()
         for kind, folder in self.dirs.items():
             with self.subTest(kind), self.assertRaises(Stopped):
                 mover_seams.guard(self.ctx, os.path.join(folder, "f"), kind)
 
     def test_rule_43_a_stopped_guard_still_refuses_a_bad_path_as_write_refused(self):
-        """GIVEN stop is set and a disallowed path WHEN guard runs THEN Rule 43 raises WriteRefused first."""
+        """GIVEN stop is set and a disallowed path
+        WHEN guard runs
+        THEN Rule 43 raises WriteRefused first."""
         self.ctx.stop.set()
         with self.assertRaises(WriteRefused):
             mover_seams.guard(self.ctx, os.path.join(self.dirs["out"], "f"), "staging")
 
     def test_rule_43_check_write_alone_passes_once_stop_is_set(self):
-        """GIVEN stop is set and a valid journal path WHEN check_write runs THEN Rule 43 allows it without checking stop."""
+        """GIVEN stop is set and a valid journal path
+        WHEN check_write runs
+        THEN Rule 43 allows it without checking stop."""
         self.ctx.stop.set()
         mover_seams.check_write(self.folders, os.path.join(self.dirs["journal"], "f"), "journal")
 
     def test_rule_43_new_ctx_gives_each_ctx_its_own_unset_event(self):
-        """GIVEN two mover contexts WHEN stop is set on one THEN Rule 43 leaves the other unset."""
+        """GIVEN two mover contexts
+        WHEN stop is set on one
+        THEN Rule 43 leaves the other unset."""
         other = self.world.ctx()
         self.ctx.stop.set()
         self.assertFalse(other.stop.is_set())
@@ -200,7 +230,9 @@ class WatchTests(WorldCase):
         return work
 
     def test_rule_43_a_work_that_never_ticks_is_cut_at_the_limit(self):
-        """GIVEN work that never ticks WHEN watch runs THEN Rule 43 cuts it at stall_seconds and aborts with code 5."""
+        """GIVEN work that never ticks
+        WHEN watch runs
+        THEN Rule 43 cuts it at stall_seconds and aborts with code 5."""
         self.world.ticks = 0  # the clock advances one second per call
         result = self.watch(self.late_work(), stall_seconds=3)
         self.assertEqual(result, (None, True))
@@ -208,20 +240,26 @@ class WatchTests(WorldCase):
         self.assertEqual(self.events[-1], ("abort", 5))
 
     def test_rule_43_the_stop_flag_is_set_before_the_stalled_line_and_the_line_before_abort(self):
-        """GIVEN stalled work WHEN watch intervenes THEN Rule 43 sets stop before logging stalled and logs before abort."""
+        """GIVEN stalled work
+        WHEN watch intervenes
+        THEN Rule 43 sets stop before logging stalled and logs before abort."""
         self.watch(self.late_work())
         self.assertEqual(self.events, [("stalled", True, ["seconds"]), ("abort", 5)])
         self.assertTrue(self.after.wait(WAIT))
 
     def test_rule_43_a_work_that_ticks_then_stops_is_cut(self):
-        """GIVEN work that ticks several times then stalls WHEN watch runs THEN Rule 43 aborts it as stalled."""
+        """GIVEN work that ticks several times then stalls
+        WHEN watch runs
+        THEN Rule 43 aborts it as stalled."""
         result = self.watch(self.late_work(ticks=4))
         self.assertEqual(result, (None, True))
         self.assertEqual([event[0] for event in self.events], ["stalled", "abort"])
         self.assertTrue(self.after.wait(WAIT))
 
     def test_rule_43_a_work_that_ticks_to_the_end_finishes(self):
-        """GIVEN work ticking within stall_seconds between ticks WHEN watch runs THEN Rule 43 lets it finish."""
+        """GIVEN work ticking within stall_seconds between ticks
+        WHEN watch runs
+        THEN Rule 43 lets it finish."""
         self.scripted_clock()
 
         def work(tick):
@@ -236,7 +274,9 @@ class WatchTests(WorldCase):
         self.assertGreaterEqual(len(self.reads), 12)
 
     def test_rule_43_the_stalled_line_carries_the_seconds_since_the_last_tick(self):
-        """GIVEN work stalled for 7 seconds WHEN watch logs stalled THEN Rule 43 records seconds=7.0."""
+        """GIVEN work stalled for 7 seconds
+        WHEN watch logs stalled
+        THEN Rule 43 records seconds=7.0."""
         self.scripted_clock()
 
         def work(tick):
@@ -249,7 +289,9 @@ class WatchTests(WorldCase):
         self.assertEqual(self.fields, [{"seconds": 7.0}])
 
     def test_rule_43_a_gap_of_exactly_the_limit_is_not_a_stall_as_in_the_backup(self):
-        """GIVEN a tick gap equal to stall_seconds WHEN watch polls THEN Rule 43 does not treat it as stalled."""
+        """GIVEN a tick gap equal to stall_seconds
+        WHEN watch polls
+        THEN Rule 43 does not treat it as stalled."""
         self.scripted_clock()
 
         def work(tick):
@@ -261,7 +303,9 @@ class WatchTests(WorldCase):
         self.assertEqual(self.events, [])
 
     def test_rule_43_a_tick_landing_after_the_first_look_at_the_clock_cancels_the_stall(self):
-        """GIVEN a tick landing before the watcher's second clock read WHEN watch polls THEN Rule 43 cancels the stall."""
+        """GIVEN a tick landing before the watcher's second clock read
+        WHEN watch polls
+        THEN Rule 43 cancels the stall."""
         reads, looked, ticked = [], threading.Event(), threading.Event()
         now = [0.0]
 
@@ -288,14 +332,18 @@ class WatchTests(WorldCase):
         self.assertFalse(self.ctx.stop.is_set())
 
     def test_rule_43_after_the_stall_tick_and_every_guard_raise_stopped_and_nothing_is_written(self):
-        """GIVEN a stalled run after abort WHEN late work calls tick or guard THEN Rule 43 raises Stopped."""
+        """GIVEN a stalled run after abort
+        WHEN late work calls tick or guard
+        THEN Rule 43 raises Stopped."""
         self.watch(self.late_work())
         self.assertTrue(self.after.wait(WAIT))
         self.assertEqual(self.late, [("tick", "Stopped"), ("journal", "Stopped"),
                                      ("rename", "Stopped"), ("remove", "Stopped")])
 
     def test_rule_43_an_exception_of_work_is_re_raised_and_nothing_is_aborted(self):
-        """GIVEN work raising KeyError WHEN watch runs THEN Rule 43 re-raises it without setting stop or aborting."""
+        """GIVEN work raising KeyError
+        WHEN watch runs
+        THEN Rule 43 re-raises it without setting stop or aborting."""
         def work(tick):
             tick()
             raise KeyError("boom")
@@ -313,7 +361,9 @@ class WriterTests(unittest.TestCase):
         self.dir = tmp.name
 
     def test_rule_43_append_appends_and_fsyncs(self):
-        """GIVEN sequential append calls WHEN append writes bytes THEN Rule 43 appends in order and fsyncs each write."""
+        """GIVEN sequential append calls
+        WHEN append writes bytes
+        THEN Rule 43 appends in order and fsyncs each write."""
         path = os.path.join(self.dir, "journal.jsonl")
         with mock.patch.object(mover_seams.os, "fsync") as fsync:
             mover_seams.append(path, b"one\n")
@@ -323,7 +373,9 @@ class WriterTests(unittest.TestCase):
             self.assertEqual(handle.read(), b"one\ntwo\n")
 
     def test_rule_43_write_replaces_the_file_whole_and_leaves_no_temporary_file(self):
-        """GIVEN an existing file WHEN write updates it THEN Rule 43 replaces via a same-dir temp file and cleans up."""
+        """GIVEN an existing file
+        WHEN write updates it
+        THEN Rule 43 replaces via a same-dir temp file and cleans up."""
         path = os.path.join(self.dir, "out.csv")
         mover_seams.write(path, b"old")
         mover_seams.write(path, b"new")
@@ -343,7 +395,9 @@ class WriterTests(unittest.TestCase):
                          [os.path.normcase(self.dir)])
 
     def test_rule_43_write_leaves_no_temporary_file_and_keeps_the_old_one_when_it_fails(self):
-        """GIVEN os.replace failing during write WHEN write runs THEN Rule 43 preserves the old file and removes the temp."""
+        """GIVEN os.replace failing during write
+        WHEN write runs
+        THEN Rule 43 preserves the old file and removes the temp."""
         path = os.path.join(self.dir, "out.csv")
         mover_seams.write(path, b"old")
         with mock.patch.object(mover_seams.os, "replace", side_effect=OSError("denied")):
@@ -354,7 +408,9 @@ class WriterTests(unittest.TestCase):
             self.assertEqual(handle.read(), b"old")
 
     def test_rule_43_write_never_touches_a_file_that_is_already_named_like_its_temporary_file(self):
-        """GIVEN an existing .tmp file beside the target WHEN write fails THEN Rule 43 leaves the pre-existing .tmp intact."""
+        """GIVEN an existing .tmp file beside the target
+        WHEN write fails
+        THEN Rule 43 leaves the pre-existing .tmp intact."""
         path = os.path.join(self.dir, "out.csv")
         other = path + ".tmp"
         with open(other, "wb") as handle:
@@ -368,7 +424,9 @@ class WriterTests(unittest.TestCase):
             self.assertEqual(handle.read(), b"not ours")
 
     def test_rule_43_write_fsyncs_the_temporary_file_before_it_replaces_the_target(self):
-        """GIVEN a write call WHEN os.fsync and os.replace run THEN Rule 43 fsyncs before replacing."""
+        """GIVEN a write call
+        WHEN os.fsync and os.replace run
+        THEN Rule 43 fsyncs before replacing."""
         calls = []
         real_replace = os.replace
 
@@ -384,7 +442,9 @@ class WriterTests(unittest.TestCase):
 
 class RealSeamsTests(unittest.TestCase):
     def test_rule_38_real_members_are_the_frozen_objects(self):
-        """GIVEN mover_seams.REAL WHEN its fields are inspected THEN Rule 38 freezes the real system functions."""
+        """GIVEN mover_seams.REAL
+        WHEN its fields are inspected
+        THEN Rule 38 freezes the real system functions."""
         real = mover_seams.REAL
         self.assertEqual(
             (real.stat, real.attrs_of, real.opener, real.rename, real.remove, real.rmdir, real.makedirs,
@@ -400,13 +460,17 @@ class RealSeamsTests(unittest.TestCase):
         return tmp.name, target
 
     def test_rule_70_is_link_is_false_for_a_plain_folder(self):
-        """GIVEN an ordinary directory WHEN REAL.is_link checks it THEN Rule 70 returns False."""
+        """GIVEN an ordinary directory
+        WHEN REAL.is_link checks it
+        THEN Rule 70 returns False."""
         _, target = self.make_dirs()
         self.assertFalse(mover_seams.REAL.is_link(target))
 
     @unittest.skipUnless(os.name == "nt", "junctions exist on Windows only")
     def test_rule_70_is_link_is_true_for_a_junction(self):
-        """GIVEN a Windows directory junction WHEN REAL.is_link checks it THEN Rule 70 returns True."""
+        """GIVEN a Windows directory junction
+        WHEN REAL.is_link checks it
+        THEN Rule 70 returns True."""
         tmp, target = self.make_dirs()
         link = os.path.join(tmp, "junction")
         subprocess.run(["cmd", "/c", "mklink", "/J", link, target], check=True, capture_output=True, timeout=30)
@@ -414,7 +478,9 @@ class RealSeamsTests(unittest.TestCase):
         self.assertTrue(mover_seams.REAL.is_link(link))
 
     def test_rule_70_is_link_is_true_for_a_symbolic_link(self):
-        """GIVEN a directory symlink WHEN REAL.is_link checks it THEN Rule 70 returns True."""
+        """GIVEN a directory symlink
+        WHEN REAL.is_link checks it
+        THEN Rule 70 returns True."""
         tmp, target = self.make_dirs()
         link = os.path.join(tmp, "symlink")
         try:
@@ -427,7 +493,9 @@ class RealSeamsTests(unittest.TestCase):
 
 class WorldSwapTests(WorldCase):
     def test_rule_38_world_ctx_still_raises_outside_for_each_seam_after_the_swap(self):
-        """GIVEN a World context WHEN any seam receives an outside path THEN Rule 38 containment raises Outside."""
+        """GIVEN a World context
+        WHEN any seam receives an outside path
+        THEN Rule 38 containment raises Outside."""
         outside = os.path.join(os.path.dirname(self.world.tmp), "not-the-tree", "IMG_0001.ARW")
         seams, tree = self.ctx.seams, self.world.photo_root
         self.assertIsInstance(self.ctx.seams, mover_seams.Seams)

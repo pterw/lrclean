@@ -137,7 +137,9 @@ def fixture():
 
 class PurgeRowsTests(unittest.TestCase):
     def test_rule_41_a_row_is_purged_sidecars_first_and_the_reject_last(self):
-        """GIVEN a staged family regardless of input entry order, WHEN purged, THEN Rule 41 deletes sidecars first and the reject last."""
+        """GIVEN a staged family regardless of input entry order,
+        WHEN purged,
+        THEN Rule 41 deletes sidecars first and the reject last."""
         for order in ((0, 1, 2), (1, 0, 2)):  # the reject first, then between its sidecars
             with self.subTest(order=order), fixture() as fx:
                 items = fx.family(0)
@@ -148,7 +150,9 @@ class PurgeRowsTests(unittest.TestCase):
                 self.assertTrue(all(fx.gone(entry) for entry in items))
 
     def test_rule_53_a_copy_row_is_purged_or_held_as_a_reject_row_is_and_every_record_says_its_kind(self):
-        """GIVEN good and failing rows of kind copy or reject, WHEN purged and written to CSV, THEN Rule 53 treats both identically and preserves kind."""
+        """GIVEN good and failing rows of kind copy or reject,
+        WHEN purged and written to CSV,
+        THEN Rule 53 treats both identically and preserves kind."""
         for kind in ("reject", "copy"):
             with self.subTest(kind), fixture() as fx:
                 good = [fx.stage("shoot-1/IMG_0001.ARW", 1, kind, 2, twin=True),
@@ -175,7 +179,9 @@ class PurgeRowsTests(unittest.TestCase):
                                                         (bad[0].original, kind, "held")]))
 
     def test_rule_41_one_failure_holds_the_whole_row_and_the_command_goes_on(self):
-        """GIVEN any staged, archive, twin, placeholder, or read failure on one entry, WHEN purged, THEN Rule 41 holds the entire row unremoved and purges other rows."""
+        """GIVEN any staged, archive, twin, placeholder, or read failure on one entry,
+        WHEN purged,
+        THEN Rule 41 holds the entire row unremoved and purges other rows."""
         def at(path_of):
             return lambda fx, e: rewrite(path_of(e), b"x" * e.bytes, e.mtime_ns)
 
@@ -289,7 +295,9 @@ class PurgeRowsTests(unittest.TestCase):
                                  (reason, failing(rows[1][offender]), rows[1][offender].kind))
 
     def test_rule_41_a_file_that_changed_after_its_hash_holds_the_row_and_removes_none_of_its_files(self):
-        """GIVEN a staged file, copy, or twin altered after its initial hash or stat, WHEN purged, THEN Rule 41 holds the row and removes nothing."""
+        """GIVEN a staged file, copy, or twin altered after its initial hash or stat,
+        WHEN purged,
+        THEN Rule 41 holds the row and removes nothing."""
         def replaced(fx, e):  # another file at the staged path, same size and time
             os.rename(e.staged, e.staged + ".saved")
             rewrite(e.staged, b"x" * e.bytes, e.mtime_ns)
@@ -351,7 +359,9 @@ class PurgeRowsTests(unittest.TestCase):
                 self.assertTrue(fx.untouched(items))
 
     def test_rule_41_a_held_row_writes_one_held_line_and_removes_none_of_its_files(self):
-        """GIVEN a family held because one sidecar was reindexed, WHEN purged, THEN Rule 41 writes one held journal line naming the failing file and removes nothing."""
+        """GIVEN a family held because one sidecar was reindexed,
+        WHEN purged,
+        THEN Rule 41 writes one held journal line naming the failing file and removes nothing."""
         with fixture() as fx:
             items = fx.family(4)
             fx.world.ids[items[2].staged] = (None, items[2].file_index + 1)
@@ -366,7 +376,9 @@ class PurgeRowsTests(unittest.TestCase):
 
 class PurgeFamilyTests(unittest.TestCase):
     def test_rule_41_a_family_of_only_the_reject_with_family_two_is_held_and_nothing_is_deleted(self):
-        """GIVEN a single reject entry whose family count is two, WHEN purged, THEN Rule 41 holds it as family_incomplete and deletes nothing."""
+        """GIVEN a single reject entry whose family count is two,
+        WHEN purged,
+        THEN Rule 41 holds it as family_incomplete and deletes nothing."""
         with fixture() as fx:
             lonely = fx.stage("shoot-a/IMG_0001.ARW", 0, "reject", 2)
             rows = [fx.family(1), [lonely], fx.family(2)]
@@ -377,7 +389,9 @@ class PurgeFamilyTests(unittest.TestCase):
             self.assertTrue(fx.untouched([lonely]))
 
     def test_rule_39_a_row_whose_family_is_zero_not_an_int_or_below_its_files_is_an_invalid_journal(self):
-        """GIVEN any row with zero, non-int, bool, or undersized family count, WHEN purged, THEN Rule 39 raises JournalError before any removal."""
+        """GIVEN any row with zero, non-int, bool, or undersized family count,
+        WHEN purged,
+        THEN Rule 39 raises JournalError before any removal."""
         for name, family in (("zero", 0), ("string", "3"), ("float", 3.0), ("below the files", 2)):
             for bad in (0, 1):  # the invalid row first, then after a valid one: no check of the first row only
                 with self.subTest(name, bad_row=bad), fixture() as fx:
@@ -395,7 +409,9 @@ class PurgeFamilyTests(unittest.TestCase):
                 fx.purge([lonely])
 
     def test_rule_41_a_family_partly_purged_is_not_held(self):
-        """GIVEN a family with some entries already purged and one staged, WHEN purged, THEN Rule 41 completes purging the remaining staged entry."""
+        """GIVEN a family with some entries already purged and one staged,
+        WHEN purged,
+        THEN Rule 41 completes purging the remaining staged entry."""
         for layout in (("purged", "purged", "staged"), ("purged", "staged", "purged"), ("staged", "purged", "purged")):
             with self.subTest(layout=layout), fixture() as fx:
                 items = [item._replace(state=state) for item, state in zip(fx.family(0), layout)]
@@ -407,7 +423,9 @@ class PurgeFamilyTests(unittest.TestCase):
                 self.assertEqual(len(fx.removed), 1)
 
     def test_rule_41_a_family_with_fewer_files_staged_and_purged_than_its_count_is_held(self):
-        """GIVEN a family of count 3 with only two entries in the journal, WHEN purged, THEN Rule 41 holds it as family_incomplete."""
+        """GIVEN a family of count 3 with only two entries in the journal,
+        WHEN purged,
+        THEN Rule 41 holds it as family_incomplete."""
         with fixture() as fx:
             reject, sidecar, _third = fx.family(0)
             os.remove(sidecar.staged)
@@ -416,7 +434,9 @@ class PurgeFamilyTests(unittest.TestCase):
             self.assertTrue(fx.untouched([reject]))
 
     def test_rule_41_the_family_count_takes_only_files_with_an_end_line(self):
-        """GIVEN a family containing an open_stage or open_restore entry, WHEN purged, THEN Rule 41 holds it as family_incomplete and removes nothing."""
+        """GIVEN a family containing an open_stage or open_restore entry,
+        WHEN purged,
+        THEN Rule 41 holds it as family_incomplete and removes nothing."""
         for state in ("open_stage", "open_restore"):  # looking places the open_stage sidecar as staged
             with self.subTest(state=state), fixture() as fx:
                 reject, sidecar, third = fx.family(0)
@@ -427,7 +447,9 @@ class PurgeFamilyTests(unittest.TestCase):
                 self.assertEqual(fx.removed, [])
 
     def test_rule_41_an_unplaced_entry_holds_its_row_and_the_other_rows_are_purged(self):
-        """GIVEN an open entry whose location cannot be placed, WHEN purged, THEN Rule 41 holds that row as unplaced while purging intact rows."""
+        """GIVEN an open entry whose location cannot be placed,
+        WHEN purged,
+        THEN Rule 41 holds that row as unplaced while purging intact rows."""
         def open_purge_unreadable(fx, row):
             fx.deny_stat(row[1].staged)
             return row[1]._replace(state="open_purge")
@@ -450,7 +472,9 @@ class PurgeFamilyTests(unittest.TestCase):
                                  ("unplaced", rows[1][1].original, "sidecar"))  # the unplaced one, not the first
 
     def test_rule_41_a_row_whose_only_entry_is_unplaced_is_held_not_dropped(self):
-        """GIVEN a single-entry row whose open_stage entry is unplaced, WHEN purged, THEN Rule 41 returns a held RowResult instead of dropping the row."""
+        """GIVEN a single-entry row whose open_stage entry is unplaced,
+        WHEN purged,
+        THEN Rule 41 returns a held RowResult instead of dropping the row."""
         with fixture() as fx:
             lost = fx.stage("shoot-a/IMG_0001.ARW", 0, "reject", 1)
             os.remove(lost.staged)
@@ -462,7 +486,9 @@ class PurgeFamilyTests(unittest.TestCase):
             self.assertEqual((held["reason"], held["file"], held["kind"]), ("unplaced", lost.original, "reject"))
 
     def test_rule_41_a_row_of_open_steps_is_held_when_its_files_are_in_staging(self):
-        """GIVEN rows of open_stage or open_restore entries either in staging or at original, WHEN purged, THEN Rule 41 holds rows in staging as family_incomplete and leaves original-only rows alone."""
+        """GIVEN rows of open_stage or open_restore entries either in staging or at original,
+        WHEN purged,
+        THEN Rule 41 holds rows in staging as family_incomplete and leaves original-only rows alone."""
         for state, in_staging, placement in (("open_stage", True, "done"),
                                              ("open_stage", False, "not_done"),
                                              ("open_restore", True, "not_done"),
@@ -500,7 +526,9 @@ class PurgeFamilyTests(unittest.TestCase):
                         self.assertTrue(all(os.path.exists(entry.original) for entry in opened))
 
     def test_rule_41_a_second_purge_after_a_crash_that_deleted_the_sidecars_only_finishes_the_family(self):
-        """GIVEN a purge interrupted after deleting sidecars at reject remove or sidecar end, WHEN purged again, THEN Rule 41 finishes purging the reject cleanly."""
+        """GIVEN a purge interrupted after deleting sidecars at reject remove or sidecar end,
+        WHEN purged again,
+        THEN Rule 41 finishes purging the reject cleanly."""
         # the crash is at the reject's remove (both sidecars have their `end`), or after the last sidecar's
         # remove and before its `end` line (that sidecar stays an open purge whose file is gone: it still counts)
         for crash_at, states in (("reject_remove", ["open_purge", "purged", "purged"]),
@@ -537,7 +565,9 @@ class PurgeFamilyTests(unittest.TestCase):
 
 class PurgeJournalTests(unittest.TestCase):
     def test_rule_39_the_journal_holds_the_begin_line_when_the_remove_runs(self):
-        """GIVEN a family being purged, WHEN remove runs for each file, THEN Rule 39 ensures its begin purge line is already flushed to the journal."""
+        """GIVEN a family being purged,
+        WHEN remove runs for each file,
+        THEN Rule 39 ensures its begin purge line is already flushed to the journal."""
         with fixture() as fx:
             items = fx.family(3)
             seen = []
@@ -551,7 +581,9 @@ class PurgeJournalTests(unittest.TestCase):
                                     for e in (items[1], items[2], items[0])])
 
     def test_rule_39_purge_writes_its_own_start_line_then_a_begin_and_an_end_per_file(self):
-        """GIVEN a purged family, WHEN inspecting the journal, THEN Rule 39 records start with purge_sha256 followed by begin/end purge pairs per file."""
+        """GIVEN a purged family,
+        WHEN inspecting the journal,
+        THEN Rule 39 records start with purge_sha256 followed by begin/end purge pairs per file."""
         with fixture() as fx:
             items = fx.family(0)
             fx.purge(items, start={"purge_sha256": "ab" * 32})
@@ -568,7 +600,9 @@ class PurgeJournalTests(unittest.TestCase):
 
 class PurgeDryRunTests(unittest.TestCase):
     def test_rule_42_a_dry_run_lists_the_files_reads_no_content_and_writes_nothing(self):
-        """GIVEN sound and incomplete families under apply=False, WHEN purged, THEN Rule 42 returns would_purge/held without opening files or writing to disk."""
+        """GIVEN sound and incomplete families under apply=False,
+        WHEN purged,
+        THEN Rule 42 returns would_purge/held without opening files or writing to disk."""
         with fixture() as fx:
             items = fx.family(0)
             rows = [items, [fx.stage("shoot-a/IMG_0009.ARW", 1, "reject", 2)]]
@@ -584,7 +618,9 @@ class PurgeDryRunTests(unittest.TestCase):
             self.assertTrue(fx.untouched(flat))
 
     def test_rule_42_a_dry_run_holds_a_row_whose_staged_file_is_gone_or_differs_by_a_stat_alone(self):
-        """GIVEN a staged file missing, retimed, reindexed, or resized under apply=False, WHEN purged, THEN Rule 42 holds the row as staged_changed without reading content."""
+        """GIVEN a staged file missing, retimed, reindexed, or resized under apply=False,
+        WHEN purged,
+        THEN Rule 42 holds the row as staged_changed without reading content."""
         def retime(fx, e):
             os.utime(e.staged, ns=(e.mtime_ns + 10**9,) * 2)
 
@@ -600,7 +636,9 @@ class PurgeDryRunTests(unittest.TestCase):
                 self.assertEqual((fx.opens, fx.removed), ([], []))
 
     def test_rule_41_the_set_and_its_hash_come_from_the_journal_with_no_content_read(self):
-        """GIVEN staged entries in either order, WHEN purge_sha256 is computed, THEN Rule 41 produces the order-independent digest from journal metadata without opening files."""
+        """GIVEN staged entries in either order,
+        WHEN purge_sha256 is computed,
+        THEN Rule 41 produces the order-independent digest from journal metadata without opening files."""
         with fixture() as fx:
             first, second = fx.stage("shoot-a/IMG_0001.ARW", 0), fx.stage("shoot-a/IMG_0002.ARW", 1)
             first, second = first._replace(sha256="b" * 64), second._replace(sha256="a" * 64)
@@ -611,7 +649,9 @@ class PurgeDryRunTests(unittest.TestCase):
             self.assertEqual(fx.opens, [])
 
     def test_rule_41_purge_set_holds_an_open_purge_whose_file_is_present_and_leaves_out_one_whose_file_is_gone(self):
-        """GIVEN entries across all journal states and one unplaced entry, WHEN look_all, purge_set, purge_sha256, and dry-run run, THEN Rule 41 calls place once per open entry and includes only staged and present open_purge."""
+        """GIVEN entries across all journal states and one unplaced entry,
+        WHEN look_all, purge_set, purge_sha256, and dry-run run,
+        THEN Rule 41 calls place once per open entry and includes only staged and present open_purge."""
         with fixture() as fx:
             staged, here, gone, purged, restored, stage_open, restore_open, unreadable = [
                 fx.stage(f"shoot-a/IMG_000{i}.ARW", i) for i in range(8)]
@@ -632,7 +672,9 @@ class PurgeDryRunTests(unittest.TestCase):
             self.assertNotEqual(digest, purge_sha256(look_all([items[0]], fx.ctx)))
 
     def test_rule_41_an_entry_whose_second_look_would_differ_is_held_by_the_look_the_digest_used(self):
-        """GIVEN an open_purge entry whose stat fails only on the first look, WHEN run_purge uses look_all output, THEN Rule 41 reuses that placement without re-probing and holds it unplaced."""
+        """GIVEN an open_purge entry whose stat fails only on the first look,
+        WHEN run_purge uses look_all output,
+        THEN Rule 41 reuses that placement without re-probing and holds it unplaced."""
         with fixture() as fx:
             keep, open_one = fx.stage("shoot-a/IMG_0001.ARW", 0), fx.stage("shoot-a/IMG_0002.ARW", 1)
             open_one = open_one._replace(state="open_purge")
@@ -657,7 +699,9 @@ class PurgeDryRunTests(unittest.TestCase):
 
 class PurgeFoldersTests(unittest.TestCase):
     def test_rule_38_a_staged_path_outside_staging_holds_its_row_before_any_read_and_the_others_go_on(self):
-        """GIVEN a row with a staged path outside the batch staging folder, WHEN purged (apply True or False), THEN Rule 38 holds it as outside_folders before statting or reading it."""
+        """GIVEN a row with a staged path outside the batch staging folder,
+        WHEN purged (apply True or False),
+        THEN Rule 38 holds it as outside_folders before statting or reading it."""
         for apply in (True, False):  # the dry run says what --apply would do, so it holds the row too
             with self.subTest(apply=apply), fixture() as fx:
                 rows = [fx.family(0), fx.family(1), fx.family(2)]
@@ -696,7 +740,9 @@ class PurgeFoldersTests(unittest.TestCase):
                     self.assertEqual((held, fx.removed, fx.opens), ([], [], []))
 
     def test_rule_41_empty_folders_below_the_batch_folder_go_and_the_batch_folder_and_others_stay(self):
-        """GIVEN a purged family and another batch's folder, WHEN purged, THEN Rule 41 prunes empty folders inside the current batch while keeping the batch folder and other batches."""
+        """GIVEN a purged family and another batch's folder,
+        WHEN purged,
+        THEN Rule 41 prunes empty folders inside the current batch while keeping the batch folder and other batches."""
         with fixture() as fx:
             staging = os.path.join(fx.world.base, "work", "staging")
             other = os.path.join(staging, "20250101T000000Z", "c", "empty")
@@ -707,7 +753,9 @@ class PurgeFoldersTests(unittest.TestCase):
             self.assertTrue(os.path.isdir(other))
 
     def test_rule_41_a_folder_that_still_holds_a_staged_file_stays_and_leftover_empty_ones_go(self):
-        """GIVEN a purged row, a held row, and an extra empty subfolder, WHEN purged, THEN Rule 41 prunes empty folders while preserving folders with held files."""
+        """GIVEN a purged row, a held row, and an extra empty subfolder,
+        WHEN purged,
+        THEN Rule 41 prunes empty folders while preserving folders with held files."""
         with fixture() as fx:
             batch = os.path.join(fx.world.base, "work", "staging", BATCH)
             held = fx.family(1)
@@ -723,7 +771,9 @@ class PurgeFoldersTests(unittest.TestCase):
             self.assertTrue(os.path.isdir(os.path.dirname(held[2].staged)))
 
     def test_rule_41_a_link_inside_the_batch_folder_is_not_entered(self):
-        """GIVEN a linked folder containing a subfolder inside the batch folder, WHEN purged, THEN Rule 41 does not enter or prune inside the link."""
+        """GIVEN a linked folder containing a subfolder inside the batch folder,
+        WHEN purged,
+        THEN Rule 41 does not enter or prune inside the link."""
         with fixture() as fx:
             batch = os.path.join(fx.world.base, "work", "staging", BATCH)
             linked = os.path.join(batch, "c", "linked")
@@ -733,7 +783,9 @@ class PurgeFoldersTests(unittest.TestCase):
             self.assertTrue(os.path.isdir(os.path.join(linked, "inner")))
 
     def test_rule_41_a_dry_run_removes_no_folder(self):
-        """GIVEN a sound family under apply=False, WHEN purged, THEN Rule 41 leaves staging folders intact."""
+        """GIVEN a sound family under apply=False,
+        WHEN purged,
+        THEN Rule 41 leaves staging folders intact."""
         with fixture() as fx:
             items = fx.family(0)
             fx.purge(items, apply=False)
@@ -754,7 +806,9 @@ class PurgeStallTests(unittest.TestCase):
         return returned
 
     def test_rule_43_a_stall_in_a_hash_read_ends_the_run_before_any_removal(self):
-        """GIVEN a content read blocking past stall_seconds, WHEN purged, THEN Rule 43 aborts with code 5, logs stalled, and removes nothing."""
+        """GIVEN a content read blocking past stall_seconds,
+        WHEN purged,
+        THEN Rule 43 aborts with code 5, logs stalled, and removes nothing."""
         with fixture() as fx:
             items = fx.family(0)
             returned = self.blocked(fx, items)
@@ -766,7 +820,9 @@ class PurgeStallTests(unittest.TestCase):
             self.assertTrue(returned.wait(WAIT))
 
     def test_rule_43_a_read_that_returns_after_the_stalled_line_removes_nothing(self):
-        """GIVEN a stalled read that finishes after the stalled line is logged, WHEN waited out, THEN Rule 43 still removes no files."""
+        """GIVEN a stalled read that finishes after the stalled line is logged,
+        WHEN waited out,
+        THEN Rule 43 still removes no files."""
         with fixture() as fx:
             items = fx.family(0)
             returned = self.blocked(fx, items)
@@ -778,7 +834,9 @@ class PurgeStallTests(unittest.TestCase):
             self.assertEqual([line["event"] for line in fx.lines()], ["start", "stalled"])
 
     def test_rule_43_a_run_that_keeps_reading_is_not_stalled_though_it_takes_longer_than_the_limit(self):
-        """GIVEN slow reads that each finish within stall_seconds while total ticks exceed the limit, WHEN purged, THEN Rule 43 completes without aborting."""
+        """GIVEN slow reads that each finish within stall_seconds while total ticks exceed the limit,
+        WHEN purged,
+        THEN Rule 43 completes without aborting."""
         with fixture() as fx:
             rows = fx.family(0) + fx.family(1)
             fx.on_open = lambda path: threading.Event().wait(0.05)  # every read is slow, none for the limit
