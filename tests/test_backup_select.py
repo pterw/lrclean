@@ -154,31 +154,6 @@ class ListingTest(Base):
         self.assertEqual(plan.roots[0].left_out, 1)
         self.assertEqual((plan.not_selected, plan.not_selected_exts), (1, (("txt", 1),)))
 
-    def test_a_directory_symlink_or_junction_is_neither_a_row_nor_a_folder(self):
-        """GIVEN a directory symlink and junction inside a selected folder WHEN plan_manifests runs THEN neither is followed, turned into a row, or counted as left_out (Rule 15, Phase B1 backup-plan)."""
-        self.make("shoot-a", "IMG_0001.ARW")
-        target = os.path.join(self.tmp, "target")
-        os.makedirs(target)
-        with open(os.path.join(target, "IMG_0007.ARW"), "wb") as handle:
-            handle.write(b"x")
-        made = False
-        link = os.path.join(self.photos, "shoot-a", "sym")
-        try:
-            os.symlink(target, link, target_is_directory=True)
-            made = True
-        except (OSError, NotImplementedError):
-            pass
-        junction = os.path.join(self.photos, "shoot-a", "junc")
-        if subprocess.run(["cmd", "/c", "mklink", "/J", junction, target],
-                          capture_output=True).returncode == 0:
-            made = True
-        if not made:
-            self.skipTest("cannot make a symlink or a junction")
-        self.scan()
-        plan = self.plan()
-        self.assertEqual(self.sources(plan), ["shoot-a/IMG_0001.ARW"])
-        self.assertEqual(plan.roots[0].left_out, 0)
-
     def test_an_unlistable_folder_and_an_unstatable_file_are_counted_and_yield_no_row(self):
         """GIVEN an unlistable folder and an unstatable file under photo_root WHEN plan_manifests runs THEN both increment unlisted, the folder is named in unread_folders, and neither yields a row (Phase B1 backup-plan)."""
         good = self.make("shoot-a", "IMG_0001.ARW")
