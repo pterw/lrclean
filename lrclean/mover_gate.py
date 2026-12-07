@@ -34,7 +34,7 @@ def list_approved(computed: str, approved: str) -> Refusal | None:
 
 
 def purge_approved(computed: str, approved: str) -> Refusal | None:
-    """Decide whether the approved SHA-256 matches the purge set digest (rule 32); return Refusal or None."""
+    """Decide whether the approved SHA-256 matches the purge set digest (rule 41); return Refusal or None."""
     return None if computed.lower() == (approved or "").lower() else Refusal(
         2, f"the SHA-256 of the purge set is {computed}, not the approved one: compare it and approve this one")
 
@@ -148,7 +148,7 @@ def _summary_text(ctx, listing) -> str | None:
 
 
 def _freshness(cfg: dict, ctx, conn, cats, stale, list_sha256, listing, excluded, coverage) -> str:
-    """Verify list summary freshness, SHA-256 match, catalog roles, and staleness (rule 33); return refusal text or ''."""
+    """Verify list summary freshness, SHA-256 match, catalog roles, and staleness (rule 34); return refusal text or ''."""
     text = _summary_text(ctx, listing)
     named = None if text is None else {(kind, int(number)) for kind, number in _SCAN_LINE.findall(text)}
     listed = _LIST_LINE.search(text or "")
@@ -190,7 +190,7 @@ def _freshness(cfg: dict, ctx, conn, cats, stale, list_sha256, listing, excluded
 
 def gather(op: str, *, cfg: dict, ctx, conn, processes, stale, coverage, sources, list_sha256,
            listing=mover_list.REJECTS) -> RunFacts:
-    """Read the facts of rules 33 and 34; `purge` does not read the freshness evidence (rule 33) and gets None."""
+    """Read the facts of rules 33 and 34; `purge` skips the freshness test (rule 34) and gets ''."""
     cats = _latest_catalogs(conn)
     stat = ctx.seams.stat
     excluded = {paths.norm(p) for p in cfg.get("excluded_catalogs") or []}
