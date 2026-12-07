@@ -1,10 +1,17 @@
 # Changelog
 
-## Unreleased
+## 0.1.4 - 2026-12-07
+
+Internal boundaries. No command, output, exit code or file move changes: the commands, their tests and the report
+build are split into modules with one job each.
 
 - Internal: split `lrclean/cli.py` into entry point, shared helpers, and analysis, backup, and mover command modules with no behaviour change (#58).
 - Internal: split the large CLI, backup, and end-to-end test suites along behaviour boundaries (#58).
 - Internal: extract `report` generation into `lrclean/report_build.py` and shared scan-state queries into `lrclean/scan_state.py`, separating structured report construction from CLI file writing and printing with no output change (#58).
+- Internal: `lrclean/file_views.py` decides file pairs and reclaimable space in smaller functions, with no output
+  change.
+- Internal: every module and every deciding function has a docstring, and every test states its GIVEN, WHEN and
+  THEN.
 
 ## 0.1.3 - 2026-12-01
 
