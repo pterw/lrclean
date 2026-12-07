@@ -59,6 +59,7 @@ def running_processes() -> list[str]:
 
 def find_catalogs(root: str, own_dir: str, exclude: list[str],
                   scandir=os.scandir) -> tuple[list[str], list[str]]:
+    """Walk `root` skipping `own_dir`, `exclude`, and links; return sorted `(catalog_paths, unlisted_folders)`."""
     skipped = [paths.norm(p) for p in (own_dir, *exclude) if p]
     found: list[str] = []
     unlisted: list[str] = []
@@ -86,6 +87,7 @@ def find_catalogs(root: str, own_dir: str, exclude: list[str],
 
 
 def _refuse_if_running(processes) -> None:
+    """Raise `LightroomRunning` if any running process name starts with `lightroom`; return None."""
     if any(name.startswith("lightroom") for name in processes()):
         raise LightroomRunning("Lightroom is running: refusing to copy a catalog")
 
@@ -103,6 +105,7 @@ def neighbour_stat(source: str, suffix: str, stat=os.stat) -> os.stat_result | N
 
 
 def snapshot_catalog(source: str, work_dir: str, processes=running_processes, stat=os.stat) -> str:
+    """Copy `source` and its `-wal`/`-shm` neighbours into `work_dir/catalogs` safely and return the snapshot path."""
     _refuse_if_running(processes)
     work = paths.norm(os.path.abspath(work_dir))
     home = paths.norm(os.path.abspath(os.path.dirname(source)))
@@ -150,15 +153,18 @@ def is_stale(source_path: str, size: int, mtime_ns: int, wal_bytes: int, has_loc
 
 
 def _trim(path: str) -> str:
+    """Strip trailing path separators from `path` unless it is a drive root of length <= 3."""
     return path if len(path) <= 3 else path.rstrip("/\\")
 
 
 def _record(path: str, via: str, ext: str, capture: str, is_sidecar: int) -> dict:
+    """Build and return a normalized catalog record dictionary."""
     return {"path_norm": paths.norm(path), "path_orig": path, "via": via,
             "ext": ext, "capture_time": capture, "is_sidecar": is_sidecar}
 
 
 def _entry_records(row, source_dir: str) -> list[dict]:
+    """Expand one database file row and its sidecars into absolute and relative record dicts and return them."""
     absolute, relative, folder, base, ext, sidecars, capture = row
     exts = [((ext or "").lower(), 0)]
     exts += [(s.strip().lower(), 1) for s in (sidecars or "").split(",") if s.strip()]
@@ -174,10 +180,12 @@ def _entry_records(row, source_dir: str) -> list[dict]:
 
 
 def _join(root: str, name: str) -> str:
+    """Join a catalog root path and relative `name` with a single separator and return the path."""
     return root + name if root.endswith(("/", "\\")) else root + "/" + name
 
 
 def _root_rows(con, source_dir: str) -> list[dict]:
+    """Read `AgLibraryRootFolder` rows into normalized absolute and relative root dicts and return them."""
     out = []
     for absolute, relative in con.execute(
             "SELECT absolutePath, relativePathFromCatalog FROM AgLibraryRootFolder ORDER BY id_local"):
@@ -191,6 +199,7 @@ def _root_rows(con, source_dir: str) -> list[dict]:
 
 
 def _read_records(con, tables: set, source_dir: str) -> tuple[list[dict], bool]:
+    """Read file and sidecar records from an open catalog, returning `(records, broken)`."""
     if not {"AgLibraryRootFolder", "AgLibraryFolder", "AgLibraryFile"} <= tables:
         return [], False
     if "Adobe_images" in tables:
@@ -226,14 +235,17 @@ _DEVELOP_COLUMNS = ("hasDevelopAdjustments", "hasDevelopAdjustmentsEx")
 
 
 def _columns(con, table: str) -> set:
+    """Return the set of column names in SQLite `table`."""
     return {r[1] for r in con.execute(f"PRAGMA table_info({table})")}
 
 
 def _usable(value) -> bool:
+    """Return True when a flag column value is None or one of `-1`, `0`, `1`."""
     return value is None or (isinstance(value, (int, float)) and value in (-1, 0, 1))
 
 
 def _pick_of(value) -> int | None:
+    """Convert a usable pick flag to `int`, or return None."""
     return int(value) if value is not None and _usable(value) else None
 
 
@@ -258,6 +270,7 @@ def _settings_of(rows: list) -> str | None:
 
 
 def _read_images(con, tables: set, source_dir: str) -> tuple[list[dict], bool]:
+    """Read image pick and develop metadata per file path from an open catalog, returning `(images, broken)`."""
     if not {"Adobe_images", "AgLibraryRootFolder", "AgLibraryFolder", "AgLibraryFile"} <= tables:
         return [], False
     images: list[dict] = []
@@ -283,6 +296,7 @@ def _read_images(con, tables: set, source_dir: str) -> tuple[list[dict], bool]:
 
 
 def _read_open(con, source_dir: str) -> CatalogRead:
+    """Read tables, DB version, roots, records, and images from an open catalog into a `CatalogRead`."""
     tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     if not tables:
         return CatalogRead("empty", "", [], [], [])
@@ -298,6 +312,7 @@ def _read_open(con, source_dir: str) -> CatalogRead:
 
 
 def read_snapshot(snapshot_path: str, source_path: str) -> CatalogRead:
+    """Open a catalog snapshot read-only and return a `CatalogRead` describing its contents or error status."""
     source_dir = os.path.dirname(source_path)
     try:
         con = sqlite3.connect(paths.fs_path(snapshot_path))
@@ -310,6 +325,7 @@ def read_snapshot(snapshot_path: str, source_path: str) -> CatalogRead:
 
 
 def role_of(source: str, live_catalog: str | None, old_states: list[str]) -> str:
+    """Return `'live'`, `'old_state'`, or `'shoot'` for catalog path `source`."""
     here = paths.norm(source)
     if live_catalog and here == paths.norm(live_catalog):
         return "live"
@@ -317,6 +333,7 @@ def role_of(source: str, live_catalog: str | None, old_states: list[str]) -> str
 
 
 def unmatched_entry(live_catalog: str | None, old_states: list[str], sources: Iterable[str]) -> str:
+    """Return an error message if `live_catalog` or any `old_states` entry is absent from `sources`, else `''`."""
     stored = {paths.norm(s) for s in sources}
     named = ([("live_catalog", live_catalog)] if live_catalog is not None else []) + [
         ("old_states", entry) for entry in old_states
@@ -330,6 +347,7 @@ def unmatched_entry(live_catalog: str | None, old_states: list[str], sources: It
 
 
 def _store_catalog(conn, scan_id, source, role, processes, work_dir, stat=os.stat) -> int:
+    """Snapshot, read, and store one catalog and its records, roots, and images, returning its `catalog_id`."""
     size = mtime_ns = 0
     snapshot = ""
     result = CatalogRead("unreadable", "", [], [], [])
@@ -374,6 +392,7 @@ def scan_catalogs(conn, *, catalog_roots: list[str], own_dir: str, exclude: list
                   work_dir: str, live_catalog: str | None, old_states: list[str],
                   processes=running_processes, now=store.utc_now,
                   scandir=os.scandir, stat=os.stat) -> list[int]:
+    """Scan `catalog_roots` for `.lrcat` files, snapshot and store each one, and return stored `catalog_id`s."""
     ids: list[int] = []
     for root in catalog_roots:
         scan_id = store.begin_scan(conn, root, "catalogs", now)

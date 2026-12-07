@@ -46,6 +46,7 @@ class ListRow(NamedTuple):
 
 
 def check_list_path(list_path: str, base: str) -> ListKind:
+    """Verify list_path names a recognized removal list inside base/out and return its ListKind."""
     here = paths.norm(os.path.abspath(list_path))
     for item in LISTS:
         if here == paths.norm(os.path.abspath(os.path.join(base, "out", item.name))):
@@ -55,26 +56,31 @@ def check_list_path(list_path: str, base: str) -> ListKind:
 
 
 def list_sha256(data: bytes) -> str:
+    """Return the lowercase SHA-256 hex digest of data."""
     return hashlib.sha256(data).hexdigest()
 
 
 def approved_sha(text: str) -> str:
+    """Validate a 64-hex-digit approval SHA-256 string and return it lowercased, raising ListError if invalid."""
     if not _SHA.fullmatch(text):
         raise ListError("the approved SHA-256 is 64 hexadecimal digits")
     return text.lower()
 
 
 def _header(roots: int) -> list[str]:
+    """Build and return the expected CSV header columns for roots archive destinations."""
     return (["source", "bytes", "mtime_ns", "sidecars", "sidecar_bytes"]
             + [f"dest_{n}" for n in range(1, roots + 1)] + ["twin"])
 
 
 def _bad_name(path: str) -> bool:
+    """Return True if path contains a colon past the drive prefix or a segment ending in '.' or space."""
     rest = path[2:] if _DRIVE.match(path) else path
     return ":" in rest or any(part.endswith((".", " ")) for part in _SEPARATORS.split(rest))
 
 
 def _number(cell: str, what: str, signed: bool = False) -> int:
+    """Parse a whole-number CSV cell (optionally signed) or raise ListError; return int."""
     digits = cell[1:] if signed and cell.startswith("-") else cell
     if not digits.isascii() or not digits.isdigit():
         raise ListError(f"{what} is not a whole number: {cell!r}")
@@ -82,6 +88,7 @@ def _number(cell: str, what: str, signed: bool = False) -> int:
 
 
 def _row(cells: list[str], roots: int, kind: str) -> ListRow:
+    """Parse and validate one CSV row into a ListRow."""
     sidecars = tuple(cells[3].split(";")) if cells[3] else ()
     row = ListRow(cells[0], _number(cells[1], "bytes"), _number(cells[2], "mtime_ns", signed=True), sidecars,
                   _number(cells[4], "sidecar_bytes"), tuple(cells[5:5 + roots]), cells[-1], kind)
@@ -91,6 +98,7 @@ def _row(cells: list[str], roots: int, kind: str) -> ListRow:
 
 
 def _check_paths(rows: list[ListRow]) -> None:
+    """Validate uniqueness of sources and disjointness from sidecars and twins, raising ListError on conflict."""
     sources = [paths.norm(r.source) for r in rows]
     if len(set(sources)) != len(sources):
         raise ListError("a path appears twice as a source")
@@ -102,6 +110,7 @@ def _check_paths(rows: list[ListRow]) -> None:
 
 
 def read_list(data: bytes, roots: int, kind: str = REJECTS.kind) -> list[ListRow]:
+    """Decode, validate, and parse removal list CSV bytes into a list of ListRow."""
     if roots < 2:
         raise ListError("the list needs at least two archive roots")
     try:
@@ -118,6 +127,7 @@ def read_list(data: bytes, roots: int, kind: str = REJECTS.kind) -> list[ListRow
 
 
 def shared_sidecars(rows: Sequence[ListRow]) -> dict[int, str]:
+    """Find sidecars shared by more than one row and return a mapping from row index to shared sidecar path."""
     first: dict[str, tuple[int, str]] = {}
     shared: dict[int, str] = {}
     for i, row in enumerate(rows):
@@ -130,6 +140,7 @@ def shared_sidecars(rows: Sequence[ListRow]) -> dict[int, str]:
 
 
 def select(rows: Sequence[ListRow], only: Sequence[str]) -> list[ListRow]:
+    """Filter rows to those matching only (or return all rows if empty), raising ListError for unknown sources."""
     if not only:
         return list(rows)
     wanted = {paths.norm(name) for name in only}

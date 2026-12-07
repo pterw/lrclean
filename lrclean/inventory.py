@@ -33,11 +33,13 @@ class _Ctx:
 
 
 def _inside(path_norm: str, base_norm: str) -> bool:
+    """Return True when path_norm equals base_norm or is inside it."""
     base = base_norm.rstrip("/")
     return path_norm == base_norm or path_norm.startswith(base + "/")
 
 
 def _check_inputs(conn, roots, catalog_roots):
+    """Verify every catalog root was scanned and no root overlaps an earlier one, raising on failure."""
     scanned = {paths.norm(row["root"]) for row in store.latest_scans(conn, "catalogs")}
     for root in catalog_roots:
         if paths.norm(root) not in scanned:
@@ -51,6 +53,7 @@ def _check_inputs(conn, roots, catalog_roots):
 
 
 def _row(ctx, path, ext, size, mtime_ns, attrs, container, file_index, nlink):
+    """Insert one scanned file or marker row into the file table."""
     store.insert_row(
         ctx.conn, "file", scan_id=ctx.scan_id, volume=paths.volume(path),
         path_norm=paths.norm(path), path_orig=path, ext=ext, size=size,
@@ -59,11 +62,13 @@ def _row(ctx, path, ext, size, mtime_ns, attrs, container, file_index, nlink):
 
 
 def _marker(ctx, path, container):
+    """Mark the scan partial and record an <unreadable> marker row for path."""
     ctx.complete = False
     _row(ctx, path, UNREADABLE, 0, 0, 0, container, 0, 0)
 
 
 def _lrdata_records(conn, scan_ids):
+    """Return sorted normalized paths of catalog records located inside .lrdata folders."""
     if not scan_ids:
         return []
     marks = ", ".join("?" * len(scan_ids))
@@ -74,11 +79,13 @@ def _lrdata_records(conn, scan_ids):
 
 
 def _has_record_under(ctx, folder_norm: str) -> bool:
+    """Return True if any catalog record falls under folder_norm."""
     at = bisect.bisect_left(ctx.lrdata_records, folder_norm + "/")
     return at < len(ctx.lrdata_records) and ctx.lrdata_records[at] < folder_norm + "0"
 
 
 def _container_kind(ctx, name: str, folder_norm: str) -> str:
+    """Classify a .lrdata folder as 'storage', 'cache', or 'unknown'."""
     low = name.casefold()
     if low == STORAGE_NAME or _has_record_under(ctx, folder_norm):
         return "storage"
@@ -86,6 +93,7 @@ def _container_kind(ctx, name: str, folder_norm: str) -> str:
 
 
 def _file(ctx, path, entry, container, inventory):
+    """Inspect one file entry, store its row if inventoried, and return its byte size (or 0 on error)."""
     ext = os.path.splitext(entry.name)[1][1:].casefold()
     if not (inventory and ext in KEPT_EXTS):
         sizing = bool(container) or not inventory
@@ -107,6 +115,7 @@ def _file(ctx, path, entry, container, inventory):
 
 
 def _enter(ctx, path, name, container, inventory):
+    """Walk a directory or .lrdata container, recording a container row if inventoried, and return total bytes."""
     if not (inventory and name.casefold().endswith(LRDATA)):
         return _walk(ctx, path, container, inventory)
     folder_norm = paths.norm(path)
@@ -118,6 +127,7 @@ def _enter(ctx, path, name, container, inventory):
 
 
 def _walk(ctx, folder, container, inventory):
+    """Recursively walk folder without following symlinks or junctions, storing rows and returning total bytes."""
     try:
         with ctx.scandir(paths.fs_path(folder)) as it:
             entries = list(it)

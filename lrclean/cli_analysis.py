@@ -28,10 +28,12 @@ LIMITS = {
 
 
 def _scan_roots(run: cli_common._Run) -> list[str]:
+    """Return the combined `library_roots` and `backup_roots` list in walk order."""
     return [*run.cfg["library_roots"], *run.cfg["backup_roots"]]
 
 
 def _library_scan_ids(conn, library_roots: list[str]) -> list[int]:
+    """Return latest `files` scan IDs for `library_roots`, raising `StepMissing` if any root was not scanned."""
     latest = {paths.norm(s["root"]): s["id"] for s in store.latest_scans(conn, "files")}
     ids = []
     for root in library_roots:
@@ -42,6 +44,7 @@ def _library_scan_ids(conn, library_roots: list[str]) -> list[int]:
 
 
 def _catalogs(run: cli_common._Run) -> int:
+    """Execute the `catalogs` subcommand to snapshot and index catalogs, returning `OK`."""
     cli_common._refuse(mover_gate.link_refusal(run.base, run.seams.is_link, run.seams.listdir))
     names = run.processes()
     if any(name.startswith("lightroom") for name in names):
@@ -62,6 +65,7 @@ def _catalogs(run: cli_common._Run) -> int:
 
 
 def _inventory(run: cli_common._Run) -> int:
+    """Execute the `inventory` subcommand across library and backup roots, returning `OK`."""
     try:
         ids = inventory.scan_files(
             run.conn, _scan_roots(run), catalog_roots=run.cfg["catalog_roots"],
@@ -78,6 +82,7 @@ def _inventory(run: cli_common._Run) -> int:
 
 
 def _hash(run: cli_common._Run) -> int:
+    """Execute the `hash` subcommand for library and backup files, returning `OK`."""
     _library_scan_ids(run.conn, run.cfg["library_roots"])
     counts = hashing.hash_files(
         run.conn, library_roots=run.cfg["library_roots"],
@@ -87,6 +92,7 @@ def _hash(run: cli_common._Run) -> int:
 
 
 def _verify(run: cli_common._Run) -> int:
+    """Execute the `verify` subcommand for raw files under `run.args.folder`, returning `OK`."""
     _library_scan_ids(run.conn, run.cfg["library_roots"])
     folder = os.path.abspath(run.args.folder)
     try:
@@ -106,6 +112,7 @@ def _verify(run: cli_common._Run) -> int:
 
 
 def _check_fresh(run: cli_common._Run) -> None:
+    """Verify inventory freshness against catalog scans and configured role entries, raising `StepMissing` if stale."""
     file_ids = _library_scan_ids(run.conn, run.cfg["library_roots"])
     wanted = {paths.norm(r) for r in run.cfg["catalog_roots"]}
     catalog_ids = [s["id"] for s in store.latest_scans(run.conn, "catalogs")
@@ -138,6 +145,7 @@ def _check_one_inventory(run: cli_common._Run) -> None:
 
 
 def _old_report_note(base: str) -> str:
+    """Return a warning note if an existing `out/summary.md` predates a failed freshness check, else `''`."""
     summary = os.path.join(base, "out", "summary.md")
     if not os.path.exists(summary):
         return ""
@@ -147,11 +155,13 @@ def _old_report_note(base: str) -> str:
 
 
 def _catalog_scans(conn) -> list[dict]:
+    """Return summary dicts for the latest `catalogs` scans."""
     return [{"kind": "catalogs", "id": s["id"], "root": s["root"], "status": s["status"],
              "finished": s["finished"]} for s in store.latest_scans(conn, "catalogs")]
 
 
 def _coverage(run: cli_common._Run, stale: list[str], cov: classify.Coverage) -> dict:
+    """Assemble and return the report coverage metadata dict for roots, catalogs, limiting causes, and scans."""
     cfg = run.cfg
     skip = {paths.norm(p) for p in cfg["excluded_catalogs"]}
     stale_set = set(stale)
@@ -175,6 +185,7 @@ def _coverage(run: cli_common._Run, stale: list[str], cov: classify.Coverage) ->
 
 
 def _report(run: cli_common._Run) -> int:
+    """Execute the `report` subcommand, write all 11 report sections to `out/`, and return `OK`."""
     _check_fresh(run)
     cfg, conn = run.cfg, run.conn
     stale = cli_common._stale_catalogs(run)
@@ -212,6 +223,7 @@ def _report(run: cli_common._Run) -> int:
 
 
 def _old_rejects_note(base: str, name: str) -> str:
+    """Return a warning note if an existing `out/<name>` summary predates a `StepMissing` refusal, else `''`."""
     summary = os.path.join(base, "out", name)
     if not os.path.exists(summary):
         return ""
@@ -269,6 +281,7 @@ def _prologue(run: cli_common._Run) -> _Prologue:
 
 
 def _rejects_run(run: cli_common._Run) -> int:
+    """Execute the `rejects` subcommand, write reject outputs to `out/`, and return `OK`."""
     pro = _prologue(run)
     files_sidecars = {r["path_norm"]: r["path_orig"]
                       for r in classify.inventoried_files(run.conn, run.cfg["library_roots"])
@@ -302,6 +315,7 @@ def _unhashed(conn, files, hashes, photo_root: str) -> int:
 
 
 def _copies_run(run: cli_common._Run) -> int:
+    """Execute the `copies` subcommand, write unrecorded-copy outputs to `out/`, and return `OK`."""
     pro = _prologue(run)
     cfg = run.cfg
     try:

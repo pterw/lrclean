@@ -18,6 +18,7 @@ KEYS = ("library_roots", "backup_roots", "catalog_roots", "photo_root", "group_d
 
 
 def _valid(key: str, value) -> bool:
+    """Return True if configuration `value` satisfies the expected type and bounds for `key`."""
     if key in LIST_KEYS:
         return isinstance(value, list) and all(isinstance(item, str) for item in value)
     if key == "group_depth":
@@ -28,6 +29,7 @@ def _valid(key: str, value) -> bool:
 
 
 def load_config(path: str) -> dict:
+    """Load, type-check, and path-validate `config.json` at `path`, returning the configuration dict."""
     try:
         with open(path, encoding="utf-8-sig") as handle:
             data = json.load(handle)
@@ -48,12 +50,14 @@ def load_config(path: str) -> dict:
 
 
 def _path_items(value) -> list[str]:
+    """Normalize a configuration path value (list, string, or None) into a list of path strings."""
     if isinstance(value, list):
         return value
     return [] if value is None else [value]
 
 
 def _check_spelling(key: str, item: str) -> None:
+    """Validate one configuration path `item` for control chars, absoluteness, and clean segments; return None."""
     if any(ord(char) < 32 for char in item):
         raise cli_common.ConfigError(key, f"{item!r} holds a control character; write each backslash twice "
                                "or use forward slashes")
@@ -69,10 +73,12 @@ def _check_spelling(key: str, item: str) -> None:
 
 
 def _overlap(first: str, second: str) -> bool:
+    """Return True when either path is inside or equal to the other."""
     return backup_plan.is_inside(first, second) or backup_plan.is_inside(second, first)
 
 
 def _check_overlaps(cfg: dict) -> None:
+    """Refuse overlapping roots within a category or between `library_roots` and `backup_roots`; return None."""
     for key in ("library_roots", "backup_roots", "catalog_roots"):
         roots = cfg[key]
         for number, first in enumerate(roots):
@@ -99,6 +105,7 @@ _NO_DATABASE = ("backup-run", "backup-verify", "undo")
 
 
 def _positive_seconds(text: str) -> float:
+    """Parse `text` as a finite positive float of seconds, raising `ArgumentTypeError` otherwise."""
     value = float(text)
     if not 0 < value < float("inf"):  # false for nan, zero, negatives and inf
         raise argparse.ArgumentTypeError("must be a finite number greater than 0")
@@ -106,6 +113,7 @@ def _positive_seconds(text: str) -> float:
 
 
 def _parser() -> argparse.ArgumentParser:
+    """Build and return the CLI `ArgumentParser` with all subcommands and options."""
     parser = argparse.ArgumentParser(prog="lrclean")
     parser.add_argument("--base", default=".", help="the tool's folder (work/ and out/)")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -140,6 +148,7 @@ def main(argv: list[str] | None = None, *, processes=catalogs.running_processes,
          abort=os._exit, scandir=os.scandir, is_link=mover_seams.REAL.is_link, remove=os.remove,
          rmdir=os.rmdir, makedirs=os.makedirs, listdir=os.listdir, append=mover_seams.append,
          write=mover_seams.write) -> int:
+    """Parse arguments, validate config and tool-folder containment, dispatch command, and return exit code."""
     for stream in (sys.stdout, sys.stderr):  # a path outside the code page must never stop the output
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="backslashreplace")

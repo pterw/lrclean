@@ -60,6 +60,7 @@ class Reject(NamedTuple):
 
 
 def _view(conn, cat, excluded: set[str]) -> CatalogView:
+    """Load picks, develop state, records, and paths for catalog row `cat` and return a `CatalogView`."""
     picks: dict[str, list[int | None]] = {}
     developed: dict[str, list[int | None]] = {}
     settings: dict[str, list[str | None]] = {}
@@ -91,6 +92,7 @@ def _view(conn, cat, excluded: set[str]) -> CatalogView:
 
 
 def latest_views(conn, *, excluded_catalogs) -> list[CatalogView]:
+    """Load and return `CatalogView` objects for all catalogs in the latest `catalogs` scans."""
     ids = [s["id"] for s in store.latest_scans(conn, "catalogs")]
     if not ids:
         return []
@@ -100,6 +102,7 @@ def latest_views(conn, *, excluded_catalogs) -> list[CatalogView]:
 
 
 def is_rejected(view: CatalogView, path_norm: str) -> bool:
+    """Rule 24: return True if `path_norm` is rejected in `view` (every pick is -1 via an absolute path)."""
     if view.role not in _FLAG_ROLES or view.status != "ok" or view.excluded:
         return False
     picks = view.picks.get(path_norm)
@@ -119,6 +122,7 @@ def _keys(path_norm: str) -> tuple[tuple[str, str], ...]:
 
 
 def base_index(names) -> dict[tuple[str, str], list[str]]:
+    """Index `names` by `_keys` `(folder, stem)` pairs and return the mapping."""
     index: dict[tuple[str, str], list[str]] = {}
     for name in names:
         for key in _keys(name):
@@ -127,6 +131,7 @@ def base_index(names) -> dict[tuple[str, str], list[str]]:
 
 
 def is_kept(view: CatalogView, path_norm: str, index=None) -> bool:
+    """Return True if `path_norm` (or a photo sharing its sidecar key) is recorded and not rejected in `view`."""
     if view.role not in _FLAG_ROLES or view.status not in ("ok", "partial") or view.excluded:
         return False
     if path_norm in view.photos and not is_rejected(view, path_norm):
@@ -138,6 +143,7 @@ def is_kept(view: CatalogView, path_norm: str, index=None) -> bool:
 
 
 def work_of(view: CatalogView, path_norm: str) -> str:
+    """Rule 26: return '+'-joined work reasons ('develop', 'pick') holding `path_norm` in `view`, or ''."""
     if view.status not in ("ok", "partial") or view.excluded:
         return ""
     picks, developed = view.picks.get(path_norm), view.developed.get(path_norm)
@@ -149,6 +155,7 @@ def work_of(view: CatalogView, path_norm: str) -> str:
 
 
 def reject_set(views) -> dict[str, list[CatalogView]]:
+    """Collect every `path_norm` rejected by at least one view, returning `{path_norm: [views]}`."""
     out: dict[str, list[CatalogView]] = {}
     for view in views:
         for path_norm in view.picks:
@@ -158,6 +165,7 @@ def reject_set(views) -> dict[str, list[CatalogView]]:
 
 
 def partly_rejected(views) -> list[tuple[str, str]]:
+    """Return sorted `(source, path_orig)` pairs flagged -1 on an absolute record but not fully rejected."""
     found = set()
     for view in views:
         if view.role not in _FLAG_ROLES:
@@ -169,6 +177,7 @@ def partly_rejected(views) -> list[tuple[str, str]]:
 
 
 def relative_only_flags(views) -> list[tuple[str, int]]:
+    """Return sorted `(source, count)` pairs for paths flagged -1 only through catalog-relative records."""
     found = []
     for view in views:
         if view.role not in _FLAG_ROLES:
@@ -206,6 +215,7 @@ _LIVE_STALE = {
 
 def check_fresh(views, *, live_catalog: str | None, stale: Collection[str],
                 expected_roles: Mapping[str, str], live_stale_kind: str = "catalog_changed") -> None:
+    """Verify live catalog presence, freshness, picks, and expected roles, raising `StaleFlags` on failure; returns None."""
     if live_catalog is None:
         raise StaleFlags("live_catalog is not set in work/config.json: set live_catalog to the working catalog, then run catalogs again")
     live_norm = paths.norm(live_catalog)
@@ -236,6 +246,7 @@ class _Subject(NamedTuple):
 
 
 def _stat_of(path: str, stat):
+    """Stat `path`, returning `(stat_result, gone_bool)`."""
     try:
         return stat(paths.fs_path(path)), False
     except FileNotFoundError:
@@ -245,11 +256,13 @@ def _stat_of(path: str, stat):
 
 
 def _subject(evidence, norm_path, orig, st, is_reject, gone, stat, attrs_of) -> _Subject:
+    """Build and return a `_Subject` with archive states across `evidence`."""
     found = [reject_archive.archive_state(ev, orig, st, stat=stat, attrs_of=attrs_of) for ev in evidence]
     return _Subject(norm_path, orig, st, is_reject, gone, [f[0] for f in found], [f[1] for f in found])
 
 
 def _subjects(evidence, pn, path, sides, stat, attrs_of) -> list[_Subject]:
+    """Build and return `_Subject` list for reject `pn` followed by its existing sidecars."""
     st, gone = _stat_of(path, stat)
     out = [_subject(evidence, pn, path, st, True, gone, stat, attrs_of)]
     for norm_path, orig in sorted(sides.items()):
@@ -260,6 +273,7 @@ def _subjects(evidence, pn, path, sides, stat, attrs_of) -> list[_Subject]:
 
 
 def _is_placeholder(subject: _Subject, attrs_of) -> bool:
+    """Return True if `subject` has placeholder file attributes."""
     if subject.st is None:
         return False
     attrs = attrs_of(subject.orig, subject.st) if attrs_of else getattr(subject.st, "st_file_attributes", 0)
@@ -267,6 +281,7 @@ def _is_placeholder(subject: _Subject, attrs_of) -> bool:
 
 
 def _develop_pairs(view: CatalogView, path_norm: str):
+    """Yield `(developed, settings)` pairs for `path_norm` in `view`."""
     developed = view.developed.get(path_norm, ())
     return zip(developed, view.settings.get(path_norm) or [None] * len(developed))
 
@@ -297,6 +312,7 @@ def _lift(path_norm, views, hashes, stat, attrs_of) -> tuple[str, str]:
 
 
 def _verdict(subjects, views, photo_ix, coverage_complete, attrs_of, lifted) -> tuple[str, str]:
+    """Evaluate ordered hold rules across `subjects`, returning `(verdict, held_by_path)`."""
     tests = {
         "coverage_incomplete": lambda s: not coverage_complete,
         "kept_in_live": lambda s: s.is_reject and any(v.role == "live" and is_kept(v, s.norm, photo_ix[v.source]) for v in views),
@@ -316,6 +332,7 @@ def _verdict(subjects, views, photo_ix, coverage_complete, attrs_of, lifted) -> 
 
 
 def _root_state(subjects, root: int) -> str:
+    """Return the first non-OK archive state across `subjects` for `root`, or `OK`."""
     return next((s.states[root] for s in subjects if s.states[root] != reject_archive.OK), reject_archive.OK)
 
 
@@ -334,6 +351,7 @@ def _chain(pn: str, direct: dict[str, dict[str, str]]) -> dict[str, str]:
 
 def _one(pn, rejecters, views, photo_ix, evidence, coverage_complete, stat, attrs_of, hashes,
          sides, direct) -> tuple[Reject, list[str]]:
+    """Decide one `Reject` row and return `(Reject, direct_reject_sidecars)`."""
     path = rejecters[0].orig.get(pn, pn)
     subjects = _subjects(evidence, pn, path, sides, stat, attrs_of)
     twin, twin_settings = _lift(pn, views, hashes, stat, attrs_of)
@@ -389,6 +407,7 @@ def _hold_family(found: dict[str, Reject], owned: dict[str, list[str]], travelli
 
 def decide(views, evidence, *, coverage_complete: bool, stat=os.stat, attrs_of=None,
            hashes=reject_twin.EMPTY, files_sidecars: Mapping[str, str] = MappingProxyType({})) -> list[Reject]:
+    """Decide verdicts, holds, and family propagation for all rejects across `views` and `evidence`, returning sorted `Reject` rows."""
     if len(evidence) < 2:
         raise ValueError("the reject check needs the evidence of at least two archive roots")
     indexes = {v.source: base_index(v.sidecars) for v in views}

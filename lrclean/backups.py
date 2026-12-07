@@ -23,16 +23,19 @@ class NoRawUnder(Exception):
 
 
 def _raws(conn, roots: list[str]) -> list:
+    """Return inventoried photo rows under `roots` whose extension is a raw format."""
     return [r for r in classify.inventoried_files(conn, roots, photos_only=True)
             if r["ext"] in paths.RAW_EXTS]
 
 
 def _complete_roots(conn, backup_roots: list[str]) -> dict[int, str]:
+    """Return `{scan_id: root}` for `backup_roots` whose latest files scan is complete."""
     return {s.scan_id: s.root for s in classify.root_states(conn, backup_roots)
             if s.status == "complete"}
 
 
 def _index(rows, hashes, root_of: dict[int, str]) -> dict[tuple, list]:
+    """Index backup rows with valid sample hashes by `(size, sample)` and return the mapping."""
     index = defaultdict(list)
     for row in rows:
         h = hashes.get(row["id"])
@@ -56,6 +59,7 @@ def _candidates(lib_row, lib_h, index) -> list:
 
 
 def _best_per_root(lib_row, lib_h, index) -> dict[str, str]:
+    """Return `{root: 'verified' | 'sampled'}` giving the strongest match per backup root for `lib_row`."""
     best: dict[str, str] = {}
     for root, _row, h in _candidates(lib_row, lib_h, index):
         kind = _match(lib_h, h)
@@ -71,6 +75,7 @@ def _rel_parts(row, base_norm: str) -> list[str]:
 
 
 def _group(row, photo_norm: str, depth: int) -> str:
+    """Return the report group folder label for `row` at `depth` below `photo_norm`."""
     if not row["path_norm"].startswith(photo_norm + "/"):
         return OUTSIDE
     folders = _rel_parts(row, photo_norm)[:-1]
@@ -78,15 +83,18 @@ def _group(row, photo_norm: str, depth: int) -> str:
 
 
 def _top_folder(row, root: str) -> str:
+    """Return the top-level folder name of `row` under `root`, or `TOP_OF_ROOT`."""
     rest = _rel_parts(row, paths.norm(root).rstrip("/"))
     return rest[0] if len(rest) > 1 else TOP_OF_ROOT
 
 
 def _roots_text(counts: Counter) -> str:
+    """Format per-root match counts as a sorted semicolon-joined string."""
     return ";".join(f"{root}={n}" for root, n in sorted(counts.items()))
 
 
 def _year_rows(lib, hashes, index, roots, photo_root, depth, note) -> list[dict]:
+    """Aggregate backup copy coverage across library raws by folder group and return report rows."""
     photo_norm = paths.norm(photo_root).rstrip("/")
     groups = defaultdict(lambda: {"sampled": 0, "verified": 0, "none": 0, "bytes": 0,
                                   "roots": Counter(dict.fromkeys(roots, 0))})
@@ -133,6 +141,7 @@ def _backup_only_rows(back, hashes, root_of, lib_by_key, lib_sizes, unsampled_si
 
 def external_copy_rows(conn, *, photo_root: str, group_depth: int, library_roots: list[str],
                        backup_roots: list[str]) -> list[dict]:
+    """Build sorted section-5 report rows for library raws and backup-only raws and return them."""
     states = classify.root_states(conn, backup_roots)
     root_of = {s.scan_id: s.root for s in states if s.status == "complete"}
     unread = [f"{s.root} ({s.status.replace('_', ' ')})" for s in states
@@ -159,6 +168,7 @@ def external_copy_rows(conn, *, photo_root: str, group_depth: int, library_roots
 
 def verify(conn, folder: str, *, library_roots: list[str], backup_roots: list[str],
            opener=hashing.open_binary, stat=os.stat, now=store.utc_now) -> dict:
+    """Full-hash library raws under `folder` and their backup candidates, returning status counts."""
     counts = dict.fromkeys(("verified", "mismatch", "no_copy", "skipped_placeholder",
                             "changed", "unreadable"), 0)
     status_of: dict[int, str] = {}

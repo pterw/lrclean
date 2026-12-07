@@ -28,6 +28,7 @@ class Seams(NamedTuple):
 
 
 def append(path: str, data: bytes) -> None:
+    """Append `data` to `path` and flush and fsync to disk; returns None."""
     with open(path, "ab") as handle:
         handle.write(data)
         handle.flush()
@@ -35,6 +36,7 @@ def append(path: str, data: bytes) -> None:
 
 
 def write(path: str, data: bytes) -> None:
+    """Atomically write `data` to `path` via a sibling temp file, fsync, and replace; returns None."""
     fd, temp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(path)), suffix=".tmp")
     try:
         with os.fdopen(fd, "wb") as handle:
@@ -75,14 +77,17 @@ class Ctx(NamedTuple):
 
 
 def new_ctx(seams: Seams, folders: Folders, base: str, batch: str) -> Ctx:
+    """Construct and return a new mover `Ctx` with an unset stop event."""
     return Ctx(seams, folders, base, batch, threading.Event())
 
 
 def _key(path: str) -> str:
+    """Return the normalized absolute path key for `path`."""
     return paths.norm(os.path.abspath(path))
 
 
 def _folder(folders: Folders, kind: str):
+    """Return the configured folder root for `kind`, or None if `kind` is unknown."""
     return {"journal": os.path.join(folders.base, "work", "journal"),
             "out": os.path.join(folders.base, "out"),
             "staging": os.path.join(folders.base, "work", "staging"),
@@ -90,6 +95,7 @@ def _folder(folders: Folders, kind: str):
 
 
 def allowed(folders: Folders, path: str, kind: str) -> bool:
+    """Decide whether absolute `path` lies within the folder allowed for `kind`; returns bool."""
     folder = _folder(folders, kind)
     if folder is None or not os.path.isabs(path):
         return False
@@ -98,17 +104,20 @@ def allowed(folders: Folders, path: str, kind: str) -> bool:
 
 
 def check_write(folders: Folders, path: str, kind: str) -> None:
+    """Enforce folder containment for `path` and `kind`, raising `WriteRefused` if outside; returns None."""
     if not allowed(folders, path, kind):
         raise WriteRefused(f"{kind} write refused outside its folder: {path}")
 
 
 def guard(ctx: Ctx, path: str, kind: str) -> None:
+    """Check write containment for `path` and raise `Stopped` if the stall watch fired; returns None."""
     check_write(ctx.folders, path, kind)
     if ctx.stop.is_set():
         raise Stopped("the stall watch stopped the mover")
 
 
 def watch(work, *, ctx: Ctx, stall_seconds: float, journal_write, poll: float = 0.05) -> tuple[object, bool]:
+    """Run `work(tick)` under a stall watchdog thread, returning `(result, stalled)`."""
     clock = ctx.seams.clock
     last = [clock()]
     finished = threading.Event()

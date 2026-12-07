@@ -26,6 +26,7 @@ class RowResult(NamedTuple):
 
 
 def _look(ctx: Ctx, path: str):
+    """Stat `path` via seams, returning the stat result, `GONE`, or `UNREADABLE`."""
     try:
         return ctx.seams.stat(paths.fs_path(path))
     except (FileNotFoundError, NotADirectoryError):
@@ -35,6 +36,7 @@ def _look(ctx: Ctx, path: str):
 
 
 def _effective(entry: Entry, ctx: Ctx) -> str:
+    """Resolve an open journal entry on disk, returning its effective state string."""
     if not entry.state.startswith("open_"):
         return entry.state
     looked = place(entry, ctx)
@@ -42,6 +44,7 @@ def _effective(entry: Entry, ctx: Ctx) -> str:
 
 
 def _outside_refusal(entry: Entry, ctx: Ctx) -> str:
+    """Return 'outside_folders' if `entry` paths leave configured source/staging folders, else ''."""
     try:
         check_write(ctx.folders, entry.original, "source")
         check_write(ctx.folders, entry.staged, "staging")
@@ -51,19 +54,23 @@ def _outside_refusal(entry: Entry, ctx: Ctx) -> str:
 
 
 def _link_refusal(entry: Entry, ctx: Ctx) -> str:
+    """Return 'parent_link' if `entry.original` has a link in its path under `photo_root`, else ''."""
     return "parent_link" if link_in_path(ctx.folders.photo_root, entry.original, ctx) else ""
 
 
 def _parent_refusal(entry: Entry, ctx: Ctx) -> str:
+    """Return 'parent_missing' if the parent folder of `entry.original` is missing or not a directory, else ''."""
     parent = _look(ctx, os.path.dirname(entry.original))
     return "parent_missing" if isinstance(parent, str) or not stat.S_ISDIR(parent.st_mode) else ""
 
 
 def _original_refusal(entry: Entry, ctx: Ctx) -> str:
+    """Return '' if `entry.original` is `GONE`, else 'original_exists'."""
     return "" if _look(ctx, entry.original) == GONE else "original_exists"
 
 
 def _staged_refusal(entry: Entry, ctx: Ctx) -> str:
+    """Return 'staged_missing' or 'staged_changed' if `entry.staged` is missing or altered, else ''."""
     staged = _look(ctx, entry.staged)
     if staged == GONE:
         return "staged_missing"
@@ -74,11 +81,13 @@ def _staged_refusal(entry: Entry, ctx: Ctx) -> str:
 
 
 def _file_refusal(entry: Entry, ctx: Ctx) -> str:
+    """Run all per-file undo safety checks for `entry`, returning the first refusal reason or ''."""
     return (_outside_refusal(entry, ctx) or _link_refusal(entry, ctx) or _parent_refusal(entry, ctx)
             or _original_refusal(entry, ctx) or _staged_refusal(entry, ctx))
 
 
 def _row_refusal(looked: list[tuple[Entry, str]], ctx: Ctx) -> str:
+    """Check row-level and staged-file undo refusals across `looked`, returning the first reason or ''."""
     states = [state for _entry, state in looked]
     if "purged" in states:
         return "purged"
@@ -88,6 +97,7 @@ def _row_refusal(looked: list[tuple[Entry, str]], ctx: Ctx) -> str:
 
 
 def _restore(entry: Entry, ctx: Ctx, journal: Journal) -> None:
+    """Journal and rename `entry.staged` back to `entry.original`; returns None."""
     guard(ctx, entry.original, "source")
     guard(ctx, entry.staged, "staging")
     facts = {"row": entry.row, "original": entry.original, "bytes": entry.bytes, "mtime_ns": entry.mtime_ns,
@@ -98,6 +108,7 @@ def _restore(entry: Entry, ctx: Ctx, journal: Journal) -> None:
 
 
 def _undo_row(group: list[Entry], ctx: Ctx, journal: Journal, apply: bool) -> RowResult:
+    """Evaluate and optionally restore one row's staged files in reverse order, returning a `RowResult`."""
     looked = [(entry, _effective(entry, ctx)) for entry in group]
     todo = [entry for entry, state in reversed(looked) if state == "staged"]
     reason = _row_refusal(looked, ctx)
@@ -110,6 +121,7 @@ def _undo_row(group: list[Entry], ctx: Ctx, journal: Journal, apply: bool) -> Ro
 
 
 def run_undo(entries: list[Entry], *, ctx: Ctx, journal: Journal, start: dict, apply: bool) -> list[RowResult]:
+    """Undo staged rows of `entries` in reverse row order (dry-run or apply), returning `RowResult` items."""
     if apply:
         journal.write("start", op="undo", batch=ctx.batch, **start)
     rows: dict[int, list[Entry]] = {}

@@ -40,6 +40,7 @@ EMPTY = HashIndex({}, {})
 
 
 def _counted(conn, scan_id: int):
+    """Yield `Hashed` records for non-excluded files in `scan_id` whose full hash matches current file facts."""
     for row in conn.execute(_COUNTING_ROWS, (scan_id, "lrdata", inventory.UNREADABLE, inventory.LINK)):
         mine = (row["size"], row["mtime_ns"], row["file_index"])
         valid = (row["h_size"], row["h_mtime_ns"], row["h_file_index"]) == mine
@@ -48,6 +49,7 @@ def _counted(conn, scan_id: int):
 
 
 def load_hashes(conn, library_roots: Sequence[str]) -> HashIndex:
+    """Load latest complete file-scan hashes for `library_roots` and return a `HashIndex`."""
     wanted = {paths.norm(root) for root in library_roots}
     rows: dict[str, set[Hashed]] = {}
     for scan in store.latest_scans(conn, "files"):
@@ -72,11 +74,13 @@ def _stat_now(hashed: Hashed, stat):
 
 
 def _is_placeholder(hashed: Hashed, st, attrs_of) -> bool:
+    """Return True if `hashed` has placeholder file attributes in `st`."""
     attrs = attrs_of(paths.fs_path(hashed.path_orig), st) if attrs_of else getattr(st, "st_file_attributes", 0)
     return paths.is_placeholder(attrs)
 
 
 def twin_candidates(index: HashIndex, path_norm: str, *, stat=os.stat, attrs_of=None) -> list[Hashed]:
+    """Find non-placeholder, distinct-inode files sharing full hash and size with `path_norm`, returning a list of `Hashed`."""
     mine = index.by_path.get(path_norm)
     mine_st = _stat_now(mine, stat) if mine else None
     if mine_st is None:

@@ -6,6 +6,7 @@ from collections import Counter
 from lrclean import backup, backup_plan, backup_verify, cli_common, paths
 
 def _require_connected_drive(run: cli_common._Run, root: str) -> None:
+    """Raise `ConfigError` if the drive anchor of `root` does not exist; return None."""
     anchor = os.path.splitdrive(os.path.abspath(root))[0]
     if anchor and not run.exists(anchor + "\\"):
         raise cli_common.ConfigError("archive_roots", f"the drive of {root} is not connected")
@@ -20,6 +21,7 @@ def _require_connected(run: cli_common._Run) -> list[str]:
 
 
 def _backup_plan(run: cli_common._Run) -> int:
+    """Execute the `backup-plan` subcommand, write manifests and summary to `out/`, and return `OK`."""
     roots = run.cfg["archive_roots"]
     try:
         plan = backup_plan.plan_manifests(
@@ -47,6 +49,7 @@ def _manifest_rows(run: cli_common._Run, check) -> tuple[list, int]:
 
 
 def _backup_run(run: cli_common._Run) -> int:
+    """Execute `backup-run` in dry-run or `--apply` mode and return the backup exit code."""
     roots = cli_common._require_archive_roots(run)
 
     def check(rows):
@@ -77,6 +80,7 @@ def _backup_run(run: cli_common._Run) -> int:
 
 
 def _backup_verify(run: cli_common._Run) -> int:
+    """Execute `backup-verify`, write `backup-verified-<n>.csv`, and return its verification exit code."""
     roots = cli_common._require_archive_roots(run)
     rows, n = _manifest_rows(run, lambda rows: backup_plan.archive_index(rows, roots))
     path = os.path.join(run.base, "out", f"backup-verified-{n}.csv")

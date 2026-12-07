@@ -11,6 +11,7 @@ def _mover(command):
     """A refusal of the B2 mover gives its own code; any other `ValueError` (a list, a journal) is exit 2;
     an `OSError` (a rename, a remove, a journal append, the results file) is exit 6 and names the journal."""
     def guarded(run: cli_common._Run) -> int:
+        """Run command, mapping ValueError to ConfigError and OSError to HELD."""
         try:
             return command(run)
         except ValueError as exc:
@@ -21,6 +22,7 @@ def _mover(command):
 
 
 def _io_stop(run: cli_common._Run, exc: OSError) -> str:
+    """Format the error message for an OSError, naming the active journal path if one exists."""
     head = f"{run.args.command} stopped on an error ({exc})"
     journal = next(iter(run.journals), None)
     if journal is None or not run.exists(journal):
@@ -29,16 +31,19 @@ def _io_stop(run: cli_common._Run, exc: OSError) -> str:
 
 
 def _open_journal(run: cli_common._Run, ctx, batch: str):
+    """Open the batch's mover journal, record its path on run.journals, and return it."""
     journal = mover_journal.Journal(os.path.join(run.base, "work", "journal", f"mover-{batch}.jsonl"), ctx)
     run.journals.append(journal.path)
     return journal
 
 
 def _mover_ctx(run: cli_common._Run, batch: str):
+    """Build and return a mover Ctx for the given batch and configured photo root."""
     return mover_seams.new_ctx(run.seams, mover_seams.Folders(run.base, run.cfg["photo_root"]), run.base, batch)
 
 
 def _read_bytes(run: cli_common._Run, path: str) -> bytes:
+    """Read and return raw bytes from path via run.opener, raising ConfigError on OSError."""
     try:
         with run.opener(path) as handle:
             return handle.read()
@@ -114,6 +119,7 @@ def _write_results(run: cli_common._Run, op: str, batch: str, ctx, journal) -> N
 
 
 def _finished(batch: str, journal, results_path: str | None, *, file=None) -> None:
+    """Print the batch name and any journal or results path to file (stdout by default)."""
     print(f"batch {batch}", file=file)
     if journal is not None:
         print(f"journal {journal.path}", file=file)
@@ -124,6 +130,7 @@ def _finished(batch: str, journal, results_path: str | None, *, file=None) -> No
 def _with_stall_notice(ctx: mover_seams.Ctx, journal, apply: bool) -> mover_seams.Ctx:
     """Name the batch and any journal before abort, using only facts already in hand."""
     def abort(code):
+        """Print batch and journal notice to stderr before calling ctx.seams.abort."""
         _finished(ctx.batch, journal if apply else None, None, file=sys.stderr)
         ctx.seams.abort(code)
 
@@ -131,6 +138,7 @@ def _with_stall_notice(ctx: mover_seams.Ctx, journal, apply: bool) -> mover_seam
 
 
 def _load_journal(run: cli_common._Run):
+    """Validate the batch name, read its journal with a start line, and return (ctx, journal, entries)."""
     batch = run.args.batch
     if not mover_files.valid_batch(batch):
         raise cli_common.ConfigError("batch", f"not a batch name (YYYYMMDDTHHMMSSZ): {batch}")
@@ -147,6 +155,7 @@ def _load_journal(run: cli_common._Run):
 
 def _refusals(run: cli_common._Run, op: str, ctx, sources: list, approval, list_sha256: str | None = None,
               listing=mover_list.REJECTS) -> None:
+    """Gather mover gate facts for op and raise the first applicable Refusal, if any."""
     stale = cli_common._stale_catalogs(run)
     facts = mover_gate.gather(op, cfg=run.cfg, ctx=ctx, conn=run.conn, processes=run.processes, stale=stale,
                               coverage=cli_common._coverage_of(run, stale, *cli_common._unseen_catalogs(run)),
@@ -155,6 +164,7 @@ def _refusals(run: cli_common._Run, op: str, ctx, sources: list, approval, list_
 
 
 def _stage(run: cli_common._Run) -> int:
+    """Execute or dry-run the stage subcommand for an approved removal list and return an exit code."""
     args = run.args
     listing = mover_list.check_list_path(args.list, run.base)
     data = _read_bytes(run, args.list)
@@ -195,6 +205,7 @@ def _stage(run: cli_common._Run) -> int:
 
 
 def _undo(run: cli_common._Run) -> int:
+    """Execute or dry-run the undo subcommand for a batch journal and return an exit code."""
     ctx, journal, entries = _load_journal(run)
     apply = run.args.apply
     results = _say_never_moved(mover_undo.run_undo(entries, ctx=ctx, journal=journal, start={}, apply=apply),
@@ -211,6 +222,7 @@ def _undo(run: cli_common._Run) -> int:
 
 
 def _staged_map(entries) -> dict[tuple[int, str], str]:
+    """Map each (row, original) pair in entries to its staged path."""
     return {(entry.row, entry.original): entry.staged for entry in entries}
 
 
@@ -234,6 +246,7 @@ def _say_never_moved(results: list, entries: list, ctx) -> list:
 
 
 def _purge(run: cli_common._Run) -> int:
+    """Execute or dry-run the purge subcommand for an approved purge set and return an exit code."""
     args = run.args
     ctx, journal, entries = _load_journal(run)
     roots = cli_common._require_archive_roots(run)
@@ -261,6 +274,7 @@ def _purge(run: cli_common._Run) -> int:
 
 
 def _nothing_to_purge(batch: str, looked: list) -> None:
+    """Print why no files in batch remain to be purged."""
     # an open stage step (no `end`) that is done or unplaced is a result, so here it was never carried out
     if any(entry.state == "open_stage" for entry, _ in looked):
         print(f"nothing to purge: the stage step of batch {batch} was never carried out; the file is at its "
@@ -270,6 +284,7 @@ def _nothing_to_purge(batch: str, looked: list) -> None:
 
 
 def _is_staged(ctx, path: str) -> bool:
+    """Return True if path currently exists on disk according to ctx.seams.stat."""
     try:
         ctx.seams.stat(paths.fs_path(path))
     except OSError:

@@ -22,10 +22,12 @@ _SEP = re.compile(r"([\\/])")
 
 
 def _yn(flag: bool) -> str:
+    """Return 'yes' when flag is True, else 'no'."""
     return "yes" if flag else "no"
 
 
 def _complete_scan_ids(conn, roots: list[str]) -> list[int]:
+    """Return sorted scan IDs for roots whose latest files scan is complete."""
     return sorted(s.scan_id for s in classify.root_states(conn, roots) if s.status == "complete")
 
 
@@ -50,6 +52,7 @@ def _recorded_kinds(conn, excluded_catalogs: Collection[str]) -> tuple[set[str],
 
 def pair_rows(conn, *, library_roots: list[str], excluded_catalogs: Collection[str],
               coverage_complete: bool) -> list[dict]:
+    """Aggregate RAW+JPEG pairs per folder from inventoried photos and return sorted report row dicts."""
     files = classify.inventoried_files(conn, library_roots, photos_only=True)
     raws, jpegs = defaultdict(list), defaultdict(list)
     for f in files:
@@ -88,6 +91,7 @@ def pair_rows(conn, *, library_roots: list[str], excluded_catalogs: Collection[s
 
 
 def _catalogs_by_parent(conn) -> dict[str, list]:
+    """Group latest catalog rows by normalized parent folder, paired with each catalog's stem."""
     ids = [s["id"] for s in store.latest_scans(conn, "catalogs")]
     by_parent = defaultdict(list)
     if not ids:
@@ -100,6 +104,7 @@ def _catalogs_by_parent(conn) -> dict[str, list]:
 
 
 def container_rows(conn, *, library_roots: list[str], coverage_complete: bool) -> list[dict]:
+    """Build sorted report row dicts for .lrdata containers, deciding whether preview caches are reclaimable."""
     ids = _complete_scan_ids(conn, library_roots)
     if not ids:
         return []
@@ -139,6 +144,7 @@ def _app_folder(folder_orig: str) -> str | None:
 
 
 def loose_rows(conn, *, library_roots: list[str], photo_root: str) -> list[dict]:
+    """Group photo files outside photo_root by folder (collapsing app folders) and return sorted row dicts."""
     root = paths.norm(photo_root)
     acc = {}
     for f in classify.inventoried_files(conn, library_roots, photos_only=True):
@@ -160,9 +166,11 @@ def loose_rows(conn, *, library_roots: list[str], photo_root: str) -> list[dict]
 
 def not_read_rows(conn, *, library_roots: list[str], backup_roots: list[str],
                   coverage: classify.Coverage) -> list[dict]:
+    """Collect unread roots, unreadable folders, unfollowed links, placeholders, and coverage limits into sorted row dicts."""
     rows = []
 
     def add(kind, item, detail, how):
+        """Append a formatted row dict to rows."""
         rows.append({"kind": kind, "item": item, "detail": detail, "how_decided": how})
 
     backups = {paths.norm(r) for r in backup_roots}

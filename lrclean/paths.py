@@ -15,6 +15,7 @@ _EXT_UNC_PREFIX = "\\\\?\\UNC\\"
 
 
 def _strip_prefix(path: str) -> str:
+    """Strip Windows `\\\\?\\` or `\\\\?\\UNC\\` extended-length prefix from `path` and return it."""
     if path.startswith(_EXT_UNC_PREFIX):
         return "\\\\" + path[len(_EXT_UNC_PREFIX):]
     if path.startswith(_EXT_PREFIX):
@@ -23,6 +24,7 @@ def _strip_prefix(path: str) -> str:
 
 
 def norm(path: str) -> str:
+    """Return normalized NFC lowercase forward-slash path for `path` (empty string if empty)."""
     if not path:
         return ""
     text = _strip_prefix(path).replace("\\", "/")
@@ -35,6 +37,7 @@ def norm(path: str) -> str:
 
 
 def fs_path(path: str) -> str:
+    """Return Windows extended-length path when `path` exceeds `LONG_LIMIT`, otherwise `path` unchanged."""
     if len(path) <= LONG_LIMIT or path.startswith(_EXT_PREFIX):
         return path
     if path.startswith(("\\\\", "//")):
@@ -50,14 +53,17 @@ def name_units(name: str) -> int:
 
 
 def signed64(n: int) -> int:
+    """Convert unsigned 64-bit integer `n` to signed two's-complement 64-bit `int` and return it."""
     return n if n < 2**63 else n - 2**64
 
 
 def is_placeholder(attrs: int) -> bool:
+    """Return True if Windows file attributes `attrs` indicate an online-only placeholder."""
     return bool(attrs & PLACEHOLDER_MASK)
 
 
 def volume(path: str) -> str:
+    """Return lowercase drive letter prefix (e.g. 'c:') for `path`, or '' if none."""
     text = _strip_prefix(path)
     if len(text) >= 2 and text[1] == ":" and text[0].isalpha():
         return text[:2].lower()
@@ -65,6 +71,7 @@ def volume(path: str) -> str:
 
 
 def split_path(path: str) -> tuple[str, str]:
+    """Split `path` on the last '/' or '\\\\', returning `(folder, name)`."""
     cut = max(path.rfind("/"), path.rfind("\\"))
     if cut < 0:
         return "", path
@@ -72,10 +79,12 @@ def split_path(path: str) -> tuple[str, str]:
 
 
 def make_container(kind: str, folder_norm: str) -> str:
+    """Format and return container tag `'<kind>:<folder_norm>'`."""
     return f"{kind}:{folder_norm}"
 
 
 def split_container(value: str) -> tuple[str, str] | None:
+    """Split container tag `value` into `(kind, folder)`, or return None if empty."""
     if not value:
         return None
     kind, _, folder = value.partition(":")
