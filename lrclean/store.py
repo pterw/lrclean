@@ -29,10 +29,12 @@ _INT_COLUMNS = {
 
 
 def _kind(col: str) -> str:
+    """Return SQLite column type ('INTEGER' or 'TEXT') for column `col`."""
     return "INTEGER" if col in _INT_COLUMNS else "TEXT"
 
 
 def _create_sql(table: str, columns: tuple[str, ...]) -> str:
+    """Build and return `CREATE TABLE IF NOT EXISTS` SQL statement for `table`."""
     parts = []
     for col in columns:
         kind = _kind(col)
@@ -42,6 +44,7 @@ def _create_sql(table: str, columns: tuple[str, ...]) -> str:
 
 
 def connect(db_path: str) -> sqlite3.Connection:
+    """Open or create the SQLite work database at `db_path`, migrate schema, and return the connection."""
     folder = os.path.dirname(db_path)
     if folder:
         os.makedirs(folder, exist_ok=True)
@@ -64,10 +67,12 @@ def connect(db_path: str) -> sqlite3.Connection:
 
 
 def utc_now() -> str:
+    """Return current UTC timestamp formatted as `YYYY-MM-DDTHH:MM:SSZ`."""
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def begin_scan(conn, root: str, kind: str, now=utc_now) -> int:
+    """Insert and commit a running scan row for `root` and `kind`, returning its `scan_id`."""
     scan_id = insert_row(conn, "scan", root=root, kind=kind, started=now(),
                          finished="", status="running")
     conn.commit()
@@ -75,12 +80,14 @@ def begin_scan(conn, root: str, kind: str, now=utc_now) -> int:
 
 
 def finish_scan(conn, scan_id: int, status: str, now=utc_now) -> None:
+    """Update scan `scan_id` with `status` and finish timestamp and commit; returns None."""
     conn.execute('UPDATE "scan" SET status = ?, finished = ? WHERE id = ?',
                  (status, now(), scan_id))
     conn.commit()
 
 
 def latest_scans(conn, kind: str) -> list[sqlite3.Row]:
+    """Return the latest scan row per normalized root for `kind`, ordered by scan `id`."""
     newest: dict[str, sqlite3.Row] = {}
     for row in conn.execute('SELECT * FROM "scan" WHERE kind = ? ORDER BY id', (kind,)):
         newest[paths.norm(row["root"])] = row
@@ -88,6 +95,7 @@ def latest_scans(conn, kind: str) -> list[sqlite3.Row]:
 
 
 def _check(table: str, values: dict) -> None:
+    """Validate `table` name and column keys in `values`, raising `ValueError` if unknown; returns None."""
     if table not in TABLES:
         raise ValueError(f"unknown table: {table}")
     unknown = sorted(set(values) - set(TABLES[table]))
@@ -96,6 +104,7 @@ def _check(table: str, values: dict) -> None:
 
 
 def _insert(conn, verb: str, table: str, values: dict) -> int:
+    """Validate and execute `<verb> INTO <table>` for `values`, returning `lastrowid`."""
     _check(table, values)
     cols = list(values)
     names = ", ".join(f'"{c}"' for c in cols)
@@ -105,10 +114,12 @@ def _insert(conn, verb: str, table: str, values: dict) -> int:
 
 
 def insert_row(conn, table: str, **values) -> int:
+    """Insert one row into `table` without committing and return `lastrowid`."""
     return _insert(conn, "INSERT", table, values)
 
 
 def insert_many(conn, table: str, rows: list[dict]) -> None:
+    """Validate and insert all `rows` into `table` and commit; returns None."""
     for row in rows:
         _check(table, row)
     for row in rows:
@@ -117,6 +128,7 @@ def insert_many(conn, table: str, rows: list[dict]) -> None:
 
 
 def put_hash(conn, **values) -> None:
+    """Insert or replace one row in `hash` keyed by `file_id` and commit; returns None."""
     if "file_id" not in values:
         raise ValueError("put_hash needs file_id")
     _insert(conn, "INSERT OR REPLACE", "hash", values)

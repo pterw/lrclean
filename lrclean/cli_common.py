@@ -45,6 +45,7 @@ class _Run(NamedTuple):
 
 
 def _exclude(run: _Run) -> list[str]:
+    """Return configured exclude paths plus the tool base directory."""
     return [*run.cfg["exclude"], run.base]
 
 
@@ -75,6 +76,7 @@ def _partial_lines(run: _Run, roots: list[str]) -> list[str]:
 
 
 def _require_archive_roots(run: _Run) -> list[str]:
+    """Validate and return configured archive roots, raising ConfigError when missing or invalid."""
     roots = run.cfg.get("archive_roots")
     if roots is None:
         raise ConfigError("archive_roots", "missing")
@@ -88,6 +90,7 @@ def _require_archive_roots(run: _Run) -> list[str]:
 
 
 def _latest_catalogs(conn) -> list:
+    """Return all catalog rows belonging to the latest catalogs scans."""
     ids = [s["id"] for s in store.latest_scans(conn, "catalogs")]
     if not ids:
         return []
@@ -108,12 +111,14 @@ def _unseen_catalogs(run: _Run) -> tuple[list[str], list[str]]:
 
 
 def _stale_catalogs(run: _Run) -> list[str]:
+    """Return sorted paths of stored catalogs whose on-disk files changed or gained a lock."""
     return sorted(c["source_path"] for c in _latest_catalogs(run.conn)
                   if catalogs.is_stale(c["source_path"], c["size"], c["mtime_ns"],
                                        c["wal_bytes"] or 0, c["has_lock"] or 0, run.stat))
 
 
 def _coverage_of(run: _Run, stale: list[str], unseen: list[str], unlisted: list[str]) -> classify.Coverage:
+    """Compute and return catalog coverage from config roots, stale catalogs, unseen catalogs, and unlisted folders."""
     cfg = run.cfg
     gone, non_dir = classify.absent_catalog_roots(cfg["catalog_roots"], stat=run.stat)
     return classify.coverage(
@@ -124,10 +129,12 @@ def _coverage_of(run: _Run, stale: list[str], unseen: list[str], unlisted: list[
 
 
 def _refuse(refusal) -> None:
+    """Raise refusal when non-None; otherwise return None."""
     if refusal:
         raise refusal
 
 
 def _fail(code: int, message: str) -> int:
+    """Print message to stderr and return exit code."""
     print(message, file=sys.stderr)
     return code

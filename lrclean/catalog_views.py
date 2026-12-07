@@ -32,6 +32,7 @@ MISSING_HOW = {
 
 
 def _latest_catalogs(conn) -> list:
+    """Return all catalog rows belonging to the latest `catalogs` scans."""
     scan_ids = [s["id"] for s in store.latest_scans(conn, "catalogs")]
     if not scan_ids:
         return []
@@ -40,10 +41,12 @@ def _latest_catalogs(conn) -> list:
 
 
 def _text(value) -> str:
+    """Return `value` as a string, or `''` when `value` is None."""
     return "" if value is None else str(value)
 
 
 def catalog_inventory_rows(conn, *, excluded_catalogs: list[str]) -> list[dict]:
+    """Build sorted section-1 catalog inventory report rows and return them."""
     counts = {r[0]: r[1] for r in conn.execute(
         'SELECT catalog_id, COUNT(*) FROM "record" GROUP BY catalog_id')}
     skip = {paths.norm(p) for p in excluded_catalogs}
@@ -63,6 +66,7 @@ def catalog_inventory_rows(conn, *, excluded_catalogs: list[str]) -> list[dict]:
 
 
 def date_matches(mtime_ns: int, capture_time: str) -> bool:
+    """Return True when `mtime_ns` matches `capture_time` within whole-hour offsets up to 14 hours."""
     try:
         taken = datetime.fromisoformat(capture_time)
         if taken.tzinfo is None:
@@ -76,15 +80,18 @@ def date_matches(mtime_ns: int, capture_time: str) -> bool:
 
 
 def _name(path_norm: str) -> str:
+    """Return the filename component of normalized path `path_norm`."""
     return paths.split_path(path_norm)[1]
 
 
 def _lookup(states: list[classify.RootState]) -> list[tuple[str, str]]:
+    """Return `(normalized_root, status)` pairs sorted longest-root first for prefix matching."""
     pairs = [(paths.norm(s.root), s.status) for s in states]
     return sorted(pairs, key=lambda p: -len(p[0]))
 
 
 def _status_of(path_norm: str, lookup: list[tuple[str, str]]) -> str | None:
+    """Return the scan status of the most specific root containing `path_norm`, or None."""
     for root, status in lookup:
         prefix = root if root.endswith("/") else root + "/"
         if path_norm == root or path_norm.startswith(prefix):
@@ -107,6 +114,7 @@ def _photo_records(conn, catalog_ids: list[int]) -> dict[int, dict[tuple, list]]
 
 
 def _backup_index(conn, backup_roots: list[str]) -> dict[str, list[int]]:
+    """Index inventoried backup files by filename to their `mtime_ns` values and return the map."""
     index: dict[str, list[int]] = defaultdict(list)
     for f in classify.inventoried_files(conn, backup_roots):
         index[_name(f["path_norm"])].append(f["mtime_ns"])
@@ -115,6 +123,7 @@ def _backup_index(conn, backup_roots: list[str]) -> dict[str, list[int]]:
 
 def _uncatalogued(conn, shoot_ids: list[int], library_roots: list[str],
                   excluded: list[str]) -> dict[int, int]:
+    """Count unrecorded library photos under each shoot catalog's absolute roots and return `{catalog_id: count}`."""
     shoot_ids = set(shoot_ids)
     folders: dict[str, set[int]] = defaultdict(set)
     for r in conn.execute('SELECT catalog_id, path_norm FROM "catalog_root" WHERE via = ?',
@@ -139,6 +148,7 @@ def _uncatalogued(conn, shoot_ids: list[int], library_roots: list[str],
 
 
 def _root_folders(conn, catalog_id: int, exists) -> str:
+    """Return a semicolon-joined `path=exists|missing` summary of a catalog's absolute root folders."""
     rows = conn.execute('SELECT path_orig FROM "catalog_root" WHERE catalog_id = ? AND via = ?',
                         (catalog_id, "absolute")).fetchall()
     return ";".join(f'{p}={"exists" if exists(paths.fs_path(p)) else "missing"}'
@@ -147,6 +157,7 @@ def _root_folders(conn, catalog_id: int, exists) -> str:
 
 def shoot_catalog_rows(conn, *, library_roots: list[str], backup_roots: list[str],
                        excluded_catalogs: list[str], exists=os.path.exists) -> list[dict]:
+    """Build sorted section-2 shoot-catalog report rows comparing records against scans and return them."""
     catalogs = _latest_catalogs(conn)
     shoots = [c for c in catalogs if c["role"] == "shoot"]
     if not shoots:
@@ -189,6 +200,7 @@ def shoot_catalog_rows(conn, *, library_roots: list[str], backup_roots: list[str
 
 
 def _count_leftover(row: dict, key: tuple, names: set[str], backup: dict) -> None:
+    """Increment missing and backup lower-bound counters on `row` for an unmoved missing photo; return None."""
     name, taken, _ = key
     same_name = name in names
     row["missing_same_name_only" if same_name else "missing_nothing"] += 1
@@ -198,6 +210,7 @@ def _count_leftover(row: dict, key: tuple, names: set[str], backup: dict) -> Non
 
 
 def _record_state(rec, lookup, drive_exists, drives: dict) -> str:
+    """Classify an absent record as `missing`, `drive_not_connected`, or `not_read` and return the state."""
     status = _status_of(rec["path_norm"], lookup)
     if status == "complete":
         return "missing"
@@ -213,6 +226,7 @@ def _record_state(rec, lookup, drive_exists, drives: dict) -> str:
 
 def missing_rows(conn, *, live_catalog: str | None, library_roots: list[str],
                  backup_roots: list[str], drive_exists=os.path.exists) -> list[dict]:
+    """Build sorted section-8 report rows for live-catalog photos absent from scanned roots and return them."""
     if live_catalog is None:
         return []
     live = paths.norm(live_catalog)

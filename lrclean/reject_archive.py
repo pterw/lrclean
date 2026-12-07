@@ -25,6 +25,7 @@ class RootEvidence(NamedTuple):
 
 
 def _verified_keys(manifest: str, verified: str, stat) -> frozenset[tuple[str, str, int]]:
+    """Return `(norm_source, norm_dest, bytes)` keys for identical verified copies when `verified` is not older than `manifest`."""
     items = read_verified_list(verified)
     try:
         age_ok = stat(paths.fs_path(verified)).st_mtime_ns >= stat(paths.fs_path(manifest)).st_mtime_ns
@@ -40,6 +41,7 @@ def _verified_keys(manifest: str, verified: str, stat) -> frozenset[tuple[str, s
 
 
 def _root_evidence(out_dir: str, number: int, root: str, exists, stat) -> RootEvidence:
+    """Load one archive root's manifest rows and verified keys from `out_dir`, returning `RootEvidence`."""
     manifest = os.path.join(out_dir, f"backup-manifest-{number}.csv")
     verified = os.path.join(out_dir, f"backup-verified-{number}.csv")
     rows: dict[str, list[Row]] = {}
@@ -56,11 +58,13 @@ def _root_evidence(out_dir: str, number: int, root: str, exists, stat) -> RootEv
 
 def load_evidence(out_dir: str, archive_roots: list[str], *, exists=os.path.exists,
                   stat=os.stat) -> list[RootEvidence]:
+    """Load `RootEvidence` for each archive root in `archive_roots` and return the list."""
     return [_root_evidence(out_dir, number, root, exists, stat)
             for number, root in enumerate(archive_roots, start=1)]
 
 
 def _dest_state(row: Row, key: tuple[str, str, int], evidence: RootEvidence, stat, attrs_of) -> str:
+    """Decide whether `row.dest` exists as a non-placeholder verified copy of exact size, returning `OK` or `NO_ARCHIVE_COPY`."""
     if key not in evidence.verified:
         return NO_ARCHIVE_COPY
     try:
@@ -77,6 +81,7 @@ def _dest_state(row: Row, key: tuple[str, str, int], evidence: RootEvidence, sta
 
 def archive_state(evidence: RootEvidence, path: str, st, *, stat=os.stat,
                   attrs_of=None) -> tuple[str, str]:
+    """Evaluate archive backup state of `path` against `evidence`, returning `(state, dest_path)`."""
     key = paths.norm(path)
     copies = [row for row in evidence.rows.get(key, []) if row.action == "copy"]
     if len(copies) != 1:

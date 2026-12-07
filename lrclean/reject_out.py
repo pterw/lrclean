@@ -27,10 +27,12 @@ class SummaryInput(NamedTuple):
 
 
 def _cat(entries) -> str:
+    """Format `(source, role)` catalog entries as a semicolon-separated string and return it."""
     return ";".join(f"{source} ({role})" for source, role in entries)
 
 
 def _how(reject: Reject) -> str:
+    """Build and return the `how_decided` explanation string for `reject`."""
     cells = (f"{source}={n}" if n else f"{source}=0 (catalog-relative form only)" for source, n in reject.images)
     text = "images: " + "; ".join(cells)
     return f"{text}; held by: {reject.held_by}" if reject.held_by else text
@@ -42,6 +44,7 @@ def _travelling(rejects: Sequence[Reject]) -> set[str]:
 
 
 def _rejects_rows(rejects: Sequence[Reject], roots: int) -> tuple[list[str], list[list]]:
+    """Build header and data rows for `rejects.csv`, returning `(header, rows)`."""
     header = (["path", "bytes", "verdict", "rejected_by", "kept_by"]
               + [f"archive_{n}" for n in range(1, roots + 1)] + ["developed_in", "twin", "twin_settings", "how_decided"])
     rows = [[r.path, r.bytes, r.verdict, _cat(r.rejected_by), _cat(r.kept_by), *r.archive,
@@ -51,6 +54,7 @@ def _rejects_rows(rejects: Sequence[Reject], roots: int) -> tuple[list[str], lis
 
 
 def _removal_rows(rejects: Sequence[Reject], roots: int) -> tuple[list[str], list[list]]:
+    """Build header and data rows for `reject-removal-list.csv` excluding travelling sidecars, returning `(header, rows)`."""
     header = (["source", "bytes", "mtime_ns", "sidecars", "sidecar_bytes"]
               + [f"dest_{n}" for n in range(1, roots + 1)] + ["twin"])
     side = _travelling(rejects)
@@ -60,6 +64,7 @@ def _removal_rows(rejects: Sequence[Reject], roots: int) -> tuple[list[str], lis
 
 
 def _summary(rejects: Sequence[Reject], summary: SummaryInput, list_sha256: str) -> str:
+    """Render and return the Markdown text for `rejects-summary.md`."""
     side = _travelling(rejects)
     files: Counter = Counter(r.verdict for r in rejects)
     size: Counter = Counter()
@@ -92,6 +97,7 @@ def _summary(rejects: Sequence[Reject], summary: SummaryInput, list_sha256: str)
 
 
 def write_csv(path: str, header: list[str], rows: list[list]) -> None:
+    """Write `header` and `rows` to CSV `path` with UTF-8 BOM encoding; returns None."""
     with open(path, "w", encoding="utf-8-sig", newline="") as handle:
         writer = csv.writer(handle)
         writer.writerow(header)
@@ -99,6 +105,7 @@ def write_csv(path: str, header: list[str], rows: list[list]) -> None:
 
 
 def write_outputs(out_dir: str, rejects: Sequence[Reject], *, roots: int, summary: SummaryInput) -> list[str]:
+    """Atomically write the three reject-check output files in `out_dir`, returning their paths."""
     if any(len(r.archive) != roots or len(r.dests) != roots for r in rejects):
         raise ValueError("a reject does not carry one archive state and one destination per root")
     ordered = sorted(rejects, key=lambda r: paths.norm(r.path))

@@ -57,6 +57,7 @@ class _ReadFailed(Exception):
 
 
 def _stat(ctx: Ctx, path: str):
+    """Return stat result for path via ctx.seams.stat, or None on OSError."""
     try:
         return ctx.seams.stat(paths.fs_path(path))
     except OSError:
@@ -64,6 +65,7 @@ def _stat(ctx: Ctx, path: str):
 
 
 def _placeholder(ctx: Ctx, path: str, st) -> bool:
+    """Return True if st indicates an online-only cloud placeholder."""
     attrs = ctx.seams.attrs_of(path, st) if ctx.seams.attrs_of else getattr(st, "st_file_attributes", 0)
     return paths.is_placeholder(attrs)
 
@@ -76,6 +78,7 @@ def _sound_copy(ctx: Ctx, path: str, size: int, digest, sha: str):
 
 
 def _identity(st) -> tuple:
+    """Return the (size, mtime_ns, dev, ino) stat identity tuple."""
     return st.st_size, st.st_mtime_ns, st.st_dev, st.st_ino
 
 
@@ -96,6 +99,7 @@ def _verify(path, size, dests, twin, *, expect, roots, ctx, tick, hash_content, 
     opener = ticked(ctx.seams.opener, tick)
 
     def digest(target):
+        """Return full SHA-256 of target (or '' when hash_content is False), raising _ReadFailed on OSError."""
         try:
             return full_hash(target, opener) if hash_content else ""
         except OSError as exc:
@@ -134,11 +138,13 @@ def _verify(path, size, dests, twin, *, expect, roots, ctx, tick, hash_content, 
 
 def verify_copies(path: str, size: int, dests, twin: str, *, expect: str, roots, ctx: Ctx, tick,
                   seen: list) -> tuple[str, str]:
+    """Verify source, archive copies, and optional twin content and volume distinctness; return (reason, file_or_sha)."""
     return _verify(path, size, dests, twin, expect=expect, roots=roots, ctx=ctx, tick=tick, hash_content=True,
                    seen=seen)
 
 
 def _locate(path: str, ctx: Ctx, kind: str) -> str:
+    """Resolve path on disk case-insensitively, raising _Hold on missing or ambiguous names; return disk path."""
     folder, name = os.path.split(path)
     try:
         names = resolve(folder, name, ctx) if folder else []
@@ -152,6 +158,7 @@ def _locate(path: str, ctx: Ctx, kind: str) -> str:
 
 
 def _found(path: str, ctx: Ctx, kind: str):
+    """Locate path, stat it, and verify it is not a placeholder, raising _Hold otherwise; return (on_disk, stat)."""
     on_disk = _locate(path, ctx, kind)
     st = _stat(ctx, on_disk)
     if st is None:
@@ -173,6 +180,7 @@ def _family(row: ListRow, ctx: Ctx) -> list[tuple[str, str, object]]:
 
 
 def _keys(names) -> list[str]:
+    """Return normalized path keys for names."""
     return [paths.norm(name) for name in names]
 
 
@@ -198,6 +206,7 @@ def _unarchived(states, listed, path: str) -> str:
 
 
 def _facts(kind, path, st, dests, row, evidence, ctx, tick, hash_content) -> FileFacts:
+    """Verify archive and twin copies for one family member and return its FileFacts, raising _Hold on failure."""
     twin = row.twin if kind in MAIN_KINDS else ""
     reason, sha = _verify(path, st.st_size, dests, twin, expect="", roots=[ev.root for ev in evidence],
                           ctx=ctx, tick=tick, hash_content=hash_content, seen=[])
@@ -209,6 +218,7 @@ def _facts(kind, path, st, dests, row, evidence, ctx, tick, hash_content) -> Fil
 
 def check_row(row: ListRow, index: int, *, evidence: list[RootEvidence], ctx: Ctx, tick,
               hash_content: bool = True) -> RowCheck:
+    """Check a removal row and its family against disk state and archive evidence (rules 35-36); return RowCheck."""
     try:
         family = _family(row, ctx)
         archived = [_archived(kind, path, st, row, evidence, ctx) for kind, path, st in family]

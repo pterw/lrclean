@@ -15,12 +15,14 @@ SUMMARY = "copies-summary.md"
 
 
 def _list_rows(rows: Sequence, roots: int) -> tuple[list[str], list[list]]:
+    """Build CSV header and row lists for copy-removal-list.csv across roots destinations."""
     header = (["source", "bytes", "mtime_ns", "sidecars", "sidecar_bytes"]
               + [f"dest_{n}" for n in range(1, roots + 1)] + ["twin"])
     return header, [[r.path, r.bytes, r.mtime_ns, "", 0, *r.dests, r.twin] for r in rows]
 
 
 def _class_lines(title: str, rows: Sequence) -> list[str]:
+    """Format markdown summary lines grouping copy rows by parent folder with file and byte totals."""
     folders: dict[str, list[int]] = defaultdict(lambda: [0, 0])
     for r in rows:
         folder = folders[os.path.dirname(r.path)]
@@ -31,10 +33,12 @@ def _class_lines(title: str, rows: Sequence) -> list[str]:
 
 
 def unhashed_line(unhashed: int) -> str:
+    """Format the markdown bullet noting how many files lack a hash."""
     return f"- {unhashed} files not covered by hash: run hash"
 
 
 def _summary(built, summary: SummaryInput, list_sha256: str, unhashed: int) -> str:
+    """Render the full copies-summary.md markdown text for built results and return it."""
     lines = ["# Unrecorded copies", f"{GENERATED}{summary.generated}", "", "## Scans", ""]
     lines += [f"- {s['kind']} scan {s['id']} of {s['root']}: {s['status']}, finished {s['finished']}"
               for s in summary.scans] or ["- none"]
@@ -55,6 +59,7 @@ def _summary(built, summary: SummaryInput, list_sha256: str, unhashed: int) -> s
 
 
 def write_outputs(out_dir: str, built, *, roots: int, summary: SummaryInput, unhashed: int = 0) -> list[str]:
+    """Atomically write copy-removal-list.csv and copies-summary.md into out_dir and return their paths."""
     if any(len(r.dests) != roots for r in built.rows):
         raise ValueError("a copy does not carry one destination per root")
     targets = [os.path.join(out_dir, name) for name in (LIST, SUMMARY)]

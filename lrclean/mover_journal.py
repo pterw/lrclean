@@ -42,11 +42,13 @@ class Entry(NamedTuple):
 
 
 def _read(path: str, ctx: Ctx) -> bytes:
+    """Read and return raw bytes of path through ctx.seams.opener."""
     with ctx.seams.opener(path) as handle:
         return handle.read()
 
 
 def _parse(raw: bytes):
+    """Decode UTF-8 JSON bytes into a Python object, or return None if invalid."""
     try:
         return json.loads(raw.decode("utf-8"))
     except ValueError:  # includes UnicodeDecodeError and JSONDecodeError
@@ -63,6 +65,7 @@ def _known(item) -> bool:
 
 
 def read_journal(path: str, ctx: Ctx) -> list[dict]:
+    """Read complete journal lines, dropping torn lines followed by a marker, and return parsed dicts."""
     complete = _read(path, ctx).split(b"\n")[:-1]  # the last piece has no newline: torn, or empty
     parsed = [_parse(raw) for raw in complete]
     lines = []
@@ -77,18 +80,21 @@ def read_journal(path: str, ctx: Ctx) -> list[dict]:
 
 class Journal:
     def __init__(self, path: str, ctx: Ctx):
+        """Initialize a journal writer bound to path and mover context ctx."""
         self.path = path
         self.ctx = ctx
         self._ready = False
         self._rows: set[int] = set()
 
     def _allow(self, event: str, path: str) -> None:
+        """Verify path is allowed for event under ctx guard rules."""
         if event == "stalled":
             check_write(self.ctx.folders, path, "journal")
         else:
             guard(self.ctx, path, "journal")
 
     def _prepare(self, event: str) -> None:
+        """Ensure the journal folder exists and repair any trailing torn line with a marker."""
         folder = os.path.dirname(self.path)
         self._allow(event, folder)
         self.ctx.seams.makedirs(folder, exist_ok=True)
@@ -101,6 +107,7 @@ class Journal:
         self._ready = True
 
     def write(self, event: str, **fields) -> None:
+        """Validate event/fields and append one timestamped JSON line to the journal."""
         if event not in EVENTS or "at" in fields:
             raise ValueError(f"cannot write event {event!r} with fields {sorted(fields)}")
         self._allow(event, self.path)
@@ -110,11 +117,13 @@ class Journal:
         self.ctx.seams.append(self.path, line.encode())
 
     def _begin_fields(self, begin: dict) -> dict:
+        """Strip family count from begin fields after the first stage begin for a row; return dict."""
         first = begin["op"] == "stage" and begin["row"] not in self._rows
         self._rows.add(begin["row"])
         return begin if first else {key: value for key, value in begin.items() if key != "family"}
 
     def run_step(self, begin: dict, do, end):
+        """Write begin, run action (aborting if stalled), write end, and return the action result."""
         action = do
 
         def do():  # the begin append may have returned after the `stalled` line (rule 43)
@@ -128,6 +137,7 @@ class Journal:
 
 
 def entries(lines: list[dict]) -> list[Entry]:
+    """Fold begin/end journal lines into the latest Entry state per (row, original) and return them."""
     files: dict[tuple, dict] = {}
     family: dict[int, int] = {}
     for line in lines:
@@ -148,6 +158,7 @@ def entries(lines: list[dict]) -> list[Entry]:
 
 
 def _exists(ctx: Ctx, path: str):
+    """Return True if path exists, False if missing, or None if stat fails with another OSError."""
     try:
         ctx.seams.stat(paths.fs_path(path))
     except (FileNotFoundError, NotADirectoryError):
@@ -158,14 +169,17 @@ def _exists(ctx: Ctx, path: str):
 
 
 def _stage_place(original: bool, staged: bool) -> str:
+    """Classify an open stage entry's on-disk placement as 'not_done', 'done', or 'unplaced'."""
     return {(True, False): "not_done", (False, True): "done"}.get((original, staged), "unplaced")
 
 
 def _restore_place(original: bool, staged: bool) -> str:
+    """Classify an open restore entry's on-disk placement as 'done', 'not_done', or 'unplaced'."""
     return {(True, False): "done", (False, True): "not_done"}.get((original, staged), "unplaced")
 
 
 def _purge_place(original: bool, staged: bool) -> str:
+    """Classify an open purge entry's on-disk placement as 'not_done' or 'done'."""
     return "not_done" if staged else "done"
 
 
@@ -173,11 +187,13 @@ _PLACERS = {"open_stage": _stage_place, "open_purge": _purge_place, "open_restor
 
 
 def place(entry: Entry, ctx: Ctx) -> str:
+    """Determine the on-disk placement ('done', 'not_done', or 'unplaced') of an open journal entry."""
     facts = (_exists(ctx, entry.original), _exists(ctx, entry.staged))
     return "unplaced" if None in facts else _PLACERS[entry.state](*facts)
 
 
 def write_results(path: str, op: str, lines: list[dict], ctx: Ctx) -> None:
+    """Format op's journal entries and held rows as UTF-8 BOM CSV and write them to path."""
     guard(ctx, path, "out")
     mine = [e for e in entries(lines) if e.state.removeprefix("open_") in (op, _DONE[op])]
     rows = [(e.original, e.kind, e.staged, e.bytes, e.sha256, e.state, "") for e in mine]
