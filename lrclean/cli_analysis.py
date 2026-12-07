@@ -3,44 +3,14 @@
 import os
 from typing import Any, NamedTuple
 
-from lrclean import (backup_plan, backups, catalog_views, catalogs, classify, cli_common, copies,
-                   copy_out, file_views, hashing, inventory, mover_gate, mover_list, paths,
-                   reject_archive, reject_out, reject_twin, rejects, report, store, verdict_views)
-
-AS_STORED = "; describes the scans as stored: a file deleted, changed or excluded since is not read again (run inventory and hash again)"
-
-LIMITS = {
-    1: "counts every recorded file type, whatever its extension" + AS_STORED,
-    2: "photo and sidecar records only; other recorded types were not checked" + AS_STORED,
-    3: "only library files with a readable, complete catalog and scan coverage can be safe; "
-       "its rows are checked again when the report is written",
-    4: "files whose verdict needs a person to look",
-    5: "only complete backup roots can hold a copy; roots not read are listed in section 11" + AS_STORED,
-    6: "library photo files on complete roots only" + AS_STORED,
-    7: "library photo files on complete roots only; a catalog that could not be read may record them"
-       + AS_STORED,
-    8: "photo and sidecar records of the live catalog only; other recorded types were not checked"
-       + AS_STORED,
-    9: "library roots whose latest files scan is complete" + AS_STORED,
-    10: "library photo files outside the photo root" + AS_STORED,
-    11: "roots, folders, files and catalogs the scans could not read",
-}
+from lrclean import (backup_plan, backups, catalogs, classify, cli_common, copies, copy_out,
+                     hashing, inventory, mover_gate, mover_list, paths, reject_archive, reject_out,
+                     reject_twin, rejects, report, report_build, scan_state)
 
 
 def _scan_roots(run: cli_common._Run) -> list[str]:
     """Return the combined `library_roots` and `backup_roots` list in walk order."""
     return [*run.cfg["library_roots"], *run.cfg["backup_roots"]]
-
-
-def _library_scan_ids(conn, library_roots: list[str]) -> list[int]:
-    """Return latest `files` scan IDs for `library_roots`, raising `StepMissing` if any root was not scanned."""
-    latest = {paths.norm(s["root"]): s["id"] for s in store.latest_scans(conn, "files")}
-    ids = []
-    for root in library_roots:
-        if paths.norm(root) not in latest:
-            raise cli_common.StepMissing(f"run inventory first: no files scan for {root}")
-        ids.append(latest[paths.norm(root)])
-    return ids
 
 
 def _catalogs(run: cli_common._Run) -> int:
@@ -54,7 +24,7 @@ def _catalogs(run: cli_common._Run) -> int:
         exclude=cli_common._exclude(run), work_dir=os.path.join(run.base, "work"),
         live_catalog=run.cfg["live_catalog"], old_states=run.cfg["old_states"],
         processes=run.processes, now=run.now)
-    latest = cli_common._latest_catalogs(run.conn)
+    latest = scan_state.latest_catalogs(run.conn)
     bad = sum(1 for c in latest if c["status"] in ("unreadable", "partial"))
     print(f"catalogs stored: {len(ids)} ({bad} unreadable or partial)")
     this_run = set(ids)  # a catalog stored unreadable by an earlier run is not printed again
@@ -83,7 +53,9 @@ def _inventory(run: cli_common._Run) -> int:
 
 def _hash(run: cli_common._Run) -> int:
     """Execute the `hash` subcommand for library and backup files, returning `OK`."""
-    _library_scan_ids(run.conn, run.cfg["library_roots"])
+    _, missing = scan_state.library_scan_ids(run.conn, run.cfg["library_roots"])
+    if missing:
+        raise cli_common.StepMissing(missing)
     counts = hashing.hash_files(
         run.conn, library_roots=run.cfg["library_roots"],
         backup_roots=run.cfg["backup_roots"], stat=run.stat, now=run.now)
@@ -93,7 +65,9 @@ def _hash(run: cli_common._Run) -> int:
 
 def _verify(run: cli_common._Run) -> int:
     """Execute the `verify` subcommand for raw files under `run.args.folder`, returning `OK`."""
-    _library_scan_ids(run.conn, run.cfg["library_roots"])
+    _, missing = scan_state.library_scan_ids(run.conn, run.cfg["library_roots"])
+    if missing:
+        raise cli_common.StepMissing(missing)
     folder = os.path.abspath(run.args.folder)
     try:
         counts = backups.verify(
@@ -111,39 +85,6 @@ def _verify(run: cli_common._Run) -> int:
     return cli_common.OK
 
 
-def _check_fresh(run: cli_common._Run) -> None:
-    """Verify inventory freshness against catalog scans and configured role entries, raising `StepMissing` if stale."""
-    file_ids = _library_scan_ids(run.conn, run.cfg["library_roots"])
-    wanted = {paths.norm(r) for r in run.cfg["catalog_roots"]}
-    catalog_ids = [s["id"] for s in store.latest_scans(run.conn, "catalogs")
-                   if paths.norm(s["root"]) in wanted]
-    try:
-        if file_ids and catalog_ids and max(catalog_ids) > min(file_ids):
-            raise cli_common.StepMissing("run inventory again: the catalogs were scanned after the files")
-        _check_one_inventory(run)
-        bad = catalogs.unmatched_entry(
-            run.cfg["live_catalog"], run.cfg["old_states"],
-            [c["source_path"] for c in cli_common._latest_catalogs(run.conn)],
-        )
-        if bad:
-            raise cli_common.StepMissing(bad)
-    except cli_common.StepMissing as exc:
-        raise cli_common.StepMissing(f"{exc}{_old_report_note(run.base)}") from exc
-
-
-def _check_one_inventory(run: cli_common._Run) -> None:
-    """The latest files scans, in walk order, come from one inventory run: their ids only grow."""
-    latest = {paths.norm(s["root"]): s["id"] for s in store.latest_scans(run.conn, "files")}
-    seen = 0
-    for root in _scan_roots(run):
-        scan_id = latest.get(paths.norm(root))
-        if scan_id is None:
-            continue
-        if scan_id < seen:
-            raise cli_common.StepMissing(f"run inventory again: {root} was last scanned by an earlier inventory run")
-        seen = scan_id
-
-
 def _old_report_note(base: str) -> str:
     """Return a warning note if an existing `out/summary.md` predates a failed freshness check, else `''`."""
     summary = os.path.join(base, "out", "summary.md")
@@ -154,70 +95,30 @@ def _old_report_note(base: str) -> str:
     return f"\nthe report in {os.path.dirname(summary)} is older than the latest scans and must not be acted on ({when})"
 
 
-def _catalog_scans(conn) -> list[dict]:
-    """Return summary dicts for the latest `catalogs` scans."""
-    return [{"kind": "catalogs", "id": s["id"], "root": s["root"], "status": s["status"],
-             "finished": s["finished"]} for s in store.latest_scans(conn, "catalogs")]
-
-
-def _coverage(run: cli_common._Run, stale: list[str], cov: classify.Coverage) -> dict:
-    """Assemble and return the report coverage metadata dict for roots, catalogs, limiting causes, and scans."""
-    cfg = run.cfg
-    skip = {paths.norm(p) for p in cfg["excluded_catalogs"]}
-    stale_set = set(stale)
-    cats = []
-    for cat in cli_common._latest_catalogs(run.conn):
-        counted = paths.norm(cat["source_path"]) not in skip
-        limits = counted and (cat["status"] in ("unreadable", "partial")
-                              or cat["source_path"] in stale_set)
-        cats.append({"catalog": cat["source_path"], "status": cat["status"],
-                     "reason": cat["reason"] or "", "limits_coverage": limits})
-    roots = [{"root": s.root, "status": s.status}
-             for s in classify.root_states(run.conn, _scan_roots(run))]
-    wanted = {paths.norm(r) for r in _scan_roots(run)}
-    scans = _catalog_scans(run.conn) + [
-        {"kind": "files", "id": s["id"], "root": s["root"], "status": s["status"],
-         "finished": s["finished"]}
-        for s in store.latest_scans(run.conn, "files") if paths.norm(s["root"]) in wanted
-    ]
-    return {"roots": roots, "catalogs": cats, "limiting": cov.limiting,
-            "generated": run.now(), "scans": scans}
-
-
 def _report(run: cli_common._Run) -> int:
     """Execute the `report` subcommand, write all 11 report sections to `out/`, and return `OK`."""
-    _check_fresh(run)
-    cfg, conn = run.cfg, run.conn
-    stale = cli_common._stale_catalogs(run)
-    unseen, unlisted = cli_common._unseen_catalogs(run)
-    cov = cli_common._coverage_of(run, stale, unseen, unlisted)
-    coverage = _coverage(run, stale, cov)
-    library, backup = cfg["library_roots"], cfg["backup_roots"]
-    excluded = cfg["excluded_catalogs"]
-    verdicts = classify.verdicts(
-        conn, library_roots=library, excluded_catalogs=excluded, coverage=cov, stat=run.stat)
-    sections = {
-        1: catalog_views.catalog_inventory_rows(conn, excluded_catalogs=excluded),
-        2: catalog_views.shoot_catalog_rows(
-            conn, library_roots=library, backup_roots=backup, excluded_catalogs=excluded,
-            exists=run.exists),
-        3: verdict_views.safe_candidate_rows(verdicts),
-        4: verdict_views.needs_eye_rows(verdicts),
-        5: backups.external_copy_rows(
-            conn, photo_root=cfg["photo_root"], group_depth=cfg["group_depth"],
-            library_roots=library, backup_roots=backup),
-        6: file_views.pair_rows(conn, library_roots=library, excluded_catalogs=excluded,
-                                coverage_complete=cov.complete),
-        7: verdict_views.large_unreferenced_rows(verdicts, coverage_complete=cov.complete),
-        8: catalog_views.missing_rows(
-            conn, live_catalog=cfg["live_catalog"], library_roots=library,
-            backup_roots=backup, drive_exists=run.exists),
-        9: file_views.container_rows(conn, library_roots=library, coverage_complete=cov.complete),
-        10: file_views.loose_rows(conn, library_roots=library, photo_root=cfg["photo_root"]),
-        11: file_views.not_read_rows(conn, library_roots=library, backup_roots=backup, coverage=cov),
-    }
+    cfg = run.cfg
+    config = report_build.ReportConfig(
+        library_roots=cfg["library_roots"],
+        backup_roots=cfg["backup_roots"],
+        catalog_roots=cfg["catalog_roots"],
+        photo_root=cfg["photo_root"],
+        group_depth=cfg["group_depth"],
+        exclude=cfg["exclude"],
+        own_dir=run.base,
+        live_catalog=cfg["live_catalog"],
+        old_states=cfg["old_states"],
+        excluded_catalogs=cfg["excluded_catalogs"],
+    )
+    try:
+        result = report_build.build_report(
+            run.conn, config, stat=run.stat, exists=run.exists, scandir=run.scandir, now=run.now,
+        )
+    except report_build.ReportNotFresh as exc:
+        message = f"{exc}{_old_report_note(run.base)}" if exc.note_old_report else str(exc)
+        raise cli_common.StepMissing(message) from exc
     out_dir = os.path.join(run.base, "out")
-    report.write_report(out_dir, sections, coverage, LIMITS)
+    report.write_report(out_dir, result.sections, result.coverage, result.limits)
     print(f"report written to {out_dir}")
     return cli_common.OK
 
@@ -252,12 +153,12 @@ def _prologue(run: cli_common._Run) -> _Prologue:
     live = cfg["live_catalog"]
     if live is not None and paths.norm(live) in {paths.norm(p) for p in cfg["excluded_catalogs"]}:
         raise cli_common.ConfigError("excluded_catalogs", "the live catalog is excluded and could keep nothing")
-    scans = _catalog_scans(run.conn)
+    scans = scan_state.catalog_scans(run.conn)
     views = rejects.latest_views(run.conn, excluded_catalogs=cfg["excluded_catalogs"])
     bad = catalogs.unmatched_entry(live, cfg["old_states"], [v.source for v in views])
     if bad:
         raise cli_common.StepMissing(bad)
-    stale = cli_common._stale_catalogs(run)
+    stale = scan_state.stale_catalogs(run.conn, stat=run.stat)
     expected = {paths.norm(v.source): catalogs.role_of(v.source, live, cfg["old_states"])
                 for v in views}
     gone, non_dir = classify.absent_catalog_roots(cfg["catalog_roots"], stat=run.stat)
@@ -270,7 +171,14 @@ def _prologue(run: cli_common._Run) -> _Prologue:
                             live_stale_kind=live_kind)
     except rejects.StaleFlags as exc:
         raise cli_common.StepMissing(str(exc)) from exc
-    cov = cli_common._coverage_of(run, stale, *cli_common._unseen_catalogs(run))
+    unseen, unlisted = scan_state.unseen_catalogs(
+        run.conn, catalog_roots=cfg["catalog_roots"], own_dir=run.base,
+        exclude=cli_common._exclude(run), scandir=run.scandir,
+    )
+    cov = scan_state.coverage_of(
+        run.conn, catalog_roots=cfg["catalog_roots"], excluded_catalogs=cfg["excluded_catalogs"],
+        stale=stale, unseen=unseen, unlisted=unlisted, stat=run.stat,
+    )
     out_dir = os.path.join(run.base, "out")
     try:
         evidence = reject_archive.load_evidence(out_dir, roots, exists=run.exists, stat=run.stat)

@@ -4,6 +4,7 @@
 
 - Internal: split `lrclean/cli.py` into entry point, shared helpers, and analysis, backup, and mover command modules with no behaviour change (#58).
 - Internal: split the large CLI, backup, and end-to-end test suites along behaviour boundaries (#58).
+- Internal: extract `report` generation into `lrclean/report_build.py` and shared scan-state queries into `lrclean/scan_state.py`, separating structured report construction from CLI file writing and printing with no output change (#58).
 
 ## 0.1.3 - 2026-12-01
 

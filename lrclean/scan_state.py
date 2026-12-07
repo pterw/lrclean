@@ -1,0 +1,87 @@
+"""Shared queries over stored scan state and current catalog disk state."""
+
+import os
+
+from lrclean import catalogs, classify, paths, store
+
+
+def latest_catalogs(conn) -> list:
+    """Return all catalog rows belonging to the latest `catalogs` scans."""
+    ids = [s["id"] for s in store.latest_scans(conn, "catalogs")]
+    if not ids:
+        return []
+    sql = f'SELECT * FROM "catalog" WHERE scan_id IN ({",".join("?" * len(ids))}) ORDER BY id'
+    return conn.execute(sql, ids).fetchall()
+
+
+def catalog_scans(conn) -> list[dict]:
+    """Return summary dicts for the latest `catalogs` scans in `store.latest_scans` order."""
+    return [
+        {"kind": "catalogs", "id": s["id"], "root": s["root"], "status": s["status"], "finished": s["finished"]}
+        for s in store.latest_scans(conn, "catalogs")
+    ]
+
+
+def library_scan_ids(conn, library_roots: list[str]) -> tuple[list[int], str]:
+    """Return `(scan_ids, "")` when every library root has a latest `files` scan, or `([], message)` on the first missing root."""
+    latest = {paths.norm(s["root"]): s["id"] for s in store.latest_scans(conn, "files")}
+    ids = []
+    for root in library_roots:
+        if paths.norm(root) not in latest:
+            return [], f"run inventory first: no files scan for {root}"
+        ids.append(latest[paths.norm(root)])
+    return ids, ""
+
+
+def stale_catalogs(conn, *, stat=os.stat) -> list[str]:
+    """Return sorted source paths of stored catalogs whose on-disk files changed or gained a lock."""
+    return sorted(
+        c["source_path"]
+        for c in latest_catalogs(conn)
+        if catalogs.is_stale(
+            c["source_path"], c["size"], c["mtime_ns"], c["wal_bytes"] or 0, c["has_lock"] or 0, stat
+        )
+    )
+
+
+def unseen_catalogs(
+    conn,
+    *,
+    catalog_roots: list[str],
+    own_dir: str,
+    exclude: list[str],
+    scandir=os.scandir,
+) -> tuple[list[str], list[str]]:
+    """Return catalogs found on disk that the latest catalogs scan did not store, and folders that could not be listed."""
+    stored = {paths.norm(c["source_path"]) for c in latest_catalogs(conn)}
+    unseen, unlisted = [], []
+    for root in catalog_roots:
+        if os.path.isdir(paths.fs_path(root)):
+            found, failed = catalogs.find_catalogs(root, own_dir, exclude, scandir)
+            unseen += [p for p in found if paths.norm(p) not in stored]
+            unlisted += failed
+    return unseen, unlisted
+
+
+def coverage_of(
+    conn,
+    *,
+    catalog_roots: list[str],
+    excluded_catalogs: list[str],
+    stale: list[str],
+    unseen: list[str],
+    unlisted: list[str],
+    stat=os.stat,
+) -> classify.Coverage:
+    """Decide catalog scan coverage from roots, stale catalogs, unseen catalogs, and unlisted folders."""
+    gone, non_dir = classify.absent_catalog_roots(catalog_roots, stat=stat)
+    return classify.coverage(
+        conn,
+        catalog_roots=catalog_roots,
+        excluded_catalogs=excluded_catalogs,
+        stale_catalogs=stale,
+        unseen_catalogs=unseen,
+        unlisted_folders=unlisted,
+        gone_roots=gone,
+        non_dir_roots=non_dir,
+    )

@@ -1,11 +1,10 @@
 """Shared context, exit codes, errors, and cross-group helpers for CLI commands."""
 
 import argparse
-import os
 import sys
 from typing import Any, NamedTuple
 
-from lrclean import backup_plan, catalogs, classify, inventory, paths, store
+from lrclean import backup_plan, classify, inventory
 
 OK, CONFIG_ERROR, LIGHTROOM_RUNNING, STEP_MISSING, STALLED, HELD = 0, 2, 3, 4, 5, 6
 
@@ -87,45 +86,6 @@ def _require_archive_roots(run: _Run) -> list[str]:
     except ValueError as exc:
         raise ConfigError("archive_roots", str(exc)) from exc
     return roots
-
-
-def _latest_catalogs(conn) -> list:
-    """Return all catalog rows belonging to the latest catalogs scans."""
-    ids = [s["id"] for s in store.latest_scans(conn, "catalogs")]
-    if not ids:
-        return []
-    sql = f'SELECT * FROM "catalog" WHERE scan_id IN ({",".join("?" * len(ids))}) ORDER BY id'
-    return conn.execute(sql, ids).fetchall()
-
-
-def _unseen_catalogs(run: _Run) -> tuple[list[str], list[str]]:
-    """Catalogs found now that the latest catalogs scan did not store, and folders that could not be listed."""
-    stored = {paths.norm(c["source_path"]) for c in _latest_catalogs(run.conn)}
-    unseen, unlisted = [], []
-    for root in run.cfg["catalog_roots"]:
-        if os.path.isdir(paths.fs_path(root)):
-            found, failed = catalogs.find_catalogs(root, run.base, _exclude(run), run.scandir)
-            unseen += [p for p in found if paths.norm(p) not in stored]
-            unlisted += failed
-    return unseen, unlisted
-
-
-def _stale_catalogs(run: _Run) -> list[str]:
-    """Return sorted paths of stored catalogs whose on-disk files changed or gained a lock."""
-    return sorted(c["source_path"] for c in _latest_catalogs(run.conn)
-                  if catalogs.is_stale(c["source_path"], c["size"], c["mtime_ns"],
-                                       c["wal_bytes"] or 0, c["has_lock"] or 0, run.stat))
-
-
-def _coverage_of(run: _Run, stale: list[str], unseen: list[str], unlisted: list[str]) -> classify.Coverage:
-    """Compute and return catalog coverage from config roots, stale catalogs, unseen catalogs, and unlisted folders."""
-    cfg = run.cfg
-    gone, non_dir = classify.absent_catalog_roots(cfg["catalog_roots"], stat=run.stat)
-    return classify.coverage(
-        run.conn, catalog_roots=cfg["catalog_roots"], excluded_catalogs=cfg["excluded_catalogs"],
-        stale_catalogs=stale, unseen_catalogs=unseen, unlisted_folders=unlisted,
-        gone_roots=gone, non_dir_roots=non_dir,
-    )
 
 
 def _refuse(refusal) -> None:
