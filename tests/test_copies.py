@@ -210,6 +210,7 @@ CASES = [  # (name, setup(scene), held reasons beside the base's one `recorded` 
 
 class ReasonTest(unittest.TestCase):
     def test_each_reason_alone_holds_the_file_and_the_clean_copy_goes(self):
+        """GIVEN each exclusion reason from CASES set up alone beside a clean copy WHEN copies.build runs THEN the clean copy is listed and only the expected hold reason is counted (Rule 46, Rule 47)."""
         for name, setup, expected in CASES:
             with self.subTest(name):
                 scene = base()
@@ -219,6 +220,7 @@ class ReasonTest(unittest.TestCase):
                 self.assertEqual(held(built), Counter({"recorded": 1}) + Counter(expected))
 
     def test_the_hold_for_a_builder_hashed_copy_needs_the_rejected_twin_of_its_size_and_hashes_once(self):
+        """GIVEN a builder-hashed copy matching a purged reject and a live-rejected twin of the same or different size WHEN copies.build runs THEN it is held only when the rejected twin shares its size and is hashed once (Rule 46, Rule 48)."""
         y = "C:/lib/shoot-y/IMG_0002.ARW"
         for how, rows in (("hashed by the builder", [COPY]), ("hashed by the builder, another size", [COPY, y])):
             with self.subTest(how):
@@ -229,6 +231,7 @@ class ReasonTest(unittest.TestCase):
                 self.assertEqual(scene.hash_calls, [N(y)])
 
     def test_recorded_by_a_live_or_shoot_catalog_holds_the_file(self):
+        """GIVEN a file recorded in live or shoot catalogs in absolute, relative, rejected, or sidecar form WHEN copies.build runs THEN it is held under recorded (Rule 47)."""
         for how in ("live", "shoot", "relative form only", "live and rejected", "shoot and rejected", "sidecar of a raw"):
             with self.subTest(how):
                 scene = base()
@@ -238,6 +241,7 @@ class ReasonTest(unittest.TestCase):
                 self.assertEqual(held(built), Counter({"recorded": 2}))
 
     def test_what_is_not_a_record_or_a_sidecar_lets_the_file_go(self):
+        """GIVEN an old_state record, excluded catalog record, mismatched sidecar base, JPEG sidecar entry, or dotted-stem sidecar WHEN copies.build runs THEN none holds the file and it goes on the list (Rule 47)."""
         old_state = ("old_state", {"photos": [N(X)]})
         excluded = ("shoot", {"photos": [N(X)], "excluded": True})
         other_xmp = ("old_state", {"sidecars": [N("C:/lib/shoot-x/IMG_0002.xmp")]})
@@ -260,6 +264,7 @@ class ReasonTest(unittest.TestCase):
                 self.assertEqual(held(built), Counter({"recorded": 1}))
 
     def test_a_file_no_purged_reject_matches_and_no_group_holds_is_counted_nowhere_and_never_statted(self):
+        """GIVEN a unique-sized unrecorded file with no purged reject size match WHEN copies.build runs THEN it is not examined, counted nowhere in held, and never statted (Rule 46, Rule 48)."""
         scene = base()
         scene.add("C:/lib/shoot-x/IMG_0009.ARW", full="uu", size=SIZE + 5)
         built = scene.build()
@@ -270,6 +275,7 @@ class ReasonTest(unittest.TestCase):
 
 class ClassTest(unittest.TestCase):
     def test_class_a_names_the_first_kept_twin_in_path_order(self):
+        """GIVEN multiple kept twins or a relative-only record preceding an absolute kept record WHEN copies.build runs THEN class (a) selects the first absolute kept twin in path order (Rule 46)."""
         k1, k2, early = "C:/lib/shoot-k1/IMG_0001.ARW", "C:/lib/shoot-k2/IMG_0001.ARW", "C:/lib/shoot-e/IMG_0001.ARW"
         cases = (("first in path order, added last", [k2, k1], {"picks": {N(p): [0] for p in (k2, k1, TWIN)}}, k1),
                  ("a relative-only record sorts first", [early], {"picks": {N(TWIN): [0]}, "photos": [N(early)]}, TWIN))
@@ -283,6 +289,7 @@ class ClassTest(unittest.TestCase):
                 self.assertEqual(twins[X], expected)
 
     def test_what_is_no_twin_leaves_the_copy_without_a_keeper(self):
+        """GIVEN a candidate twin recorded only in a shoot or old_state catalog, as a placeholder, or sharing the copy's file index WHEN copies.build runs THEN no twin matches and the copy is held as no_keeper (Rule 46, Rule 47)."""
         other = "C:/lib/shoot-e/IMG_0001.ARW"
         cases = (("a shoot catalog's record", "shoot", 0, None, 1), ("an old state's record", "old_state", 0, None, 2),
                  ("a placeholder", "live", PLACEHOLDER_ATTR, None, 1), ("the copy's own file under another path", "live", 0, 77, 1))
@@ -297,6 +304,7 @@ class ClassTest(unittest.TestCase):
                 self.assertEqual(held(built)["no_keeper"], no_keeper)
 
     def test_a_class_a_copy_that_matches_a_purged_reject_keeps_its_twin_and_is_not_hashed(self):
+        """GIVEN a class (a) copy whose size and counted hash also match a purged reject WHEN copies.build runs THEN class (a) takes precedence with its twin set and the builder does not hash it (Rule 46, Rule 48)."""
         scene = base()
         scene.purged = purging(sha="aa")
         built = scene.build()
@@ -304,6 +312,7 @@ class ClassTest(unittest.TestCase):
         self.assertEqual(scene.hash_calls, [])
 
     def test_class_b_i_needs_the_purged_size_and_sha256_and_trusts_only_a_matching_counted_hash(self):
+        """GIVEN an unrecorded file compared against a purged reject with fresh, valid counted, mismatched, or stale counted hashes WHEN copies.build runs THEN class (b)(i) lists it only when size and valid full hash match (Rule 46, Rule 48)."""
         stale = {"size": {"size": SIZE + 1}, "time": {"mtime_ns": MTIME + 1}, "index": {"file_index": 5}}
         cases = [("sha256 and size match, hashed by the builder", {"full": None}, "zz", SIZE, True, 1),
                  ("a counted hash is taken, no read", {"full": "zz"}, None, SIZE, True, 0),
@@ -324,6 +333,7 @@ class ClassTest(unittest.TestCase):
                 self.assertEqual([r.twin for r in built.rows], [""] * goes)
 
     def test_class_b_ii_goes_for_an_on_disk_reject_of_a_shoot_catalog_unless_something_keeps_it(self):
+        """GIVEN a file identical to an on-disk shoot-catalog reject with or without live record, keeping catalog, or work WHEN copies.build runs THEN class (b)(ii) lists it only when unkept and free of work (Rule 46)."""
         reject = "C:/lib/shoot-r/IMG_0001.ARW"
         cases = [("goes", [("shoot", {"picks": {N(reject): [-1]}})], True),
                  ("the live catalog records it", [("shoot", {"picks": {N(reject): [-1]}}), ("live", {"photos": [N(reject)]})], False),
@@ -340,6 +350,7 @@ class ClassTest(unittest.TestCase):
                 self.assertEqual(X in listed(built), goes)
 
     def test_rows_come_in_path_order(self):
+        """GIVEN multiple qualifying copies added out of order WHEN copies.build runs THEN the removal list rows are sorted by normalised path order (Rule 49)."""
         scene = base()
         late, early = "C:/lib/shoot-z/IMG_0001.ARW", "C:/lib/shoot-b/IMG_0001.ARW"
         for path in (late, early):
@@ -349,6 +360,7 @@ class ClassTest(unittest.TestCase):
 
 class RefusalTest(unittest.TestCase):
     def test_incomplete_coverage_is_refused_before_any_stat(self):
+        """GIVEN each incomplete catalog coverage kind and a mixed pair WHEN copies.build runs THEN copies.Incomplete is raised with the matching cures before any file is statted (Rule 5, Rule 50)."""
         cases = {
             "root_not_connected_now": (
                 ["C:/cats-off (not connected now)"],
@@ -392,6 +404,7 @@ class RefusalTest(unittest.TestCase):
                 self.assertEqual(scene.calls, [])
 
     def test_a_file_that_fails_to_read_is_counted_under_changed(self):
+        """GIVEN a purged-size candidate whose hasher raises PermissionError WHEN copies.build runs THEN the file is held under changed (Rule 48)."""
         scene = Scene()
         scene.purged = purging()
         scene.add(X, full=None)
@@ -399,6 +412,7 @@ class RefusalTest(unittest.TestCase):
         self.assertEqual(held(scene.build()), Counter({"changed": 1}))
 
     def test_no_file_held_for_another_reason_and_none_without_a_purged_size_reaches_the_hasher(self):
+        """GIVEN a recorded file matching a purged size and an unrecorded file of another size WHEN copies.build runs THEN neither is hashed and each file is statted at most once (Rule 48)."""
         scene = Scene()
         scene.purged = purging()
         scene.add(X, full=None)
@@ -410,6 +424,7 @@ class RefusalTest(unittest.TestCase):
         self.assertEqual(max(Counter(scene.calls).values()), 1)
 
     def test_summary_counts_hold_every_reason_in_order_with_bytes(self):
+        """GIVEN a build with one held file and no other holds WHEN copies.build returns THEN examined keys match copies.REASONS in order with exact file counts and byte totals (Rule 47, Rule 49)."""
         built = base().build()
         self.assertEqual(tuple(built.examined), copies.REASONS)
         self.assertEqual(built.examined["recorded"], (1, SIZE))
@@ -429,6 +444,7 @@ class PurgedTest(unittest.TestCase):
         return ["C:/lib/x.arw", kind, "", size, sha if sha is not None else self.SHA.upper(), state, ""]
 
     def test_only_a_reject_in_state_purged_counts(self):
+        """GIVEN purge CSVs with reject, sidecar, copy, held, and open_purge rows plus an unrelated file WHEN read_purged runs THEN only reject rows in state purged are loaded (Rule 46)."""
         with tempfile.TemporaryDirectory() as out:
             self.write(out, "purge-20260101T000000Z.csv", [
                 self.row(), self.row(state="held", size="", sha=""), self.row(kind="sidecar"), self.row(kind="copy"),
@@ -440,10 +456,12 @@ class PurgedTest(unittest.TestCase):
         self.assertEqual((purged.results, purged.rejects), (2, 2))
 
     def test_no_result_file_gives_nothing(self):
+        """GIVEN an output directory with no purge result CSV files WHEN read_purged runs THEN an empty Purged summary is returned (Rule 50)."""
         with tempfile.TemporaryDirectory() as out:
             self.assertEqual(copies.read_purged(out), copies.Purged({}, 0, 0))
 
     def test_an_unreadable_file_a_bad_header_or_a_bad_counted_row_is_refused(self):
+        """GIVEN a purge result CSV with a bad header, non-ASCII/invalid bytes, bad SHA-256, undecodable bytes, or short row WHEN read_purged runs THEN PurgeResultError is raised (Rule 50)."""
         header = COLUMNS[:-1]
         cases = {"header lacks a column": ([], header, None), "bytes not a number": ([self.row(size="1x")], COLUMNS, None),
                  "bytes a non-ASCII digit": ([self.row(size="\u00b2")], COLUMNS, None),
