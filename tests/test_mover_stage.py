@@ -125,6 +125,7 @@ class StageCase(unittest.TestCase):
 
 class StageRowTests(StageCase):
     def test_rule_37_a_row_is_staged_reject_first_with_the_file_index_kept(self):
+        """GIVEN a sound row with sidecars, WHEN staged, THEN Rule 37 renames reject first, keeps st_ino and bytes, and returns staged."""
         row = self.add_row(1)
         inodes = [os.stat(path).st_ino for path in (row.source, *row.sidecars)]
         contents = [self.read(path) for path in (row.source, *row.sidecars)]
@@ -139,6 +140,7 @@ class StageRowTests(StageCase):
         self.assertEqual([self.read(p) for p in staged], contents)
 
     def test_rule_39_the_end_line_has_the_staged_files_size_time_and_index(self):
+        """GIVEN a staged row, WHEN inspecting end journal entries, THEN Rule 39 records each staged file's size, mtime_ns, and st_ino."""
         row = self.add_row(1)
         self.stage([row])
         ends = [line for line in self.lines() if line["event"] == "end"]
@@ -148,10 +150,12 @@ class StageRowTests(StageCase):
                               end["file_index"]), ("stage", "staged", path, st.st_size, st.st_mtime_ns, st.st_ino))
 
     def test_rule_39_the_first_line_is_start_with_the_list_the_approval_and_the_scans(self):
+        """GIVEN a staging run with start metadata, WHEN staged, THEN Rule 39 writes the start event first with list, approval, and scans."""
         self.stage([self.add_row(1)])
         self.assertEqual(self.lines()[0], {"event": "start", "at": NOW, "op": "stage", "batch": BATCH, **START})
 
     def test_rule_39_the_journal_holds_the_begin_before_the_rename_and_family_on_the_first_only(self):
+        """GIVEN reject and copy rows with and without twins, WHEN staged, THEN Rule 39 flushes begin before rename with family only on the first entry."""
         row = self.add_row(1, ("xmp", "dop"))
         twinned = []  # rows 2 and 3 have a twin, one for each kind of list
         for number, kind in ((2, "reject"), (3, "copy")):
@@ -183,12 +187,14 @@ class StageRowTests(StageCase):
                          [("begin", "sidecar", False)] * 2)
 
     def test_rule_39_a_row_that_is_not_the_first_carries_its_own_family(self):
+        """GIVEN multiple rows of different family sizes, WHEN staged, THEN Rule 39 records each row's family count on its first begin line."""
         first, second = self.add_row(1), self.add_row(2, ("xmp", "dop"))
         self.stage([first, second])
         families = [(line["row"], line.get("family")) for line in self.lines() if line["event"] == "begin"]
         self.assertEqual(families, [(0, 2), (0, None), (1, 3), (1, None), (1, None)])
 
     def test_rule_39_an_existing_journal_or_staging_folder_raises_before_any_write(self):
+        """GIVEN an existing or unreadable journal or staging folder, WHEN stage runs (apply True or False), THEN Rule 39 raises ValueError before writing."""
         def journal(world):
             os.makedirs(os.path.dirname(self.journal_path()))
             with open(self.journal_path(), "wb") as handle:
@@ -216,6 +222,7 @@ class StageRowTests(StageCase):
                     self.assertEqual(self.tree(), before)
 
     def test_rule_45_only_the_named_files_move(self):
+        """GIVEN unapproved sibling files alongside a staged row, WHEN staged, THEN Rule 45 moves only the listed reject and sidecars."""
         row = self.add_row(1)
         jpeg = self.world.add("shoot-a/IMG_0001.JPG", b"jpeg", MTIME)
         other = self.world.add("shoot-a/IMG_0001.dng.xmp", b"other", MTIME)
@@ -227,6 +234,7 @@ class StageRowTests(StageCase):
 
 class HoldTests(StageCase):
     def test_rule_36_a_row_held_by_its_check_stays_as_it_was_and_the_others_go_on(self):
+        """GIVEN a middle row with a mismatched archive copy, WHEN staged, THEN Rule 36 holds and logs that row unmoved while staging the others."""
         rows = [self.add_row(1), self.add_row(2), self.add_row(3)]
         stamp = os.stat(rows[1].dests[0]).st_mtime_ns
         with open(rows[1].dests[0], "wb") as handle:
@@ -245,6 +253,7 @@ class HoldTests(StageCase):
                           "reason": "archive_mismatch", "file": rows[1].dests[0]})
 
     def test_rule_53_a_copy_row_is_held_or_staged_as_a_reject_row_is_and_every_record_says_its_kind(self):
+        """GIVEN held and sound rows of kind copy or reject, WHEN staged and written to CSV, THEN Rule 53 handles both identically and records kind."""
         for kind in ("reject", "copy"):
             with self.subTest(kind), tempfile.TemporaryDirectory() as tmp:
                 self.world = World(tmp)
@@ -275,6 +284,7 @@ class HoldTests(StageCase):
                                                         (taken.source, kind)]))
 
     def test_rule_36_a_sidecar_whose_archive_copy_fails_is_held_with_the_kind_sidecar(self):
+        """GIVEN a sidecar whose archive copy fails verification, WHEN staged, THEN Rule 36 holds the row unmoved and logs kind as sidecar."""
         row = self.add_row(1)
         rel = os.path.relpath(row.sidecars[0], self.world.photo_root)
         copy = os.path.join(self.world.archive_roots[0], rel)
@@ -291,6 +301,7 @@ class HoldTests(StageCase):
                          {"kind": "sidecar", "reason": "archive_mismatch", "file": copy})
 
     def test_rule_36_two_rows_listing_one_sidecar_are_both_held_and_a_third_is_staged(self):
+        """GIVEN two rows sharing a sidecar in shared_paths and a third independent row, WHEN staged, THEN Rule 36 holds both as shared_sidecar and stages the third."""
         first, second, third = self.add_row(1), self.add_row(2), self.add_row(3)
         second = second._replace(sidecars=first.sidecars, sidecar_bytes=first.sidecar_bytes)
         outcome = self.stage([first, second, third], shared=first.sidecars)
@@ -306,6 +317,7 @@ class HoldTests(StageCase):
         self.assertEqual(kinds, [(0, "sidecar", first.sidecars[0]), (1, "sidecar", first.sidecars[0])])
 
     def test_rule_36_a_sidecar_shared_with_a_row_that_is_not_passed_in_holds_the_passed_row(self):
+        """GIVEN a row whose normalised sidecar is in shared_paths, WHEN staged, THEN Rule 36 holds that row as shared_sidecar and stages the next."""
         first, second = self.add_row(1), self.add_row(2)
         listed = first.sidecars[0].upper()  # the caller's set holds the normalised path, the row its own spelling
         outcome = self.stage([first, second], shared=[listed])
@@ -315,6 +327,7 @@ class HoldTests(StageCase):
         self.assert_staged(second)
 
     def test_rule_36_a_shared_row_is_held_before_its_check_and_reads_no_content(self):
+        """GIVEN a shared-sidecar row that would also fail copy verification, WHEN staged, THEN Rule 36 holds it as shared_sidecar before reading content."""
         first = self.add_row(1)
         with open(first.dests[0], "wb") as handle:
             handle.write(b"x" * first.bytes)  # its check would find another content
@@ -326,6 +339,7 @@ class HoldTests(StageCase):
         self.assert_unmoved(first)
 
     def test_rule_37_another_volume_holds_the_row_whichever_file_is_on_it(self):
+        """GIVEN a reject or sidecar on a different volume from staging, WHEN staged, THEN Rule 37 holds that row as other_volume and stages others."""
         for which in (0, 1):
             with self.subTest(file=which), tempfile.TemporaryDirectory() as tmp:
                 self.world = World(tmp)
@@ -341,6 +355,7 @@ class HoldTests(StageCase):
                 self.assert_staged(rows[2])
 
     def test_rule_40_a_link_in_a_folder_above_the_reject_or_a_sidecar_holds_the_row_before_anything_moves(self):
+        """GIVEN a symlink/junction parent folder for a reject or sidecar, WHEN staged, THEN Rule 40 holds the row as parent_link unmoved."""
         for which in (0, 1):
             with self.subTest(file=which), tempfile.TemporaryDirectory() as tmp:
                 self.world = World(tmp)
@@ -359,6 +374,7 @@ class HoldTests(StageCase):
                 self.assert_staged(rows[2])
 
     def test_rule_40_a_link_higher_than_the_parent_folder_holds_the_row_in_a_dry_run_too(self):
+        """GIVEN a link in an ancestor folder above the parent, WHEN staged with apply True or False, THEN Rule 40 holds the row as parent_link."""
         for apply in (True, False):
             with self.subTest(apply=apply), tempfile.TemporaryDirectory() as tmp:
                 self.world = World(tmp)
@@ -380,6 +396,7 @@ class HoldTests(StageCase):
                     self.assertEqual(self.tree(), before)  # a dry run writes nothing
 
     def test_rule_37_a_staged_path_that_exists_or_cannot_be_read_holds_the_row_and_is_never_replaced(self):
+        """GIVEN an existing or unreadable staged destination for reject or sidecar, WHEN staged, THEN Rule 37 holds the row as staging_exists without moving it."""
         for which, error in ((0, None), (1, None), (0, PermissionError("denied")), (1, PermissionError("denied"))):
             with self.subTest(file=which, error=error), tempfile.TemporaryDirectory() as tmp:
                 self.world = World(tmp)
@@ -402,6 +419,7 @@ class HoldTests(StageCase):
 
 class FailureTests(StageCase):
     def test_rule_37_a_failed_rename_renames_back_what_moved_and_the_run_goes_on(self):
+        """GIVEN a rename failure mid-family, WHEN staged, THEN Rule 37 restores already-moved files in reverse order, holds the row, and continues."""
         for fail_on, expected in ((2, [("begin", "stage", "IMG_0001.ARW"), ("end", "stage", "IMG_0001.ARW"),
                                        ("begin", "stage", "IMG_0001.xmp"),
                                        ("begin", "restore", "IMG_0001.ARW"), ("end", "restore", "IMG_0001.ARW"),
@@ -427,6 +445,7 @@ class FailureTests(StageCase):
                 self.assertEqual(self.steps()[1:len(expected) + 1], expected)
 
     def test_rule_37_a_rename_back_that_fails_stops_the_run_where_it_is(self):
+        """GIVEN a rollback rename failure after a mid-family failure, WHEN staged, THEN Rule 37 sets stopped=True and halts before later rows."""
         # calls: 1 reject, 2 xmp, 3 dop (fails), then the way back: 4 xmp, 5 reject
         for back_fails, staged_names in ((4, ("IMG_0001.ARW", "IMG_0001.xmp")), (5, ("IMG_0001.ARW",))):
             with self.subTest(back_fails=back_fails), tempfile.TemporaryDirectory() as tmp:
@@ -448,6 +467,7 @@ class FailureTests(StageCase):
                 self.assertEqual(tail[1][0], "held")
 
     def test_rule_37_the_staged_file_must_be_readable_and_equal_the_source_in_size_time_and_file_index(self):
+        """GIVEN a staged file altered in size, mtime, file_index, or unreadable post-rename, WHEN staged, THEN Rule 37 restores it and holds as rename_failed."""
         def resized(path):
             st = os.stat(path)
             with open(path, "ab") as handle:
@@ -489,6 +509,7 @@ class FailureTests(StageCase):
                 self.assert_unmoved(row)
 
     def test_rule_37_a_file_changed_in_size_time_or_file_index_between_renames_goes_back_as_changed(self):
+        """GIVEN a sidecar altered in size, mtime, or file_index after the reject moved, WHEN staged, THEN Rule 37 restores the reject and holds as changed."""
         def resized(path):
             st = os.stat(path)
             with open(path, "ab") as handle:
@@ -516,6 +537,7 @@ class FailureTests(StageCase):
                 self.assert_unmoved(row)
 
     def test_rule_39_a_row_rolled_back_journals_each_restore_with_the_facts_of_the_original(self):
+        """GIVEN a row rolled back after a failed rename, WHEN staged, THEN Rule 39 journals restore begin/end lines with the original file facts."""
         row = self.add_row(1, ("xmp", "dop"))
         files = (row.source, *row.sidecars)
         facts = {path: (os.stat(path), hashlib.sha256(self.read(path)).hexdigest()) for path in files}
@@ -532,6 +554,7 @@ class FailureTests(StageCase):
             self.assertEqual(end, {"event": "end", "state": "restored", **base})
 
     def test_rule_37_undo_reads_a_journal_after_a_rolled_back_row_and_after_a_failed_rename_back(self):
+        """GIVEN journals from clean or interrupted stage rollbacks, WHEN undo replays them, THEN Rule 37 skips or finishes restoring the tree cleanly."""
         # calls: 1 reject, 2 xmp, 3 dop (fails), then the way back: 4 xmp, 5 reject
         for fail, expected in (({3}, ["skipped"]), ({3, 4}, ["restored"]), ({3, 5}, ["restored"])):
             with self.subTest(fail=sorted(fail)), tempfile.TemporaryDirectory() as tmp:
@@ -549,6 +572,7 @@ class FailureTests(StageCase):
                 self.assert_unmoved(row)
 
     def test_rule_37_a_file_edited_during_hashing_is_changed_and_nothing_moves(self):
+        """GIVEN a reject whose mtime changes during hashing of its sidecar, WHEN staged, THEN Rule 37 holds the row as changed with zero renames."""
         row = self.add_row(1)
         edited = []
 
@@ -567,6 +591,7 @@ class FailureTests(StageCase):
 
 class DryRunAndStallTests(StageCase):
     def test_rule_42_a_dry_run_changes_nothing_and_reads_no_content(self):
+        """GIVEN sound and held rows under apply=False, WHEN staged, THEN Rule 42 reports would_stage/held without opening files or writing to disk."""
         rows = [self.add_row(1), self.add_row(2), self.add_row(3)]
         self.world.ids[rows[1].source] = (99, None)
         self.hook_stat(self.staged(rows[2].sidecars[0]))  # a file already at a staged path
@@ -581,6 +606,7 @@ class DryRunAndStallTests(StageCase):
         self.assertEqual((self.tree(), calls, self.opened), (before, [], 0))
 
     def test_rule_43_a_stall_ends_the_run_before_any_rename_and_a_dry_run_writes_no_line(self):
+        """GIVEN a stat call stalling past stall_seconds with apply True or False, WHEN staged, THEN Rule 43 aborts before any rename and logs stalled only when applying."""
         for apply in (True, False):
             with self.subTest(apply=apply), tempfile.TemporaryDirectory() as tmp:
                 self.world = World(tmp)
@@ -612,6 +638,7 @@ class DryRunAndStallTests(StageCase):
 
 
     def test_rule_43_a_call_that_returns_after_the_stalled_line_is_followed_by_no_rename(self):
+        """GIVEN makedirs or begin append returning after the stalled event is written, WHEN staged, THEN Rule 43 performs no rename and undo skips the row."""
         for late in ("makedirs", "begin"):
             with self.subTest(late=late), tempfile.TemporaryDirectory() as tmp:
                 self.world = World(tmp)
@@ -654,6 +681,7 @@ class DryRunAndStallTests(StageCase):
 
 class OutsideAndRoundTripTests(StageCase):
     def test_rule_38_a_staged_path_outside_the_staging_folder_is_refused_before_any_rename(self):
+        """GIVEN staged_path resolving outside the batch staging folder, WHEN staged, THEN Rule 38 raises WriteRefused before any rename."""
         for where in ("elsewhere/x.arw", "base/work/staging-x/x.arw"):
             for bad_file in (0, 1):
                 with self.subTest(path=where, file=bad_file), tempfile.TemporaryDirectory() as tmp:
@@ -671,6 +699,7 @@ class OutsideAndRoundTripTests(StageCase):
                     self.assertEqual([line["event"] for line in self.lines()], ["start"])
 
     def test_rule_38_a_later_file_outside_the_photo_root_is_refused_before_any_file_of_the_row_moves(self):
+        """GIVEN a sidecar located outside Folders.photo_root, WHEN staged, THEN Rule 38 raises WriteRefused before moving any file of the row."""
         row = self.add_row(1)
         other = self.world.add("shoot-b/IMG_0001.dop", b"dop-1", MTIME)
         self.world.archive(other)
@@ -685,6 +714,7 @@ class OutsideAndRoundTripTests(StageCase):
         self.assertEqual([line["event"] for line in self.lines()], ["start"])
 
     def test_rule_38_an_unreadable_tool_folder_raises_value_error_before_any_write(self):
+        """GIVEN an unreadable base tool folder on stat, WHEN staged with apply True or False, THEN Rule 38 raises ValueError with zero disk changes."""
         row = self.add_row(1)
         self.hook_stat(self.world.base, PermissionError("denied"))
         calls = self.hook_rename()
@@ -695,6 +725,7 @@ class OutsideAndRoundTripTests(StageCase):
             self.assertEqual((self.tree(), calls), (before, []))
 
     def test_rule_37_stage_then_undo_restores_the_tree_and_a_second_stage_gives_the_same_paths(self):
+        """GIVEN rows staged, undone, and re-staged in a new batch, WHEN re-staged, THEN Rule 37 restores identical contents and produces matching staged paths."""
         rows = [self.add_row(1, ("xmp", "dop")), self.add_row(2)]
         listing = self.world.listing()
         contents = {path: self.read(path) for path in listing}

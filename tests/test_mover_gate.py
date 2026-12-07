@@ -78,12 +78,14 @@ class Fixture:
 
 class ApprovalTest(unittest.TestCase):
     def test_rule32_equal_approval_gives_none_in_either_case(self):
+        """GIVEN matching SHA-256 in lower or upper case WHEN list_approved or purge_approved checks THEN Rule 32 returns None."""
         for check in (list_approved, purge_approved):
             for approved in (SHA, SHA.upper()):
                 with self.subTest(check=check.__name__, approved=approved):
                     self.assertIsNone(check(SHA, approved))
 
     def test_rule32_a_different_approval_is_exit_2_and_prints_the_computed_one(self):
+        """GIVEN a mismatched, empty, missing, or malformed approval SHA WHEN checking approval THEN Rule 32 returns exit 2 naming computed SHA."""
         for check in (list_approved, purge_approved):
             for approved in (OTHER, "", None, SHA[:63], SHA[:8], SHA + "0", " " + SHA, SHA + " "):
                 with self.subTest(check=check.__name__, approved=approved):
@@ -103,23 +105,28 @@ class OrderTest(unittest.TestCase):
                 self.assertEqual((got.code, got.message), (CODES[first], f"msg-{first}"))
 
     def test_rule33_stage_refuses_in_the_order_of_the_rule_for_every_neighbouring_pair(self):
+        """GIVEN adjacent pairs of stage refusal reasons WHEN first_refusal selects THEN Rule 33 returns the earlier check."""
         self.pair_first("stage", STAGE_ORDER)
 
     def test_rule33_purge_refuses_in_the_order_of_the_rule_for_every_neighbouring_pair(self):
+        """GIVEN adjacent pairs of purge refusal reasons WHEN first_refusal selects THEN Rule 33 returns the earlier check."""
         self.pair_first("purge", PURGE_ORDER)
 
     def test_rule33_purge_skips_the_freshness_test_and_nothing_else(self):
+        """GIVEN only a freshness fault WHEN first_refusal runs for purge vs stage THEN Rule 33 skips freshness for purge only."""
         facts = RunFacts("", "", "", "msg-freshness", "")
         self.assertIsNone(first_refusal("purge", facts, None))
         self.assertEqual(first_refusal("stage", facts, None).code, 4)
 
     def test_rule33_nothing_wrong_gives_no_refusal(self):
+        """GIVEN clean RunFacts and no approval refusal WHEN first_refusal runs for stage and purge THEN Rule 33 returns None."""
         for op in ("stage", "purge"):
             self.assertIsNone(first_refusal(op, RunFacts("", "", "", "", ""), None))
 
 
 class LinkRefusalTest(unittest.TestCase):
     def test_rc103_each_linked_tool_folder_is_exit_2_and_a_missing_folder_is_none(self):
+        """GIVEN tool or snapshot folders missing, unlistable, or linked WHEN link_refusal checks THEN Rule 38/70 returns None or exit 2."""
         base = os.path.join(os.path.abspath(os.sep), "tool")
         work = os.path.join(base, "work")
         folders = [base, work, os.path.join(work, "staging"), os.path.join(work, "journal"),
@@ -185,6 +192,7 @@ class LinkMessageTest(unittest.TestCase):
             return link_refusal(self.base, lambda path: path == linked, lambda path: ["shoot-a-x"])
 
     def test_rc103_a_link_names_where_it_points_for_a_tool_folder_and_a_snapshot_folder(self):
+        """GIVEN a linked tool or snapshot folder with readable target WHEN link_refusal refuses THEN exit 2 names link and target."""
         target = os.path.join(os.path.abspath(os.sep), "elsewhere", "shoot-b")
         for linked in (os.path.join(self.base, "out"), self.snapshot):
             with self.subTest(linked):
@@ -195,6 +203,7 @@ class LinkMessageTest(unittest.TestCase):
                 self.assertIn(f"points to {target}", refusal.message)
 
     def test_rc103_a_link_whose_target_cannot_be_read_gets_a_fallback_sentence_and_no_exception(self):
+        """GIVEN a link whose readlink raises OSError WHEN link_refusal refuses THEN exit 2 uses fallback text without raising."""
         def unreadable(path):
             raise OSError("not a link here")
 
@@ -206,6 +215,7 @@ class LinkMessageTest(unittest.TestCase):
                 self.assertIn("points somewhere that cannot be read", refusal.message)
 
     def test_rc155_a_snapshot_folder_that_is_a_link_has_its_own_sentence(self):
+        """GIVEN a linked journal folder vs a linked snapshot folder WHEN link_refusal builds messages THEN each uses its distinct sentence."""
         tool = self.refuse(os.path.join(self.base, "work", "journal"), lambda path: "x").message
         snapshot = self.refuse(self.snapshot, lambda path: "x").message
         self.assertIn("a catalog's snapshot folder", snapshot)
@@ -219,10 +229,12 @@ class WholeRunRefusalTest(unittest.TestCase):
         self.fx = Fixture(self)
 
     def test_rule33_a_clean_run_is_not_refused(self):
+        """GIVEN valid config, scans, summary, and no locks or Lightroom WHEN gathering refusals THEN Rule 33 returns None."""
         for op in ("stage", "purge"):
             self.assertIsNone(self.fx.refusal(op))
 
     def test_rule33_configuration_faults_are_exit_2(self):
+        """GIVEN missing or invalid archive_roots, photo_root, or excluded live_catalog WHEN gathering refusals THEN Rule 33 returns exit 2."""
         fx = self.fx
         missing = os.path.join(fx.w.tmp, "nowhere")
         cases = {
@@ -248,6 +260,7 @@ class WholeRunRefusalTest(unittest.TestCase):
                     self.assertIn(text, refusal.message)
 
     def test_rule33_a_source_that_may_not_be_touched_is_exit_2_wherever_it_stands(self):
+        """GIVEN an off-limits source at any position in sources WHEN gathering refusals THEN Rule 33 returns exit 2 naming it."""
         fx = self.fx
         fx.cfg["photo_root"] = fx.w.tmp
         fx.cfg["backup_roots"] = [os.path.join(fx.w.tmp, "backups")]
@@ -270,6 +283,7 @@ class WholeRunRefusalTest(unittest.TestCase):
                         self.assertIn(text, refusal.message)
 
     def test_rule33_lightroom_running_or_an_unreadable_process_list_is_exit_3(self):
+        """GIVEN Lightroom in processes or process enumeration failing WHEN gathering refusals THEN Rule 33 returns exit 3."""
         def unreadable():
             raise RuntimeError("tasklist returned nothing")
         for name, processes in {"running, not first": lambda: ["explorer.exe", "Lightroom.exe"],
@@ -280,6 +294,7 @@ class WholeRunRefusalTest(unittest.TestCase):
                     self.assertEqual(self.fx.refusal(op).code, 3)
 
     def test_rule33_a_lock_beside_any_catalog_is_exit_3_and_names_it(self):
+        """GIVEN a .lock file beside any scanned catalog WHEN gathering refusals THEN Rule 33 returns exit 3 naming that catalog."""
         for index in (0, 1):  # the first catalog, and one that is not
             lock = self.fx.w.add(f"{os.path.relpath(self.fx.cats[index], self.fx.w.photo_root)}.lock", b"", 1)
             for op in ("stage", "purge"):
@@ -290,6 +305,7 @@ class WholeRunRefusalTest(unittest.TestCase):
             os.remove(lock)
 
     def test_rule33_a_lock_whose_stat_fails_for_another_reason_is_a_lock_exit_3(self):
+        """GIVEN stat raising PermissionError on a catalog's .lock path WHEN gathering refusals THEN Rule 33 returns exit 3."""
         fx = self.fx
         for index in (0, 1):
             def stat(path, blocked=fx.cats[index] + ".lock"):
@@ -303,6 +319,7 @@ class WholeRunRefusalTest(unittest.TestCase):
                     self.assertIn(fx.cats[index], refusal.message)
 
     def test_rule33_a_lock_name_too_long_to_exist_is_no_lock_and_one_that_fits_still_is_issue_18(self):
+        """GIVEN stat raising EINVAL on .lock paths near 255 UTF-16 units WHEN gathering facts THEN Rule 33 ignores >255-unit locks only."""
         fx = self.fx
         astral = "\U0001F4F7" * 123 + ".lrcat"
 
@@ -332,6 +349,7 @@ class WholeRunRefusalTest(unittest.TestCase):
                         self.assertEqual(facts.lock, "")
 
     def test_rc124_a_lock_beside_an_excluded_catalog_refuses_nothing_in_any_spelling(self):
+        """GIVEN a .lock beside an excluded catalog in any path spelling WHEN gathering refusals THEN Rule 33 ignores that lock."""
         fx = self.fx
         fx.w.add("shoot-b/b.lrcat.lock", b"", 1)
         for spelling in (fx.cats[1], fx.cats[1].upper(), fx.cats[1].replace("/", "\\")):
@@ -343,6 +361,7 @@ class WholeRunRefusalTest(unittest.TestCase):
         self.assertEqual(fx.refusal("stage").code, 3)
 
     def test_rc125_a_locked_catalog_near_an_excluded_one_is_still_refused_and_named(self):
+        """GIVEN a locked catalog sharing a prefix, folder, or substring with an excluded one WHEN gathering refusals THEN exit 3 names it."""
         fx = self.fx
         a = fx.cats[0]
         longer, same_folder = a + "-2.lrcat", fx.w.path("shoot-a/other.lrcat")
@@ -366,6 +385,7 @@ class WholeRunRefusalTest(unittest.TestCase):
             os.remove(lock)
 
     def test_rc124_every_lock_is_named_in_one_refusal(self):
+        """GIVEN multiple locked catalogs WHEN gathering refusals THEN Rule 33 names every locked catalog in one exit 3 refusal."""
         fx = self.fx
         for cat in fx.cats:
             fx.w.add(f"{os.path.relpath(cat, fx.w.photo_root)}.lock", b"", 1)
@@ -377,11 +397,13 @@ class WholeRunRefusalTest(unittest.TestCase):
                     self.assertEqual(refusal.message.count(cat), 1)
 
     def test_rule34_a_new_lock_is_exit_3_though_the_catalog_also_counts_as_changed(self):
+        """GIVEN a locked catalog that is also stale WHEN stage checks refusals THEN Rule 33/34 reports lock exit 3 before freshness."""
         fx = self.fx
         fx.w.add("shoot-b/b.lrcat.lock", b"", 1)
         self.assertEqual(fx.refusal("stage", stale=[fx.cats[1]]).code, 3)
 
     def test_rule33_a_refusal_changes_nothing_under_out(self):
+        """GIVEN runs refused at exit 3 and exit 4 WHEN checking out/ before and after THEN Rule 33 leaves out/ untouched."""
         fx = self.fx
         fx.processes = lambda: ["lightroom.exe"]
         before = fx.out_state()
@@ -405,12 +427,14 @@ class FreshnessTest(unittest.TestCase):
         self.assertIsNone(self.fx.refusal("purge", **kwargs))
 
     def test_rule34_no_summary_is_exit_4(self):
+        """GIVEN no rejects-summary.md in out/ WHEN checking stage vs purge THEN Rule 34 returns exit 4 for stage and passes purge."""
         os.remove(os.path.join(self.fx.w.base, "out", "rejects-summary.md"))
         self.assert_stale(self.fx.refusal("stage"), "summary")
         self.purge_passes()
         self.assertEqual(self.fx.facts("purge").freshness, "")
 
     def test_rule32_a_list_the_summary_does_not_name_is_exit_4_and_purge_does_not_read_it(self):
+        """GIVEN a summary SHA-256 mismatching or missing the asked SHA WHEN checking stage vs purge THEN Rule 32 refuses stage only."""
         fx = self.fx
         cases = {
             "another list's SHA-256": (SHA, OTHER),
@@ -428,6 +452,7 @@ class FreshnessTest(unittest.TestCase):
         self.assertIsNone(fx.refusal("stage"))
 
     def test_rule53_each_list_is_paired_with_its_own_summary_and_names_its_own_command(self):
+        """GIVEN rejects vs copies listings and summaries WHEN stage checks freshness THEN Rule 53 enforces each list's own summary."""
         fx = self.fx
         for listing in LISTS:
             other = next(item for item in LISTS if item != listing)
@@ -447,6 +472,7 @@ class FreshnessTest(unittest.TestCase):
                 self.assertIn(f"not the one {listing.command} wrote", fx.refusal("stage", listing=listing).message)
 
     def test_rule34_a_summary_naming_another_scan_kind_is_exit_4(self):
+        """GIVEN a summary listing a files scan instead of catalogs scan WHEN stage checks freshness THEN Rule 34 returns exit 4."""
         fx = self.fx
         path = os.path.join(fx.w.base, "out", "rejects-summary.md")
         with open(path, encoding="utf-8") as handle:
@@ -456,6 +482,7 @@ class FreshnessTest(unittest.TestCase):
         self.assert_stale(fx.refusal("stage"), "scans")
 
     def test_rule34_no_catalogs_scan_at_all_is_exit_4_whatever_the_summary_says(self):
+        """GIVEN an empty scan table and empty summary WHEN stage checks freshness THEN Rule 34 returns exit 4."""
         fx = self.fx
         fx.conn.execute('DELETE FROM "catalog"')
         fx.conn.execute('DELETE FROM "scan"')
@@ -464,6 +491,7 @@ class FreshnessTest(unittest.TestCase):
         self.assert_stale(fx.refusal("stage"), "no catalogs scan")
 
     def test_rule34_scans_the_summary_does_not_name_exactly_are_exit_4(self):
+        """GIVEN a summary missing, outdated, or naming an extra scan WHEN checking stage vs purge THEN Rule 34 refuses stage only."""
         fx = self.fx
         cases = {
             "a latest scan the summary lacks": ([1], None),
@@ -479,12 +507,14 @@ class FreshnessTest(unittest.TestCase):
                 self.purge_passes()
 
     def test_rule34_a_catalog_source_changed_is_exit_4_for_any_catalog(self):
+        """GIVEN any catalog flagged stale WHEN checking stage vs purge THEN Rule 34 returns exit 4 for stage and passes purge."""
         for cat in self.fx.cats:
             with self.subTest(cat=cat):
                 self.assert_stale(self.fx.refusal("stage", stale=[cat]), cat)
                 self.purge_passes(stale=[cat])
 
     def test_rule34_excluded_and_delegated_stale_catalogs_follow_their_own_cure(self):
+        """GIVEN stale catalogs that are excluded, removed, disconnected, or non-directory WHEN stage checks THEN Rule 34 uses exact cure."""
         fx = self.fx
         stale_cat = fx.cats[1]
         other_cat = fx.cats[0]
@@ -568,6 +598,7 @@ class FreshnessTest(unittest.TestCase):
             self.assert_stale(fx.refusal("stage", stale=[stale_cat], coverage=cov), stale_cat)
 
     def test_rule34_a_role_that_differs_from_the_stored_one_is_exit_4(self):
+        """GIVEN config live_catalog or old_states differing from stored role WHEN checking stage vs purge THEN Rule 34 refuses stage only."""
         fx = self.fx
         for cat in fx.cats:  # the first catalog, and one that is not
             cases = {"live": ("live_catalog", cat), "old state": ("old_states", [cat])}
@@ -579,6 +610,7 @@ class FreshnessTest(unittest.TestCase):
                     fx.cfg[key] = None if key == "live_catalog" else []
 
     def test_rule34_incomplete_coverage_is_exit_4_at_stage_and_at_purge(self):
+        """GIVEN incomplete catalog coverage of each kind WHEN checking stage and purge THEN Rule 34 returns exit 4 with exact guidance."""
         cases = {
             "root_not_connected_now": (
                 ["root R (not connected now)"],
@@ -622,6 +654,7 @@ class FreshnessTest(unittest.TestCase):
                     self.assertEqual(refusal.message, want_full)
 
     def test_rule34_stored_roles_that_match_now_are_fresh(self):
+        """GIVEN stored catalog roles matching config live_catalog and old_states WHEN stage checks freshness THEN Rule 34 returns None."""
         fx = self.fx
         fx.cfg["live_catalog"] = fx.cats[0]
         fx.cfg["old_states"] = [fx.cats[1]]
@@ -630,6 +663,7 @@ class FreshnessTest(unittest.TestCase):
         self.assertIsNone(fx.refusal("stage"))
 
     def test_rule34_an_entry_that_matches_no_stored_catalog_is_exit_4(self):
+        """GIVEN live_catalog or old_states naming an unscanned path or normalized spelling WHEN checking THEN Rule 34 refuses stage only on mismatch."""
         fx = self.fx
         bad1 = fx.cats[0] + ".missing"
         bad2 = fx.cats[1] + ".missing"
