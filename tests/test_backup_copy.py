@@ -114,6 +114,9 @@ class CopyRowTest(unittest.TestCase):
         return opener
 
     def test_rule17_20_every_state_leaves_the_source_untouched_and_only_reads_it(self):
+        """GIVEN rows producing verified, already_there, conflict, changed, failed, and dest_placeholder,
+        WHEN copy_row processes each row with a recording opener,
+        THEN the source tree stays unchanged and only read operations touch the source (Rule 17, Rule 20)."""
         retimed = self._row(name="c-changed")
         retimed = retimed._replace(mtime_ns=retimed.mtime_ns + 1)
         placeholder = self._row(name="c-placeholder", dest_data=b"other")  # different bytes: not a conflict
@@ -139,6 +142,9 @@ class CopyRowTest(unittest.TestCase):
                 self.assertLessEqual(set(calls), {"read", "__enter__", "__exit__"})
 
     def test_rule20_gone_placeholder_longer_or_retimed_source_is_changed_and_creates_nothing(self):
+        """GIVEN rows whose source is missing, a placeholder, resized, or retimed,
+        WHEN copy_row processes each row,
+        THEN it returns ('changed', '') and creates nothing in the archive (Rule 7, Rule 20)."""
         row = self._row()
         cases = {
             "gone": (row._replace(source=row.source + ".gone"), None),
@@ -152,6 +158,9 @@ class CopyRowTest(unittest.TestCase):
                 self.assertEqual(os.listdir(self.arc), [])
 
     def test_rule20_skip_placeholder_row_is_skipped_without_stat_or_open(self):
+        """GIVEN a row with action='skip_placeholder',
+        WHEN copy_row processes the row,
+        THEN it returns ('skipped_placeholder', '') without calling stat or opener (Rule 7, Rule 20)."""
         row = self._row()._replace(action="skip_placeholder")
         stat, opener = mock.Mock(), mock.Mock()
         self.assertEqual(copy_row(row, stat=stat, opener=opener), ("skipped_placeholder", ""))
@@ -160,6 +169,9 @@ class CopyRowTest(unittest.TestCase):
         self.assertEqual(os.listdir(self.arc), [])
 
     def test_rule18_existing_identical_dest_is_already_there(self):
+        """GIVEN an existing destination with identical bytes to the source but a different mtime,
+        WHEN copy_row checks the destination,
+        THEN it returns ('already_there', sha), sets the source mtime, and leaves no part files (Rule 18)."""
         row = self._row(dest_data=b"abcde" * 50)
         wrong = row.mtime_ns + 5_000_000_000
         os.utime(row.dest, ns=(wrong, wrong))
@@ -173,6 +185,9 @@ class CopyRowTest(unittest.TestCase):
         self.assertEqual(_parts(self.arc), [])
 
     def test_rule18_existing_different_dest_is_conflict_and_untouched(self):
+        """GIVEN an existing destination with different bytes (small or mid-file in multi-MiB data),
+        WHEN copy_row compares both files in full,
+        THEN it returns 'conflict', leaves the destination untouched, and leaves no part files (Rule 18)."""
         big = bytes(range(256)) * (2 * MIB // 256)
         middle = bytearray(big)
         middle[MIB + MIB // 2] ^= 1
@@ -192,6 +207,9 @@ class CopyRowTest(unittest.TestCase):
                 self.assertEqual(_parts(self.arc), [])
 
     def test_rule19_copy_equals_source_in_bytes_and_mtime_with_no_part_left(self):
+        """GIVEN a valid copy row with no existing destination,
+        WHEN copy_row copies via part file, verifies SHA-256, and renames,
+        THEN it returns ('verified', sha), matches source bytes and mtime, and removes part files (Rule 19)."""
         row = self._row()
         self.assertEqual(copy_row(row), ("verified", _digest(row.source)))
         self.assertEqual(_digest(row.dest), _digest(row.source))
@@ -199,6 +217,9 @@ class CopyRowTest(unittest.TestCase):
         self.assertEqual(_parts(self.arc), [])
 
     def test_rule19_a_flipped_byte_in_the_part_is_failed_and_leaves_no_dest_or_part(self):
+        """GIVEN a writer that corrupts one byte in the part file,
+        WHEN copy_row reads back and hashes the part file,
+        THEN the mismatch returns ('failed', '') with neither destination nor part file left (Rule 19)."""
         row = self._row()
 
         def writer(path):
@@ -209,6 +230,9 @@ class CopyRowTest(unittest.TestCase):
         self.assertEqual(_parts(self.arc), [])
 
     def test_rule19_source_edited_before_the_rename_is_changed_and_leaves_no_dest(self):
+        """GIVEN a source edited after fsync and before the part file is renamed,
+        WHEN copy_row re-checks the source before rename,
+        THEN it returns ('changed', ''), removes the part file, and writes no dest (Rule 19, Rule 20)."""
         row = self._row()
         events = []
 
@@ -227,6 +251,9 @@ class CopyRowTest(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "nt", "os.rename only refuses to replace on Windows")
     def test_rule19_dest_created_by_someone_else_before_the_rename_is_not_replaced(self):
+        """GIVEN a destination created concurrently before the part rename on Windows,
+        WHEN copy_row attempts the non-replacing rename,
+        THEN it refuses to overwrite the file, returns ('failed', ''), and removes the part (Rule 18, Rule 19)."""
         row = self._row()
         folder_when_they_wrote = []
 
@@ -243,6 +270,9 @@ class CopyRowTest(unittest.TestCase):
         self.assertEqual(_parts(self.arc), [])
 
     def test_b13_every_oserror_site_is_failed_and_leaves_no_part(self):
+        """GIVEN OSError injected at open, read, folder creation, write, flush, rename, and dest open,
+        WHEN copy_row hits each I/O failure,
+        THEN it returns 'failed' and leaves no .lrclean-part files behind (Rule 19, Rule 23)."""
         def refuse_open(path):
             raise OSError("open refused")
 
@@ -273,12 +303,18 @@ class CopyRowTest(unittest.TestCase):
         self.assertEqual(_parts(self.arc), [])
 
     def test_b13_a_part_that_cannot_be_removed_still_gives_failed(self):
+        """GIVEN a write failure whose leftover part file raises OSError on removal,
+        WHEN copy_row cleans up after the failed copy,
+        THEN cleanup errors do not escape and ('failed', '') is returned (Rule 19, Rule 23)."""
         row = self._row()
         writer = lambda path: _Writer(open_part(path), fail="write")  # noqa: E731
         with mock.patch("lrclean.backup.os.remove", side_effect=OSError("remove refused")):
             self.assertEqual(copy_row(row, writer=writer), ("failed", ""))
 
     def test_b13_a_non_oserror_removes_the_part_closes_every_handle_and_is_reraised(self):
+        """GIVEN a non-OSError (ValueError) raised in opener, writer, or tick,
+        WHEN copy_row unwinds,
+        THEN all open handles are closed, any part file is removed, and ValueError propagates (Rule 19)."""
         row = self._row()
         part = row.dest + PART_SUFFIX
         handles = []
@@ -319,6 +355,9 @@ class CopyRowTest(unittest.TestCase):
                 self.assertTrue(handles and all(handle.closed for handle in handles))
 
     def test_b13_utime_failure_keeps_the_verified_dest_and_a_rerun_finds_it_already_there(self):
+        """GIVEN a verified copy whose utime raises OSError after rename,
+        WHEN copy_row runs and then runs again normally,
+        THEN the first run returns 'failed' keeping the verified dest, and the rerun returns 'already_there' and sets mtime (Rule 18, Rule 19)."""
         row = self._row()
         self.assertEqual(copy_row(row, utime=mock.Mock(side_effect=OSError))[0], "failed")
         self.assertEqual(_digest(row.dest), _digest(row.source))
@@ -330,6 +369,9 @@ class CopyRowTest(unittest.TestCase):
         self.assertEqual(os.stat(row.dest).st_mtime_ns, row.mtime_ns)
 
     def test_rule18_a_utime_that_fails_once_keeps_already_there_and_the_next_run_sets_the_time(self):
+        """GIVEN an identical dest whose utime raises OSError, ValueError, or has hard links (st_nlink > 1),
+        WHEN copy_row handles the mtime update,
+        THEN non-OSError raises, OSError or hard-linked dest warns and stays 'already_there', and reruns update unlinked mtimes (Rule 17, Rule 18)."""
         row = self._row(dest_data=b"abcde" * 50)
         later, earlier = row.mtime_ns + 5_000_000_000, row.mtime_ns - 5_000_000_000
         self.assertTrue(earlier < row.mtime_ns < later)
@@ -378,6 +420,9 @@ class CopyRowTest(unittest.TestCase):
             unused.assert_not_called()
 
     def test_b15_a_tick_follows_every_block_read_and_brackets_the_fsync(self):
+        """GIVEN a multi-MiB source checked against a conflicting dest and then copied fresh,
+        WHEN copy_row executes with instrumented opener, writer, and os.fsync,
+        THEN tick runs after every open and block read and brackets os.fsync for stall detection (Rule 22)."""
         row = self._row(bytes(range(256)) * (3 * MIB // 256), dest_data=bytes(3 * MIB))
         events = []
 

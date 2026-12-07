@@ -53,6 +53,9 @@ class CheckManifestTest(unittest.TestCase):
         )
 
     def test_rule16_bad_dest_or_duplicate_raises_and_creates_nothing(self):
+        """GIVEN rows with invalid, split, duplicate, or negative-size dests,
+        WHEN check_manifest validates them,
+        THEN ManifestError is raised and nothing is created (Rule 16)."""
         good = os.path.join(self.arc, "shoot-a", "IMG_0001.ARW")
         slashed = good.replace("\\", "/")  # the other separator: a genuinely different spelling
         cases = {
@@ -74,6 +77,9 @@ class CheckManifestTest(unittest.TestCase):
         self.assertEqual(_listing(self.top), before)
 
     def test_rule18_dest_named_like_a_part_file_is_refused_by_its_last_component_only(self):
+        """GIVEN dests with .lrclean-part, trailing dot/space, colon, or >=243 UTF-16 units,
+        WHEN check_manifest validates them,
+        THEN only matching last components and over-limit names raise ManifestError (Rule 16, docs/guide.md)."""
         shoot = os.path.join(self.arc, "shoot-a")
         astral_fits = "\U0001F4F7" * 121
         astral_too_long = "\U0001F4F7" * 122
@@ -109,6 +115,9 @@ class CheckManifestTest(unittest.TestCase):
         self.assertNotEqual(paths.name_units(astral_too_long), len(astral_too_long))
 
     def test_rule16_dest_in_library_root_raises_even_inside_an_archive_root(self):
+        """GIVEN a dest inside a library root (directly or via a junction) under an archive root,
+        WHEN check_manifest validates the manifest,
+        THEN ManifestError is raised to protect library roots (Rule 16, Rule 17)."""
         # The archive root contains the library root, so only the library check refuses.
         rows = [self._row(os.path.join(self.lib, "shoot-a", "copy.ARW"))]
         with self.assertRaises(ManifestError):
@@ -132,6 +141,9 @@ class CheckManifestTest(unittest.TestCase):
         self.addCleanup(os.remove, link)  # the link only, never the target
 
     def test_rule17_dest_through_a_link_into_the_library_is_refused_and_nothing_is_written(self):
+        """GIVEN a dest reached through a junction or symlink into a library root,
+        WHEN check_manifest validates the manifest,
+        THEN ManifestError is raised and library and archive remain untouched (Rule 16, Rule 17)."""
         photo = os.path.join(self.lib, "shoot-a", "IMG_0001.ARW")
         os.makedirs(os.path.dirname(photo))
         with open(photo, "wb") as f:
@@ -153,6 +165,9 @@ class CheckManifestTest(unittest.TestCase):
                 self.assertEqual(os.stat(photo).st_mtime_ns, mtime_before)
 
     def test_rule17_dest_below_a_link_is_refused_only_when_it_leads_out_of_the_archive_root(self):
+        """GIVEN dests via junctions, symlinks, or long existing folders inside or outside roots,
+        WHEN check_manifest resolves links and validates each dest,
+        THEN only links leading outside the archive, into a library, or to the root itself raise (Rule 16, Rule 17)."""
         long_folder = os.path.join(self.arc, "shoot-long", *["d" * 50] * 5)
         os.makedirs(paths.fs_path(long_folder))
         long_dest = os.path.join(long_folder, "IMG_0004.ARW")
@@ -212,6 +227,9 @@ class CheckManifestTest(unittest.TestCase):
             self.assertEqual(sorted(os.listdir(self.arc)), before)
 
     def test_rule16_free_space_boundary_equal_passes_one_above_raises(self):
+        """GIVEN copy rows totaling 10 bytes and a 99-byte skip_placeholder row,
+        WHEN check_manifest checks free space of 10 bytes versus 9 bytes,
+        THEN equal free space passes and one byte short raises ManifestError (Rule 16)."""
         rows = [
             self._row(os.path.join(self.arc, "a.ARW"), size=6),
             self._row(os.path.join(self.arc, "b.ARW"), size=4),
@@ -222,6 +240,9 @@ class CheckManifestTest(unittest.TestCase):
             self._check(rows, free=9)
 
     def test_rule16_free_space_is_read_from_the_archive_root_the_manifest_targets(self):
+        """GIVEN two archive roots with different free space and a manifest for index n,
+        WHEN check_manifest checks free space,
+        THEN only the targeted archive root's free space decides whether ManifestError is raised (Rule 16)."""
         roots = [self.arc, self.arc2]
 
         def check(rows, n, free):
@@ -248,6 +269,9 @@ class CheckManifestTest(unittest.TestCase):
                 check(rows, n, enough)
 
     def test_rule16_existing_dest_does_not_count_toward_free_space(self):
+        """GIVEN a manifest with an existing 1000-byte dest and a new 3-byte dest on a 3-byte volume,
+        WHEN check_manifest checks free space,
+        THEN existing destinations are excluded from required space and the check passes (Rule 16)."""
         done = os.path.join(self.arc, "done.ARW")
         new = os.path.join(self.arc, "new.ARW")
         with open(done, "wb") as handle:
@@ -266,11 +290,17 @@ class SourceChangedTest(unittest.TestCase):
         self.row = Row(self.path, "D:/arc/IMG_0001.ARW", st.st_size, st.st_mtime_ns, "copy", "")
 
     def test_rule20_unchanged_source_is_not_changed_and_nothing_is_created(self):
+        """GIVEN a row matching the current source file's size, mtime, and attributes,
+        WHEN source_changed inspects the row,
+        THEN it returns False and creates nothing in the source folder (Rule 17, Rule 20)."""
         before = _listing(os.path.dirname(self.path))
         self.assertFalse(source_changed(self.row))
         self.assertEqual(_listing(os.path.dirname(self.path)), before)
 
     def test_rule20_gone_longer_retimed_or_placeholder_source_is_changed(self):
+        """GIVEN rows whose source is missing, resized, retimed, or an online-only placeholder,
+        WHEN source_changed inspects each row,
+        THEN it returns True so changed or placeholder sources are not copied (Rule 7, Rule 20)."""
         longer = self.row._replace(bytes=self.row.bytes - 1)
         retimed = self.row._replace(mtime_ns=self.row.mtime_ns + 1)
         gone = self.row._replace(source=self.path + ".gone")
@@ -280,6 +310,9 @@ class SourceChangedTest(unittest.TestCase):
         self.assertTrue(source_changed(self.row, attrs_of=lambda _path, _st: 0x400000))
 
     def test_rule20_attributes_come_from_the_stat_result_and_attrs_of_gets_source_then_stat(self):
+        """GIVEN a stat result with placeholder st_file_attributes and an attrs_of seam,
+        WHEN source_changed checks the source,
+        THEN placeholder flags are read from stat and attrs_of receives (source, stat) (Rule 7, Rule 20)."""
         real = os.stat(self.path)
         placeholder = SimpleNamespace(
             st_size=real.st_size, st_mtime_ns=real.st_mtime_ns, st_file_attributes=0x400000
@@ -317,12 +350,18 @@ class JournalTest(unittest.TestCase):
             return handle.read().split("\n")
 
     def test_rule21_journal_name_has_no_dash_or_colon_in_the_time(self):
+        """GIVEN an archive index and an ISO timestamp with dashes and colons,
+        WHEN journal_name formats the filename,
+        THEN it returns backup-<n>-<time>.jsonl with colons and time dashes stripped (Rule 21)."""
         name = journal_name(2, "2026-01-01T00:00:00Z")
         self.assertEqual(name, "backup-2-20260101T000000Z.jsonl")
         self.assertNotIn(":", name)
         self.assertNotIn("-", name.removeprefix("backup-2-"))
 
     def test_rule21_lines_carry_event_and_at_and_two_journals_append_to_one_file(self):
+        """GIVEN two Journal instances targeting the same file path,
+        WHEN each writes a start and end event,
+        THEN both JSON lines with event and at fields append cleanly to one file (Rule 21)."""
         Journal(self.path).write("start", row=0)
         Journal(self.path).write("end", row=0)
         lines = [json.loads(line) for line in self._lines() if line]
@@ -331,6 +370,9 @@ class JournalTest(unittest.TestCase):
         self.assertEqual(lines[0]["row"], 0)
 
     def test_rule21_next_line_after_a_torn_last_line_starts_on_its_own_line(self):
+        """GIVEN a journal file ending with a torn partial line without a trailing newline,
+        WHEN Journal.write appends new events,
+        THEN new entries start on their own lines with no blank lines between whole lines (Rule 21)."""
         with open(self.path, "wb") as handle:
             handle.write(b'{"event": "st')
         journal = Journal(self.path)
@@ -342,12 +384,18 @@ class JournalTest(unittest.TestCase):
         self.assertEqual(lines.count(""), 1)  # no blank line between whole lines
 
     def test_rule21_no_leading_newline_on_a_file_that_ends_in_one(self):
+        """GIVEN a journal file ending with a complete line and trailing newline,
+        WHEN Journal.write appends an event,
+        THEN the new line begins immediately without an extra blank line (Rule 21)."""
         with open(self.path, "wb") as handle:
             handle.write(b'{"event": "end"}\n')
         Journal(self.path).write("start", row=1)
         self.assertEqual(self._lines()[1].startswith("{"), True)
 
     def test_b14_a_thread_holding_the_lock_can_still_write(self):
+        """GIVEN a thread already holding journal.lock,
+        WHEN that thread calls journal.write,
+        THEN it re-enters without deadlocking and writes the event (Rule 21)."""
         journal = Journal(self.path)
 
         def locked_write():
@@ -361,6 +409,9 @@ class JournalTest(unittest.TestCase):
         self.assertEqual(json.loads(self._lines()[0])["event"], "start")
 
     def test_rule21_every_line_is_on_disk_when_write_returns(self):
+        """GIVEN a Journal with os.fsync intercepted,
+        WHEN journal.write records start and end events,
+        THEN each complete newline-terminated line is flushed before fsync runs (Rule 21)."""
         journal = Journal(self.path)
         seen = []
 
@@ -377,6 +428,9 @@ class JournalTest(unittest.TestCase):
             self.assertEqual(json.loads(data.splitlines()[-1])["event"], event)
 
     def test_rule21_two_threads_leave_only_whole_valid_lines(self):
+        """GIVEN two threads concurrently writing 200 events each to one Journal,
+        WHEN both threads finish,
+        THEN all 400 lines are intact valid JSON with no torn interleaving (Rule 21)."""
         journal = Journal(self.path)
         self.assertTrue(journal.lock.acquire(blocking=False))
         journal.lock.release()
@@ -407,11 +461,17 @@ class ReadVerifiedTest(unittest.TestCase):
             handle.write("\n".join(lines))
 
     def test_rule21_a_verified_end_gives_the_pair_and_sha_under_normed_keys(self):
+        """GIVEN a journal file with a verified end line using mixed-case paths,
+        WHEN read_verified reads the journal directory,
+        THEN it returns dest and source facts keyed by normalized (source, dest) (Rule 21)."""
         self._file("backup-1-a.jsonl", _end("C:/Lib/a.ARW", "D:/Arc/a.ARW", sha="s1", size=5, mtime=9))
         key = (norm("C:/lib/a.ARW"), norm("d:/arc/a.ARW"))
         self.assertEqual(read_verified(self.dir, 1), {key: (5, 9, "s1", 3, 4)})
 
     def test_rule21_failed_end_start_torn_and_non_json_lines_are_ignored(self):
+        """GIVEN failed, start, torn, non-JSON, ill-typed, and legacy journal lines lacking source facts,
+        WHEN read_verified parses the journal,
+        THEN all unverified or incomplete lines are ignored and {} is returned (Rule 21)."""
         self._file(
             "backup-1-a.jsonl",
             _end("s", "d1", state="failed"),
@@ -431,6 +491,9 @@ class ReadVerifiedTest(unittest.TestCase):
         self.assertEqual(read_verified(self.dir, 1), {})
 
     def test_rule21_the_last_verified_line_wins_across_files_of_that_n_only(self):
+        """GIVEN journal files for archive indices 1, 2, 12 and a .txt file,
+        WHEN read_verified loads journals for n=1,
+        THEN only backup-1-*.jsonl files are read and the last verified line wins (Rule 21)."""
         self._file("backup-1-a.jsonl", _end("s", "d", sha="old"), _end("s", "d", sha="mid"))
         self._file("backup-1-b.jsonl", _end("s", "d", sha="new"))
         self._file("backup-12-a.jsonl", _end("s", "other"))
@@ -439,6 +502,9 @@ class ReadVerifiedTest(unittest.TestCase):
         self.assertEqual(read_verified(self.dir, 1), {(norm("s"), norm("d")): (5, 7, "new", 3, 4)})
 
     def test_rule21_a_missing_folder_gives_nothing_and_is_not_created(self):
+        """GIVEN a missing journal directory path,
+        WHEN read_verified is called,
+        THEN it returns {} without creating the directory (Rule 21)."""
         gone = os.path.join(self.dir, "journal")
         self.assertEqual(read_verified(gone, 1), {})
         self.assertFalse(os.path.exists(gone))
@@ -448,15 +514,24 @@ class ExitCodeTest(unittest.TestCase):
         return exit_code(RunOutcome([Result(i, "s", "d", state, "") for i, state in enumerate(states)], stalled))
 
     def test_rule23_clean_states_exit_0(self):
+        """GIVEN a RunOutcome with only verified, already_there, skipped_placeholder, or empty rows,
+        WHEN exit_code evaluates it,
+        THEN it returns 0 (Rule 23)."""
         self.assertEqual(self._code(["verified", "already_there", "skipped_placeholder"]), 0)
         self.assertEqual(self._code([]), 0)
 
     def test_rule23_each_bad_state_alone_exits_6(self):
+        """GIVEN a RunOutcome containing any of conflict, changed, failed, or dest_placeholder,
+        WHEN exit_code evaluates it,
+        THEN it returns 6 for every non-clean outcome (Rule 23)."""
         for state in ("conflict", "changed", "failed", "dest_placeholder"):
             with self.subTest(state):
                 self.assertEqual(self._code(["verified", state]), 6)
 
     def test_rule23_a_stall_exits_5_even_with_a_failed_row(self):
+        """GIVEN a RunOutcome with stalled=True, with or without a failed row,
+        WHEN exit_code evaluates it,
+        THEN it returns 5 so stalls take precedence over row failures (Rule 23)."""
         self.assertEqual(self._code(["failed"], stalled=True), 5)
         self.assertEqual(self._code([], stalled=True), 5)
 
@@ -488,6 +563,9 @@ class DryRunTest(unittest.TestCase):
             )  # fmt: skip
 
     def test_b8_each_verdict_arises_and_nothing_is_created(self):
+        """GIVEN rows covering placeholder, changed, verified, existing, new, offline, and unstatable dests,
+        WHEN dry_run evaluates the manifest,
+        THEN each row receives its expected verdict and nothing on disk changes (Rules 17, 18, 20, 21)."""
         placeholder = self._row("IMG_0001.ARW", action="skip_placeholder")
         changed = self._row("IMG_0002.ARW")._replace(bytes=99)
         verified = self._row("IMG_0003.ARW")
@@ -535,11 +613,17 @@ class DryRunTest(unittest.TestCase):
         self.assertEqual(_listing(self.top), before)
 
     def test_b8_missing_journal_folder_is_not_created_and_gives_copy(self):
+        """GIVEN a copy row and a missing journal directory,
+        WHEN dry_run inspects the row,
+        THEN it returns 'copy' without creating the journal directory (Rule 21)."""
         row = self._row("IMG_0001.ARW")
         self.assertEqual(dry_run([row], journal_dir=self.journal_dir, n=1), [(0, "copy")])
         self.assertFalse(os.path.exists(self.journal_dir))
 
     def test_rule20_dry_run_uses_source_changed_before_the_journal(self):
+        """GIVEN a journal-verified row whose source is now an online-only placeholder,
+        WHEN dry_run evaluates the row,
+        THEN source_changed takes precedence over the journal and returns 'changed' (Rule 20)."""
         row = self._row("IMG_0001.ARW")
         shutil.copyfile(row.source, row.dest)
         self._journal_verified(row)
@@ -547,6 +631,9 @@ class DryRunTest(unittest.TestCase):
         self.assertEqual(got, [(0, "changed")])
 
     def test_rule21_a_destination_changed_since_the_journal_is_dest_exists(self):
+        """GIVEN a journal-verified row whose dest changed in size, mtime, or both,
+        WHEN dry_run evaluates the row,
+        THEN the journal skip is declined and 'dest_exists' is returned (Rule 21)."""
         row = self._row("IMG_0001.ARW")
         shutil.copyfile(row.source, row.dest)
         self._journal_verified(row)
@@ -565,6 +652,9 @@ class DryRunTest(unittest.TestCase):
                 self.assertEqual(dry_run([row], journal_dir=self.journal_dir, n=1), [(0, "dest_exists")])
 
     def test_r20_a_source_edited_and_planned_again_is_dest_exists_not_already_verified(self):
+        """GIVEN a journal-verified row whose source was edited and replanned,
+        WHEN dry_run checks the replanned row against the journal,
+        THEN differing source facts decline the skip and return 'dest_exists' (Rule 21)."""
         row = self._row("IMG_0001.ARW")
         shutil.copyfile(row.source, row.dest)
         self._journal_verified(row)
@@ -585,6 +675,9 @@ class DryRunTest(unittest.TestCase):
                 self.assertEqual(dry_run([replanned], journal_dir=self.journal_dir, n=1), [(0, "dest_exists")])
 
     def test_rule21_a_journaled_row_whose_dest_is_gone_is_copy(self):
+        """GIVEN a journal-verified row whose destination file has been removed,
+        WHEN dry_run evaluates the row,
+        THEN the missing destination is not skipped and returns 'copy' (Rule 21)."""
         row = self._row("IMG_0001.ARW")
         shutil.copyfile(row.source, row.dest)
         self._journal_verified(row)

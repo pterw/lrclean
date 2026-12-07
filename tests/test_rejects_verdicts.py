@@ -148,22 +148,26 @@ def build(*names, roots=None):
 
 class VerdictOrderTest(unittest.TestCase):
     def test_each_verdict_alone(self):
+        """GIVEN a reject scene mutated by each verdict condition alone WHEN decide runs THEN that verdict is returned (Rule 30)."""
         for name in ORDER:
             with self.subTest(name):
                 self.assertEqual(build(name).verdict, name)
 
     def test_clean_reject_is_on_list_with_its_sidecar(self):
+        """GIVEN a clean reject with one clean sidecar and verified copies on both roots WHEN decide runs THEN verdict is on_list with empty held_by and its sidecar (Rule 29 / Rule 30)."""
         world, views = scene()
         got = verdict_of(world, views)
         self.assertEqual((got.verdict, got.held_by, got.archive, got.sidecars), ("on_list", "", [OK, OK], [SIDE]))
 
     def test_the_earlier_of_two_adjacent_verdicts_wins_rule_30(self):
+        """GIVEN any two adjacent failure conditions from ORDER across either root order WHEN decide runs THEN the earlier verdict in Rule 30 order wins (Rule 30)."""
         for first, second in zip(ORDER, ORDER[1:]):
             for roots in ([1, 2], [2, 1]):  # the earlier verdict on the later root too
                 with self.subTest(first=first, second=second, roots=roots):
                     self.assertEqual(build(second, first, roots=roots).verdict, first)
 
     def test_kept_by_and_rejected_by_are_filled_when_coverage_is_incomplete(self):
+        """GIVEN a reject kept by another catalog with coverage_complete=False WHEN decide runs THEN coverage_incomplete wins while rejected_by and kept_by stay populated (Rule 5 / Rule 30)."""
         world, views = scene()
         _other_keeps(world, views, 1)
         got = verdict_of(world, views, complete=False)
@@ -171,11 +175,13 @@ class VerdictOrderTest(unittest.TestCase):
                          ("coverage_incomplete", [("C:/cats/a.lrcat", "shoot")], [("C:/cats/b.lrcat", "shoot")]))
 
     def test_placeholder_reject_itself_holds(self):
+        """GIVEN a reject whose stat attributes mark it an online-only placeholder WHEN decide runs THEN verdict is placeholder without opening it (Rule 7 / Rule 30)."""
         world, views = scene()
         world.file(P, attrs=PLACEHOLDER_ATTR)
         self.assertEqual(verdict_of(world, views).verdict, "placeholder")
 
     def test_injected_attrs_of_decides_placeholder(self):
+        """GIVEN an injected attrs_of callback marking the reject as a placeholder WHEN decide runs THEN placeholder is returned via the seam (Rule 7 / Rule 30)."""
         world, views = scene()
         got = verdict_of(world, views, attrs_of=lambda path, st: PLACEHOLDER_ATTR if "img_0001.arw" in path else 0)
         self.assertEqual(got.verdict, "placeholder")
@@ -190,6 +196,7 @@ class SidecarHoldTest(unittest.TestCase):
         return got
 
     def test_a_sidecar_failing_alone_holds_the_whole_row(self):
+        """GIVEN a clean reject whose sidecar fails any single keep, work, placeholder, or archive check WHEN decide runs THEN the row takes that verdict with held_by naming the sidecar (Rule 29)."""
         def kept(world, views):
             views.append(view("C:/cats/b.lrcat", picks={SIDE: [0]}))
 
@@ -217,12 +224,14 @@ class SidecarHoldTest(unittest.TestCase):
                 self.check(mutate, verdict)
 
     def test_an_absent_sidecar_is_ignored_and_not_listed(self):
+        """GIVEN a sidecar record missing from disk WHEN decide runs THEN the absent sidecar is ignored, sidecars and sidecar_bytes are empty/zero, and verdict stays on_list (Rule 29)."""
         world, views = scene()
         del world.files[paths.norm(SIDE)]
         got = verdict_of(world, views)
         self.assertEqual((got.verdict, got.sidecars, got.sidecar_bytes), ("on_list", [], 0))
 
     def test_a_sidecar_a_second_catalog_records_as_a_photo_it_does_not_reject_gives_kept(self):
+        """GIVEN a sidecar (including a whole-name sidecar) recorded as a non-rejected photo in another catalog WHEN decide runs THEN the reject is held kept (Rule 29 / Rule 24)."""
         world, views = scene()
         views.append(view("C:/cats/b.lrcat", picks={SIDE: [-1]}))
         self.assertEqual(verdict_of(world, views).verdict, "on_list")
@@ -242,6 +251,7 @@ class SidecarHoldTest(unittest.TestCase):
             self.assertEqual([r for r in rows.values() if r.verdict == "on_list"], [])
 
     def test_a_sidecar_only_the_second_rejecting_view_records_holds_by_its_own_spelling(self):
+        """GIVEN a sidecar recorded only by a second rejecting view with mixed-case spelling and missing archive copy WHEN decide runs THEN no_archive_copy holds it using that spelling (Rule 29)."""
         world = World()
         world.clean(P)
         world.file(SIDE_ORIG)
@@ -254,6 +264,7 @@ class SidecarHoldTest(unittest.TestCase):
                          (NOCOPY, SIDE_ORIG, [SIDE_ORIG], [OK, NOCOPY]))
 
     def test_the_verdict_comes_before_the_holder_a_kept_sidecar_beats_no_archive_copy(self):
+        """GIVEN a reject missing an archive copy and a kept sidecar WHEN decide runs THEN kept wins over no_archive_copy with held_by naming the sidecar (Rule 29 / Rule 30)."""
         world, views = scene()
         world.archive(P, 2, "nocopy")
         views.append(view("C:/cats/b.lrcat", picks={SIDE: [0]}))
@@ -261,12 +272,14 @@ class SidecarHoldTest(unittest.TestCase):
         self.assertEqual((got.verdict, got.held_by), ("kept", SIDE))
 
     def test_the_reject_decides_before_its_sidecar_when_both_fail_the_same_way(self):
+        """GIVEN both the reject and its sidecar failing as placeholders WHEN decide runs THEN the reject decides first so held_by is empty (Rule 30)."""
         world, views = scene()
         world.file(P, attrs=PLACEHOLDER_ATTR)
         world.file(SIDE, attrs=PLACEHOLDER_ATTR)
         self.assertEqual(verdict_of(world, views).held_by, "")
 
     def test_bytes_and_sidecar_bytes_are_exact(self):
+        """GIVEN a reject and two clean sidecars of distinct byte sizes WHEN decide runs THEN bytes, mtime_ns, sidecar_bytes, and sorted sidecars are exact (Rule 29 / Rule 30)."""
         world = World()
         world.clean(P, 7)
         world.files[paths.norm(P)] = (7, MTIME, 0)
@@ -289,22 +302,26 @@ class ArchiveRootTest(unittest.TestCase):
         self.assertEqual((got.verdict, got.archive), (NOCOPY, want))
 
     def test_each_root_holds_the_row_alone_first_last_and_in_the_middle_l14(self):
+        """GIVEN 2 or 3 archive roots where any single root or subset lacks a verified copy WHEN decide runs THEN no_archive_copy holds the row with per-root states in order (Rule 27)."""
         for n, bad in ((2, {1}), (2, {2}), (2, {1, 2}), (3, {1}), (3, {2}), (3, {3}), (3, {1, 3})):
             with self.subTest(n=n, bad=bad):
                 self.check(n, bad)
 
     def test_a_sidecar_lacking_evidence_on_one_root_shows_in_that_roots_state(self):
+        """GIVEN 2 or 3 archive roots where a sidecar lacks a verified copy on one root WHEN decide runs THEN no_archive_copy holds the row and marks that root (Rule 27 / Rule 29)."""
         for n, bad in ((2, {2}), (3, {2}), (3, {3})):
             with self.subTest(n=n, bad=bad):
                 self.check(n, bad, SIDE)
 
     def test_the_root_state_is_the_first_non_ok_over_the_reject_then_its_sidecars(self):
+        """GIVEN a reject and sidecar with different archive failures on roots 1 and 2 WHEN decide runs THEN each root state takes the first non-ok across reject then sidecars (Rule 27 / Rule 30)."""
         world, views = scene()
         for target, root, state in ((P, 1, "outside"), (SIDE, 1, "changed"), (SIDE, 2, "nocopy")):
             world.archive(target, root, state)
         self.assertEqual(verdict_of(world, views).archive, [OUTSIDE, NOCOPY])
 
     def test_a_reject_without_a_copy_and_a_sidecar_outside_backup_gives_outside_backup(self):
+        """GIVEN a reject with no_archive_copy on root 1 and a sidecar outside_backup on root 2 WHEN decide runs THEN outside_backup wins with held_by naming the sidecar (Rule 29 / Rule 30)."""
         world, views = scene()
         world.archive(P, 1, "nocopy")
         world.archive(SIDE, 2, "outside")
@@ -312,18 +329,21 @@ class ArchiveRootTest(unittest.TestCase):
         self.assertEqual((got.verdict, got.held_by), (OUTSIDE, SIDE))
 
     def test_an_unreadable_reject_holds_as_changed_and_is_not_missing(self):
+        """GIVEN a reject whose stat raises PermissionError WHEN decide runs THEN it is held as changed_since_backup with zero size/mtime rather than missing (Rule 27)."""
         world, views = scene()
         world.files[paths.norm(P)] = PermissionError("denied")
         got = verdict_of(world, views)
         self.assertEqual((got.verdict, got.bytes, got.mtime_ns), (CHANGED, 0, 0))
 
     def test_an_unreadable_sidecar_holds_the_row(self):
+        """GIVEN a sidecar whose stat raises PermissionError WHEN decide runs THEN the row is held as changed_since_backup with held_by naming the sidecar (Rule 27 / Rule 29)."""
         world, views = scene()
         world.files[paths.norm(SIDE)] = PermissionError("denied")
         got = verdict_of(world, views)
         self.assertEqual((got.verdict, got.held_by), (CHANGED, SIDE))
 
     def test_fewer_than_two_evidence_entries_raise_value_error(self):
+        """GIVEN 0 or 1 archive root evidence entries WHEN decide runs THEN ValueError is raised because at least two archive roots are required (Rule 27)."""
         for n in (0, 1):
             with self.subTest(n=n):
                 world, views = scene(1)
@@ -331,6 +351,7 @@ class ArchiveRootTest(unittest.TestCase):
                     decide(views, world.evidence()[:n], coverage_complete=True, stat=world.stat)
 
     def test_a_destination_placeholder_gives_no_archive_copy_for_the_reject_and_for_a_sidecar(self):
+        """GIVEN an archive destination marked as a placeholder for the reject or sidecar WHEN decide runs THEN that root reports no_archive_copy without opening it (Rule 27 / Rule 7)."""
         for target in (P, SIDE):
             with self.subTest(target=target):
                 world, views = scene()
@@ -340,12 +361,14 @@ class ArchiveRootTest(unittest.TestCase):
                 self.assertEqual((got.verdict, got.archive, got.held_by), (NOCOPY, [OK, NOCOPY], "" if target == P else SIDE))
 
     def test_the_destination_of_each_root_is_listed(self):
+        """GIVEN verified archive rows across two roots WHEN decide runs THEN dests lists each root destination path in order (Rule 27 / Rule 30)."""
         world, views = scene()
         self.assertEqual(verdict_of(world, views).dests, ["d:/arch1/img_0001.arw", "d:/arch2/img_0001.arw"])
 
 
 class KeepByRecordTest(unittest.TestCase):
     def test_views_that_cannot_keep_are_in_no_kept_by(self):
+        """GIVEN an excluded, old_state, or unreadable view recording the reject non-rejected WHEN decide runs THEN it stays on_list with empty kept_by (Rule 24 / Rule 26)."""
         cases = {
             "excluded": {"excluded": True},
             "old_state": {"role": "old_state"},
@@ -359,12 +382,14 @@ class KeepByRecordTest(unittest.TestCase):
                 self.assertEqual((got.verdict, got.kept_by), ("on_list", []))
 
     def test_a_partial_view_keeps(self):
+        """GIVEN a partial shoot view recording the reject non-rejected WHEN decide runs THEN it keeps the reject with verdict kept (Rule 26 / Rule 5)."""
         world, views = scene()
         views.append(view("C:/cats/b.lrcat", status="partial", picks={P: [0]}))
         got = verdict_of(world, views)
         self.assertEqual((got.verdict, got.kept_by), ("kept", [("C:/cats/b.lrcat", "shoot")]))
 
     def test_the_live_view_keeping_wins_even_when_a_shoot_view_also_keeps(self):
+        """GIVEN both a shoot view and the live view keeping the reject WHEN decide runs THEN kept_in_live wins and kept_by lists both (Rule 30)."""
         world, views = scene()
         views.append(view("C:/cats/b.lrcat", picks={P: [0]}))
         views.append(view("C:/cats/live.lrcat", "live", picks={P: [0]}))
@@ -372,11 +397,13 @@ class KeepByRecordTest(unittest.TestCase):
         self.assertEqual((got.verdict, len(got.kept_by)), ("kept_in_live", 2))
 
     def test_the_live_view_not_recording_the_reject_does_not_keep_it(self):
+        """GIVEN a live view recording only other photos and not the reject WHEN decide runs THEN the reject stays on_list (Rule 24)."""
         world, views = scene()
         views.append(view("C:/cats/live.lrcat", "live", picks={OTHER: [0]}))
         self.assertEqual(verdict_of(world, views).verdict, "on_list")
 
     def test_path_takes_the_orig_of_the_first_rejecting_view(self):
+        """GIVEN two rejecting views with differently cased orig spellings in either order WHEN decide runs THEN Reject.path takes the first rejecting view's spelling (Rule 30)."""
         world, _ = scene()
         first = view("C:/cats/a.lrcat", picks={P: [-1]}, orig={P: "D:/Lib/shoot-a/IMG_0001.ARW"})
         second = view("C:/cats/b.lrcat", picks={P: [-1]}, orig={P: "d:/lib/Shoot-A/Img_0001.arw"})
@@ -396,6 +423,7 @@ class WorkTest(unittest.TestCase):
         self.assertEqual((got.verdict, got.developed_in, got.kept_by), (verdict, developed_in, list(kept_by)))
 
     def test_work_that_keeps_for_work_names_the_catalog_role_and_kind(self):
+        """GIVEN develop work, pick=1, or empty develop state in a rejecting or old_state view WHEN decide runs THEN kept_for_work names catalog, role, and kind in developed_in (Rule 26 / Rule 28)."""
         old = "C:/cats/old.lrcat"
         cases = {
             "develop work in a catalog that rejects the reject": (
@@ -412,18 +440,22 @@ class WorkTest(unittest.TestCase):
                 self.check(views, "kept_for_work", developed_in)
 
     def test_no_work_when_developed_is_0_and_the_pick_is_0_or_minus_1(self):
+        """GIVEN an old_state row with developed=0 and pick 0 or -1 WHEN decide runs THEN no work holds the reject and it stays on_list (Rule 26)."""
         for pick in (0, -1):
             with self.subTest(pick=pick):
                 self.check([view("C:/cats/old.lrcat", "old_state", picks={P: [pick]})], "on_list", [])
 
     def test_work_only_in_an_excluded_view_does_not_keep(self):
+        """GIVEN develop and pick work only in an excluded view WHEN decide runs THEN it is ignored and the reject stays on_list (Rule 26)."""
         self.check([view("C:/cats/b.lrcat", excluded=True, picks={P: [1]}, developed={P: [1]})], "on_list", [])
 
     def test_a_reject_kept_by_record_that_also_holds_work_gives_kept(self):
+        """GIVEN a shoot catalog keeping the reject by record and holding develop+pick work WHEN decide runs THEN kept wins while developed_in and kept_by both record it (Rule 28 / Rule 30)."""
         b = "C:/cats/b.lrcat"
         self.check([view(b, picks={P: [1]}, developed={P: [1]})], "kept", [(b, "shoot", "develop+pick")], [(b, "shoot")])
 
     def test_images_count_the_absolute_rows_of_each_catalog_and_0_for_the_relative_form_only(self):
+        """GIVEN rejecting views with multiple absolute images and a relative-only view WHEN decide runs THEN Reject.images counts absolute rows and 0 for relative-only (Rule 30 / Rule 2)."""
         world, views = scene()
         views.append(view("C:/cats/b.lrcat", picks={P: [-1, -1]}))
         c = view("C:/cats/c.lrcat", picks={P: [-1]})
@@ -452,14 +484,17 @@ class CatalogDevelopTest(Tmp):
         return world.decide(views)[self.PATH]
 
     def test_an_old_state_row_with_an_unusable_value_keeps_for_work_rc18(self):
+        """GIVEN an old_state catalog row with an unusable develop adjustment value WHEN scanned via catalogs and decided THEN kept_for_work (develop) holds it (Rule 26)."""
         got = self.verdict({"pick": 0, "developed": "unknown", "developed_ex": 0})
         self.assertEqual((got.verdict, [w[2] for w in got.developed_in], got.kept_by), ("kept_for_work", ["develop"], []))
 
     def test_an_old_state_catalog_not_edited_with_minus_one_is_on_list_rc18(self):
+        """GIVEN an old_state catalog row with hasDevelopAdjustmentsEx=-1.0 WHEN scanned via catalogs and decided THEN no develop work holds it and verdict is on_list (Rule 26)."""
         got = self.verdict({"pick": 0, "developed_ex": -1.0})
         self.assertEqual((got.verdict, got.developed_in), ("on_list", []))
 
     def test_an_old_state_catalog_with_develop_work_1_0_keeps_for_work(self):
+        """GIVEN an old_state catalog row with hasDevelopAdjustmentsEx=1.0 WHEN scanned via catalogs and decided THEN verdict is kept_for_work (Rule 26)."""
         got = self.verdict({"pick": 0, "developed_ex": 1.0})
         self.assertEqual(got.verdict, "kept_for_work")
 
@@ -485,6 +520,7 @@ class FamilyHoldTest(unittest.TestCase):
         return raw, jpg, world.decide(views)
 
     def test_a_jpeg_that_is_the_sidecar_of_a_held_raw_takes_the_raw_verdict(self):
+        """GIVEN a rejected JPEG listed as a sidecar of a held raw reject WHEN decide runs THEN the JPEG takes the raw's verdict with held_by naming the raw (Rule 29)."""
         cases = {"work in an old_state view": ({"work": True}, "kept_for_work"),
                  "no archive copy": ({"raw_bad": "nocopy"}, NOCOPY),
                  "placeholder": ({"raw_bad": "placeholder"}, "placeholder")}
@@ -495,14 +531,17 @@ class FamilyHoldTest(unittest.TestCase):
                 self.assertEqual((got[jpg].verdict, got[jpg].held_by), (verdict, raw))
 
     def test_the_hold_keeps_the_jpegs_own_archive_and_work_facts(self):
+        """GIVEN a rejected JPEG held by its raw's no_archive_copy verdict WHEN decide runs THEN the JPEG keeps its own clean archive, developed_in, and kept_by facts (Rule 29 / Rule 30)."""
         raw, jpg, got = self.family(raw_bad="nocopy")
         self.assertEqual((got[jpg].archive, got[jpg].developed_in, got[jpg].kept_by), ([OK, OK], [], []))
 
     def test_a_missing_jpeg_alone_is_ignored_as_a_sidecar_of_the_raw(self):
+        """GIVEN a rejected sidecar JPEG missing from disk WHEN decide runs THEN the raw ignores the absent sidecar (on_list) while the JPEG row is missing (Rule 29)."""
         raw, jpg, got = self.family(jpg_there=False)
         self.assertEqual((got[raw].verdict, got[raw].held_by, got[jpg].verdict), ("on_list", "", "missing"))
 
     def test_a_jpeg_failing_alone_holds_the_raw_too(self):
+        """GIVEN a clean rejected raw whose rejected sidecar JPEG fails archive or placeholder checks WHEN decide runs THEN both take the JPEG verdict and raw held_by names JPEG (Rule 29)."""
         for bad, verdict in (("nocopy", NOCOPY), ("outside", OUTSIDE), ("changed", CHANGED), ("placeholder", "placeholder")):
             with self.subTest(bad):
                 raw, jpg, got = self.family(jpg_bad=bad)
@@ -510,16 +549,19 @@ class FamilyHoldTest(unittest.TestCase):
                 self.assertEqual((got[jpg].verdict, got[jpg].held_by), (verdict, ""))
 
     def test_both_clean_are_both_on_list(self):
+        """GIVEN a clean rejected raw and its clean rejected sidecar JPEG WHEN decide runs THEN both receive on_list with empty held_by (Rule 29)."""
         raw, jpg, got = self.family()
         self.assertEqual((got[raw].verdict, got[jpg].verdict, got[jpg].held_by), ("on_list", "on_list", ""))
 
     def test_the_verdicts_do_not_depend_on_which_path_sorts_first(self):
+        """GIVEN a held raw whose extension sorts before or after .jpg WHEN decide runs THEN both get no_archive_copy with JPEG held_by raw (Rule 29)."""
         for raw_ext in ("arw", "raw"):
             with self.subTest(raw_ext=raw_ext):
                 raw, jpg, got = self.family(raw_ext, raw_bad="nocopy")
                 self.assertEqual((got[raw].verdict, got[jpg].verdict, got[jpg].held_by), (NOCOPY, NOCOPY, raw))
 
     def test_a_chain_of_two_holds_all_three_whatever_the_sort_order(self):
+        """GIVEN a three-reject sidecar chain r0 -> r1 -> s with r0 held across sort orders WHEN decide runs THEN all three take no_archive_copy with direct held_by links (Rule 29)."""
         for exts in (("arw", "jpg", "xmp"), ("xmp", "jpg", "arw"), ("jpg", "arw", "xmp")):
             with self.subTest(exts=exts):
                 r0, r1, s = (f"d:/lib/shoot-a/img_0001.{e}" for e in exts)
@@ -535,6 +577,7 @@ class FamilyHoldTest(unittest.TestCase):
                 self.assertEqual((got[r0].held_by, got[r1].held_by, got[s].held_by), ("", r0, r1))
 
     def test_a_sidecar_with_two_held_owners_takes_the_first_in_path_order(self):
+        """GIVEN a rejected sidecar owned by two held rejects WHEN decide runs THEN the sidecar takes the verdict and path of the first held owner in path order (Rule 29)."""
         first, second, side = (f"d:/lib/shoot-a/img_0001.{e}" for e in ("arw", "nef", "jpg"))
         for bad_first, bad_second, owner in (("nocopy", "outside", first), ("outside", "nocopy", first),
                                              (None, "nocopy", second)):
@@ -551,6 +594,7 @@ class FamilyHoldTest(unittest.TestCase):
                 self.assertEqual(got[side].verdict, got[owner].verdict)
 
     def test_a_chain_member_that_is_held_later_but_sorts_first_decides(self):
+        """GIVEN a three-reject chain where high holds low which sorts before mid WHEN decide runs THEN the hold propagates through low to mid regardless of sort order (Rule 29)."""
         low, mid, high = (f"d:/lib/shoot-a/img_0001.{e}" for e in ("aaa", "mmm", "zzz"))
         world = World()
         for path in (low, mid, high):
@@ -598,6 +642,7 @@ class SidecarChainTest(unittest.TestCase):
             return removal, handle.read()
 
     def test_a_sidecar_reject_brings_its_own_sidecars_into_the_row_and_the_bytes(self):
+        """GIVEN a reject listing a sidecar reject that itself lists sidecars WHEN decide and write_outputs run THEN transitive sidecars and deduplicated bytes join the raw's row (Rule 29)."""
         cases = {"raw, its jpeg, the jpeg's xmp": ([("live", ["arw"], ["jpg"]), ("a", ["jpg"], ["xmp"])],
                                                     ["jpg", "xmp"], 5),
                  "a chain of three rejects": ([("live", ["arw"], ["jpg"]), ("a", ["jpg"], ["png"]),
@@ -618,6 +663,7 @@ class SidecarChainTest(unittest.TestCase):
                 self.assertIn(f"| on_list | {len(got)} | {10 + side_bytes} |", summary)
 
     def test_two_rejects_listing_each_other_end_and_neither_leaves_without_the_other(self):
+        """GIVEN two rejects each listing the other as a sidecar WHEN decide and write_outputs run THEN sidecar closure ends and neither enters reject-removal-list.csv (Rule 29)."""
         world, views = self.scene([("live", ["arw"], ["jpg"]), ("a", ["jpg"], ["arw"])])
         got = world.decide(views)
         a, j = got[self.path("arw")], got[self.path("jpg")]
@@ -627,6 +673,7 @@ class SidecarChainTest(unittest.TestCase):
         self.assertEqual(removal, [])
 
     def test_a_sidecar_reject_held_through_its_own_sidecar_holds_the_raw_too(self):
+        """GIVEN a raw listing a sidecar reject whose own sidecar lacks an archive copy WHEN decide and write_outputs run THEN both take no_archive_copy held by that sidecar (Rule 29)."""
         world, views = self.scene([("live", ["arw"], ["jpg"]), ("a", ["jpg"], ["xmp"])], bad={"xmp": "nocopy"})
         got = world.decide(views)
         xmp = self.path("xmp")
@@ -635,6 +682,7 @@ class SidecarChainTest(unittest.TestCase):
         self.assertEqual(self.write(got)[0], [])
 
     def test_a_sidecar_reject_held_by_the_shared_sidecar_hold_holds_the_raw_too_rc113(self):
+        """GIVEN a travelling sidecar reject held via a shared sidecar path (including mixed case and siblings) WHEN decide and write_outputs run THEN the raw is held too (Rule 29)."""
         chain = [("live", ["arw"], ["jpg"]), ("a", ["jpg"], ["xmp"]), ("b", ["png"], ["xmp"])]
 
         def siblings(holds):
@@ -656,6 +704,7 @@ class SidecarChainTest(unittest.TestCase):
                 self.assertEqual(self.write(got)[0], [])
 
     def test_the_travelling_rejects_own_row_stays_in_rejects_csv_rc23(self):
+        """GIVEN a raw and a travelling sidecar reject WHEN decide and write_outputs run THEN rejects.csv retains a row for each reject (Rule 29 / Rule 30)."""
         world, views = self.scene([("live", ["arw"], ["jpg"]), ("a", ["jpg"], ["xmp"])])
         got = world.decide(views)
         tmp = tempfile.TemporaryDirectory()
@@ -703,6 +752,7 @@ class SharedSidecarHoldTest(unittest.TestCase):
         return a, b, c, world, views
 
     def test_two_rejects_sharing_a_sidecar_that_is_not_a_reject_are_held_together(self):
+        """GIVEN two rejects sharing a non-reject sidecar path where either lacks an archive copy WHEN decide runs THEN both take no_archive_copy with the clean one held_by the other (Rule 29)."""
         for first, second in (("arw", "nef"), ("nef", "arw")):
             with self.subTest(held=first):
                 a, b, side, got = self.pair({first: "nocopy"}, "arw", "nef")
@@ -712,6 +762,7 @@ class SharedSidecarHoldTest(unittest.TestCase):
                 self.assertNotIn("on_list", {r.verdict for r in got.values()})
 
     def test_three_rejects_sharing_a_sidecar_path_are_all_held_by_the_first_in_path_order(self):
+        """GIVEN three rejects sharing one sidecar path with the first held WHEN decide runs THEN both others take no_archive_copy with held_by set to the first (Rule 29)."""
         a, b, c, side = (self.path(e) for e in ("arw", "nef", "raw", "jpg"))
         world = self.world({"arw": "nocopy"}, "arw", "nef", "raw", "jpg")
         got = world.decide([view("C:/cats/live.lrcat", "live", picks={a: [-1], b: [-1], c: [-1]}, sidecars=[side])])
@@ -719,7 +770,7 @@ class SharedSidecarHoldTest(unittest.TestCase):
         self.assertEqual((got[a].held_by, got[b].held_by, got[c].held_by), ("", a, a))
 
     def test_a_hold_cycle_through_a_chain_of_four_pulled_in_rejects_ends(self):
-        """root-a, a-b and b-c share a sidecar path; c lists d, which lists b (its grandparent d <- c <- b), and d sorts first."""
+        """GIVEN root-a, a-b and b-c sharing a sidecar path while c lists d which lists b (d <- c <- b) and d sorts first WHEN decide runs THEN hold propagation ends and holds all five (Rule 29)."""
         root, a, b, c, d = (self.path(e) for e in ("zzz", "bbb", "ccc", "ddd", "aaa"))
         s1, s2, s3 = (self.path(e) for e in ("jpg", "xmp", "png"))
         world = self.world({"zzz": "nocopy"}, "zzz", "bbb", "ccc", "ddd", "aaa", "jpg", "xmp", "png")
@@ -739,12 +790,14 @@ class SharedSidecarHoldTest(unittest.TestCase):
         self.assertEqual([got[r].held_by for r in (root, a, b, c, d)], ["", root, a, b, b])
 
     def test_a_shared_sidecar_that_is_a_reject_is_held_and_listed_by_neither(self):
+        """GIVEN two rejects sharing a sidecar that is itself a reject with one held WHEN decide runs THEN all three take no_archive_copy and none is on_list (Rule 29)."""
         a, b, side, got = self.pair({"arw": "nocopy"}, reject_side=True)
         self.assertEqual((got[b].verdict, got[b].held_by), (NOCOPY, a))
         self.assertEqual(got[side].verdict, NOCOPY)
         self.assertNotIn("on_list", {r.verdict for r in got.values()})
 
     def test_a_hold_passes_down_a_chain_with_the_direct_holder_as_held_by(self):
+        """GIVEN three rejects linked by shared sidecars across extension sort orders with the first held WHEN decide runs THEN each subsequent reject names its direct holder in held_by (Rule 29)."""
         for roles in self.ORDERS:
             with self.subTest(roles=roles):
                 a, b, c, world, views = self.chain(roles)
@@ -753,6 +806,7 @@ class SharedSidecarHoldTest(unittest.TestCase):
                 self.assertEqual((got[a].held_by, got[b].held_by, got[c].held_by), ("", a, b))
 
     def test_a_reject_between_that_shares_nothing_is_not_held_through_the_chain(self):
+        """GIVEN a held shared-sidecar chain and an unrelated reject sorting between its members WHEN decide runs THEN the unrelated reject stays on_list (Rule 29)."""
         for between in ("nef", "pef"):
             with self.subTest(between=between):
                 a, b, c, world, views = self.chain(("arw", "mrw", "raw"), extra=(between,))
@@ -764,6 +818,7 @@ class SharedSidecarHoldTest(unittest.TestCase):
                 self.assertEqual((got[d].verdict, got[d].held_by), ("on_list", ""))
 
     def test_a_family_that_shares_nothing_with_the_held_one_stays_on_the_list(self):
+        """GIVEN a held shared-sidecar chain and a separate clean family sharing no sidecar WHEN decide runs THEN the clean family stays on_list (Rule 29)."""
         a, b, c, world, views = self.chain(("arw", "nef", "raw"))
         d, e, s3 = self.path("srw"), self.path("tif"), self.path("png")
         for p in (d, e, s3):
@@ -773,6 +828,7 @@ class SharedSidecarHoldTest(unittest.TestCase):
         self.assertEqual({got[d].verdict, got[e].verdict}, {"on_list"})
 
     def test_of_two_held_rejects_the_first_in_path_order_holds_a_third_sharing_with_both(self):
+        """GIVEN a third reject sharing sidecars with two independently held rejects WHEN decide runs THEN it takes the verdict and path of the first held reject in path order (Rule 29)."""
         a, b, c = (self.path(e) for e in ("arw", "nef", "raw"))
         s1, s2 = self.path("jpg"), self.path("xmp")
         for bad_a, bad_b in (("nocopy", "outside"), ("outside", "nocopy")):
@@ -784,6 +840,7 @@ class SharedSidecarHoldTest(unittest.TestCase):
                 self.assertEqual((got[c].verdict, got[c].held_by), (got[a].verdict, a))
 
     def test_a_reject_held_for_its_own_reason_keeps_it_when_a_sharer_is_held(self):
+        """GIVEN two rejects sharing a sidecar where each fails independently WHEN decide runs THEN each keeps its own verdict and empty held_by (Rule 29)."""
         for bad_a, bad_b in (("nocopy", "outside"), ("outside", "nocopy")):
             with self.subTest(bad_a=bad_a, bad_b=bad_b):
                 a, b, side, got = self.pair({"arw": bad_a, "nef": bad_b})

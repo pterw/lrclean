@@ -148,6 +148,9 @@ class RunManifestTest(unittest.TestCase):
             return self._run(rows, opener=opener, clock=lambda: self.clock_now[0], abort=abort, **kw)
 
     def test_rule21_a_run_journals_start_and_end_and_a_rerun_is_skipped(self):
+        """GIVEN a copy row and a skip_placeholder row executed twice by run_manifest,
+        WHEN the second run checks the journal,
+        THEN the first run writes start/end with source facts and the rerun skips without reopening or appending (Rule 21)."""
         rows = [self._row("IMG_0001.ARW"), self._row("IMG_0002.ARW", action="skip_placeholder")]
         got = self._run(rows)
         sha = hashlib.sha256(b"12345").hexdigest()
@@ -179,6 +182,9 @@ class RunManifestTest(unittest.TestCase):
         self.assertEqual(os.listdir(self.journal_dir), [journal_name(1, self.STARTED)])
 
     def test_rule21_a_row_the_journal_cannot_vouch_for_is_not_skipped(self):
+        """GIVEN journal-verified rows whose dest or source changes, disappears, or becomes a placeholder/unstatable,
+        WHEN run_manifest reruns the manifest,
+        THEN the journal skip is declined and each row re-evaluates to its true state (Rule 18, Rule 20, Rule 21)."""
         def size_alone(row):
             recorded = os.stat(row.dest).st_mtime_ns
             with open(row.dest, "wb") as handle:
@@ -239,6 +245,9 @@ class RunManifestTest(unittest.TestCase):
                 self.assertTrue(os.path.exists(row.dest))
 
     def test_r20_a_source_edited_and_planned_again_is_compared_by_content_and_conflicts(self):
+        """GIVEN a journal-verified row whose source is edited in size, mtime, or both and replanned,
+        WHEN run_manifest runs the replanned manifest,
+        THEN differing source facts decline the skip and content comparison reports 'conflict' (Rule 18, Rule 21)."""
         row = self._row("IMG_0001.ARW")
         self._run([row])
         lines = len(self._journal())
@@ -265,6 +274,9 @@ class RunManifestTest(unittest.TestCase):
                     self.assertEqual(handle.read(), b"12345")
 
     def test_r20_a_verified_line_without_the_source_facts_gives_no_skip(self):
+        """GIVEN a verified journal entry missing source_bytes and source_mtime_ns,
+        WHEN run_manifest processes the matching row,
+        THEN the journal skip is declined and the row is verified as 'already_there' (Rule 21)."""
         row = self._row("IMG_0001.ARW")
         shutil.copyfile(row.source, row.dest)
         dest = os.stat(row.dest)
@@ -276,6 +288,9 @@ class RunManifestTest(unittest.TestCase):
         self.assertEqual([e["event"] for e in self._journal()[-2:]], ["start", "end"])
 
     def test_rule21_a_conflict_is_not_skipped_on_a_rerun(self):
+        """GIVEN a row whose existing destination conflicts with the source,
+        WHEN run_manifest runs twice,
+        THEN both runs evaluate the row as 'conflict' and journal start/end without skipping (Rule 18, Rule 21)."""
         row = self._row("IMG_0001.ARW")
         os.makedirs(self.arc, exist_ok=True)
         with open(row.dest, "wb") as handle:
@@ -285,6 +300,9 @@ class RunManifestTest(unittest.TestCase):
         self.assertEqual([line["event"] for line in self._journal()], ["start", "end"] * 2)
 
     def test_rule22_a_stall_ends_the_run_with_the_lock_held_and_the_next_run_recovers(self):
+        """GIVEN a read stalled past stall_seconds leaving a .lrclean-part file behind,
+        WHEN the watchdog aborts with code 5 and a subsequent run_manifest runs,
+        THEN the stall is journaled with the lock held and the next run cleans the part and verifies (Rule 22, Rule 23)."""
         rows = [self._row("IMG_0001.ARW"), self._row("IMG_0002.ARW")]
         seen = {}
 
@@ -322,6 +340,9 @@ class RunManifestTest(unittest.TestCase):
             self.assertEqual(handle.read(), b"12345")
 
     def test_rule22_an_abort_that_returns_gives_stalled_with_the_results_so_far(self):
+        """GIVEN a second row that stalls and an abort callback that returns normally,
+        WHEN run_manifest detects the stall,
+        THEN abort receives code 5 and RunOutcome has stalled=True with completed results so far (Rule 22, Rule 23)."""
         rows = [self._row("IMG_0001.ARW"), self._row("IMG_0002.ARW")]
         codes = []
         got = self._blocked_run(rows, rows[1], 130, codes.append)
@@ -330,6 +351,9 @@ class RunManifestTest(unittest.TestCase):
         self.assertEqual([r.state for r in got.results], ["verified"])
 
     def test_b15_blocks_that_each_make_progress_are_not_a_stall(self):
+        """GIVEN a read whose individual blocks take 40s each, exceeding stall_seconds in total,
+        WHEN run_manifest monitors block ticks,
+        THEN steady progress avoids a stall abort and verifies the file (Rule 22)."""
         row = self._row("IMG_0001.ARW")
         watched = threading.Event()
 
@@ -349,6 +373,9 @@ class RunManifestTest(unittest.TestCase):
         self.assertEqual(got.results[0].state, "verified")
 
     def test_rule22_progress_made_before_the_lock_is_taken_is_not_a_stall(self):
+        """GIVEN a worker that stalls briefly and ticks right before the watchdog re-checks under the lock,
+        WHEN run_manifest re-evaluates elapsed time under the lock,
+        THEN the stall abort is cancelled, no stalled line is journaled, and the file verifies (Rule 22)."""
         row = self._row("IMG_0001.ARW")
         blocked, moved_on = threading.Event(), threading.Event()
         looks, ticks = [0], [0]
@@ -378,6 +405,9 @@ class RunManifestTest(unittest.TestCase):
         self.assertNotIn("stalled", [e["event"] for e in self._journal()])
 
     def test_rule22_a_long_run_of_skipped_rows_is_not_a_stall(self):
+        """GIVEN verified rows whose skip checks advance fake time past stall_seconds in aggregate,
+        WHEN run_manifest skips across all rows,
+        THEN no stall is triggered and all rows return verified without opening files (Rule 21, Rule 22)."""
         rows = [self._row(f"IMG_{k:04d}.ARW") for k in range(6)]
         self._run(rows)  # the journal now vouches for every row
         watched = threading.Event()
@@ -404,6 +434,9 @@ class RunManifestTest(unittest.TestCase):
         self.assertGreater(self.clock_now[0], 120)
 
     def test_b13_an_error_in_one_row_is_failed_and_later_rows_still_copy(self):
+        """GIVEN a manifest whose second row raises RuntimeError on open,
+        WHEN run_manifest processes the manifest,
+        THEN row 1 is journaled as 'failed', remaining rows still copy, and no part files remain (Rule 23)."""
         rows = [self._row("IMG_0001.ARW"), self._row("IMG_0002.ARW"), self._row("IMG_0003.ARW")]
 
         def opener(path):
@@ -420,6 +453,9 @@ class RunManifestTest(unittest.TestCase):
         self.assertEqual(_parts(self.arc), [])
 
     def test_b13_a_part_file_that_cannot_be_removed_fails_the_row_and_the_run_goes_on(self):
+        """GIVEN a leftover .lrclean-part file on row 0 whose os.remove raises PermissionError,
+        WHEN run_manifest processes row 0 and row 1,
+        THEN row 0 is recorded as 'failed' and row 1 still copies and verifies (Rule 22, Rule 23)."""
         rows = [self._row("IMG_0001.ARW"), self._row("IMG_0002.ARW")]
         real = os.remove
 
@@ -438,12 +474,18 @@ class RunManifestTest(unittest.TestCase):
         self.assertEqual([e["event"] for e in self._journal() if e["row"] == 0], ["start", "end"])
 
     def test_rule21_an_error_of_the_journal_reaches_the_caller(self):
+        """GIVEN a Journal.write call that raises OSError,
+        WHEN run_manifest runs a copy row,
+        THEN the journal error propagates to the caller rather than being swallowed (Rule 21)."""
         row = self._row("IMG_0001.ARW")
         with mock.patch.object(Journal, "write", side_effect=OSError("disk full")):
             with self.assertRaises(OSError):
                 self._run([row])
 
     def test_rule21_placeholder_rows_give_a_result_and_no_journal_line(self):
+        """GIVEN a skip_placeholder row alone and alongside a copy row,
+        WHEN run_manifest processes the manifest,
+        THEN placeholder rows return 'skipped_placeholder' in results with no journal lines written (Rule 7, Rule 21)."""
         rows = [self._row("IMG_0001.ARW", action="skip_placeholder"), self._row("IMG_0002.ARW")]
         got = self._run(rows[:1])
         self.assertEqual(got.results, [Result(0, rows[0].source, rows[0].dest, "skipped_placeholder", "")])

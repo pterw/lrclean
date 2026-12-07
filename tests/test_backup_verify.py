@@ -53,6 +53,9 @@ class VerifyManifestTest(unittest.TestCase):
                 _write(os.path.join(self.dst, name), dest_data))
 
     def test_identical_has_source_sha256(self):
+        """GIVEN a source and destination pair with identical bytes,
+        WHEN verify_manifest hashes both files in full,
+        THEN it returns a Verified record with state 'identical' and the source SHA-256 (Rule 8, Rule 21)."""
         data = b"raw bytes" * 100
         source, dest = self.pair("shoot-a/IMG_0001.ARW", data, data)
         out = verify_manifest([_row(source, dest, len(data))])
@@ -60,6 +63,9 @@ class VerifyManifestTest(unittest.TestCase):
                                         hashlib.sha256(data).hexdigest(), "identical")])
 
     def test_middle_byte_in_large_file_and_length_are_different(self):
+        """GIVEN a multi-MiB pair differing by one middle byte and a pair differing in length,
+        WHEN verify_manifest hashes both pairs in full,
+        THEN both report 'different' and the equal-length mismatch keeps the source SHA-256 (Rule 8, Phase B1 backup-verify)."""
         big = bytes(3 * 1024 * 1024)
         flipped = bytearray(big)
         flipped[len(big) // 2] = 1
@@ -70,6 +76,9 @@ class VerifyManifestTest(unittest.TestCase):
         self.assertEqual(out[0].sha256, hashlib.sha256(big).hexdigest())
 
     def test_missing_unreadable_and_order(self):
+        """GIVEN rows with missing source, missing dest, and an unreadable existing pair,
+        WHEN verify_manifest evaluates them,
+        THEN states are returned in manifest order as missing_source, missing_dest, and unreadable (Rule 23, Phase B1 backup-verify)."""
         source, dest = self.pair("a/IMG_0003.ARW", b"x", b"x")
         no_src = _row(os.path.join(self.src, "gone.ARW"), dest)
         no_dst = _row(source, os.path.join(self.dst, "gone.ARW"))
@@ -82,6 +91,9 @@ class VerifyManifestTest(unittest.TestCase):
         self.assertEqual(states, ["missing_source", "missing_dest", "unreadable"])
 
     def test_placeholders_are_never_opened(self):
+        """GIVEN a skip_placeholder row and a copy row with placeholder attributes plus a failing opener,
+        WHEN verify_manifest inspects the manifest,
+        THEN it returns skipped_placeholder and source_placeholder without opening any file (Rule 7, Phase B1 backup-verify)."""
         source, dest = self.pair("a/IMG_0004.ARW", b"x", b"x")
         skipped = _row("elsewhere/IMG_0005.ARW", "nowhere/IMG_0005.ARW", action="skip_placeholder")
         out = verify_manifest(
@@ -91,12 +103,18 @@ class VerifyManifestTest(unittest.TestCase):
                          ["skipped_placeholder", "source_placeholder"])
 
     def test_placeholder_detected_from_stat_attributes_without_seam(self):
+        """GIVEN a source stat result carrying placeholder st_file_attributes and no attrs_of seam,
+        WHEN verify_manifest inspects the row with a failing opener,
+        THEN source_placeholder is detected from stat without opening the file (Rule 7)."""
         st = types.SimpleNamespace(st_size=1, st_file_attributes=PLACEHOLDER_ATTR)
         out = verify_manifest([_row("s/IMG_0001.ARW", "d/IMG_0001.ARW")],
                               stat=lambda path: st, opener=_boom)
         self.assertEqual([item.state for item in out], ["source_placeholder"])
 
     def test_placeholder_destination_is_never_opened_and_is_unreadable(self):
+        """GIVEN a copy row whose destination is an online-only placeholder and a failing opener,
+        WHEN verify_manifest inspects the row,
+        THEN the destination is never opened and the state is 'unreadable' (Rule 7, Rule 18)."""
         source, dest = self.pair("a/IMG_0008.ARW", b"x", b"x")
         out = verify_manifest(
             [_row(source, dest)], opener=_boom,
@@ -104,6 +122,9 @@ class VerifyManifestTest(unittest.TestCase):
         self.assertEqual([item.state for item in out], ["unreadable"])
 
     def test_destination_read_error_is_unreadable_and_run_continues(self):
+        """GIVEN two manifest rows where opening the first destination raises PermissionError,
+        WHEN verify_manifest processes both rows,
+        THEN the first reports 'unreadable' and verification continues to mark the second 'identical' (Phase B1 backup-verify, Rule 23)."""
         s1, d1 = self.pair("a/IMG_0009.ARW", b"x", b"x")
         s2, d2 = self.pair("a/IMG_0010.ARW", b"y", b"y")
 
@@ -116,6 +137,9 @@ class VerifyManifestTest(unittest.TestCase):
         self.assertEqual([item.state for item in out], ["unreadable", "identical"])
 
     def test_stat_error_other_than_not_found_is_unreadable_on_either_side(self):
+        """GIVEN a pair where stat raises PermissionError on either source or destination,
+        WHEN verify_manifest evaluates the row,
+        THEN it reports 'unreadable' rather than missing or crashing (Phase B1 backup-verify)."""
         source, dest = self.pair("a/IMG_0011.ARW", b"x", b"x")
         for failing in (source, dest):
             def stat(path):
@@ -128,6 +152,9 @@ class VerifyManifestTest(unittest.TestCase):
                 self.assertEqual([item.state for item in out], ["unreadable"])
 
     def test_uses_fs_path_for_both_stats_and_both_opens(self):
+        """GIVEN source and destination paths over 260 characters,
+        WHEN verify_manifest stats and opens both sides,
+        THEN paths.fs_path is passed to both stat and opener calls (Rule 4)."""
         source = "C:/" + "s" * 300 + "/IMG_0001.ARW"
         dest = "C:/" + "d" * 300 + "/IMG_0001.ARW"
         stats, opens = [], []
@@ -146,6 +173,9 @@ class VerifyManifestTest(unittest.TestCase):
         self.assertEqual((stats, opens), (expected, expected))
 
     def test_writes_nothing_else(self):
+        """GIVEN source and destination trees with identical and differing files,
+        WHEN verify_manifest checks the manifest,
+        THEN source and destination trees remain byte- and timestamp-identical before and after (Rule 17, Phase B1 backup-verify)."""
         source, dest = self.pair("a/IMG_0006.ARW", b"same", b"same")
         s2, d2 = self.pair("a/IMG_0007.ARW", b"one", b"two")
         before = (_listing(self.src), _listing(self.dst))
@@ -158,6 +188,9 @@ class VerifyOutputTest(unittest.TestCase):
         return Verified("s", "d", 1, "h", state)
 
     def test_exit_code_zero_only_when_every_copy_identical(self):
+        """GIVEN verified lists that are empty, all identical/skipped, or contain any failure state,
+        WHEN verify_exit_code computes the exit status,
+        THEN it returns 0 only when every copy is identical (or skipped/empty) and 6 otherwise (Rule 23)."""
         ok = [self.item("identical"), self.item("skipped_placeholder")]
         self.assertEqual(verify_exit_code(ok), 0)
         self.assertEqual(verify_exit_code([]), 0)
@@ -167,6 +200,9 @@ class VerifyOutputTest(unittest.TestCase):
                 self.assertEqual(verify_exit_code(ok + [self.item(bad)]), 6)
 
     def test_write_verified_round_trips_with_bom_and_creates_parent(self):
+        """GIVEN Verified items including commas and an output path in a missing parent folder,
+        WHEN write_verified writes the CSV,
+        THEN the parent folder is created, a UTF-8 BOM and VERIFIED_COLUMNS are written, and fields round-trip (Phase B1 backup-verify)."""
         items = [Verified("a,b", "d", 3, "ff", "identical"), Verified("s", "d2", 0, "", "unreadable")]
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "out", "verified.csv")
