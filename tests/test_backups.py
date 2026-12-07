@@ -64,6 +64,7 @@ class SectionFive(Fixture):
         self.conn.commit()
 
     def test_sampled_match_needs_equal_size_and_sample_and_names_backup_root(self):
+        """GIVEN library and backup raws with sample matches, mismatches, placeholders, and stale mtimes WHEN external_copy_rows runs THEN only fresh size-and-sample matches count as copied_sampled and backup_roots lists per-root counts (Rule 7 / Rule 9 / Section 5)."""
         lib, bk, bk2 = self.root("lib"), self.root("bk"), self.root("bk2")
         self.put("lib", "2020/shoot-a/IMG_0001.ARW", blob(1))
         self.put("lib", "2020/shoot-a/IMG_0002.ARW", blob(2))
@@ -90,6 +91,7 @@ class SectionFive(Fixture):
         self.assertEqual(y20["bytes"], 2 * BIG)
 
     def test_group_depth_changes_groups_and_two_named_groups_exist(self):
+        """GIVEN raws at depth 1, depth 2, top of photo_root, and outside photo_root WHEN external_copy_rows runs with group_depth 1 and 2 THEN grouping respects depth and assigns TOP_OF_PHOTO_ROOT and OUTSIDE groups (Section 5)."""
         lib, bk = self.root("lib"), self.root("bk")
         other = self.root("lib2")
         self.put("lib", "2020/Shoot-A/IMG_0001.ARW", blob(1))
@@ -108,6 +110,7 @@ class SectionFive(Fixture):
         self.assertEqual(two[("year", backups.TOP_OF_PHOTO_ROOT)]["bytes"], BIG)
 
     def test_unread_backup_roots_give_no_copy_and_are_named_rule_1(self):
+        """GIVEN complete, partial, not_connected, and unscanned backup roots WHEN external_copy_rows runs THEN unread roots contribute no copies or backup_only rows and are named in how_decided (Rule 1 / Section 5)."""
         lib, bk = self.root("lib"), self.root("bk")
         part = self.root("bk-partial", "partial")
         off = self.root("bk-off", "not_connected")
@@ -148,6 +151,7 @@ class Verify(Fixture):
                               opener=kw.pop("opener", self.opener), **kw)
 
     def test_middle_byte_difference_is_mismatch_and_exact_copy_verified_rule_8(self):
+        """GIVEN sample-matched copies that are exact, middle-byte corrupted, or unreadable WHEN backups.verify runs on one folder THEN exact copies upgrade to verified, each corrupted copy counts as mismatch, unreadable is counted, and other folders are untouched (Rule 8 / Section 5)."""
         self.put("lib", "a/IMG_0001.ARW", blob(1))
         self.put("lib", "a/IMG_0002.ARW", blob(2))
         self.put("lib", "b/IMG_0003.ARW", blob(3))
@@ -200,6 +204,7 @@ class Verify(Fixture):
         self.assertEqual((counts["verified"], counts["mismatch"]), (1, 2))
 
     def test_same_file_is_never_its_own_copy_hard_link_and_root_on_both_sides(self):
+        """GIVEN a library raw hard-linked into a backup root or the same root passed on both sides WHEN external_copy_rows and backups.verify run THEN a file never counts as its own copy (Rule 10 / Section 5)."""
         lib_file = self.put("lib", "a/IMG_0001.ARW", blob(1))
         self.put("bk", "x/IMG_0001.ARW", b"", link_to=lib_file)
         self.hash_all([self.lib], [self.bk])
@@ -227,6 +232,7 @@ class Verify(Fixture):
         self.assertEqual((counts["verified"], counts["unreadable"]), (0, 1))
 
     def test_backup_file_changed_since_verify_no_longer_counts_as_copy(self):
+        """GIVEN a verified backup copy overwritten on disk WHEN backups.verify reruns THEN changed is counted and external_copy_rows drops it to no_copy (Rule 9 / Section 5)."""
         self.put("lib", "a/IMG_0001.ARW", blob(1))
         copy = self.put("bk", "x/IMG_0001.ARW", blob(1))
         self.hash_all([self.lib], [self.bk])
@@ -240,12 +246,14 @@ class Verify(Fixture):
                          (0, 0, 1))
 
     def test_raw_without_sample_matched_copy_counts_no_copy(self):
+        """GIVEN a library raw with no sample-matched backup copy WHEN backups.verify runs THEN no_copy=1 is reported (Section 5)."""
         self.put("lib", "a/IMG_0001.ARW", blob(1))
         self.put("bk", "x/IMG_0001.ARW", blob(9))
         self.hash_all([self.lib], [self.bk])
         self.assertEqual(self.verify("a")["no_copy"], 1)
 
     def test_placeholder_changed_and_unreadable_are_counted_rules_4_7_9(self):
+        """GIVEN placeholder, changed-on-disk, unreadable, and deep (>260 char) verified raws WHEN backups.verify runs THEN each outcome is counted accurately and long paths verify via fs_path (Rule 4 / Rule 7 / Rule 9)."""
         self.put("lib", "a/IMG_0001.ARW", blob(1), placeholder=1)
         changed = self.put("lib", "a/IMG_0002.ARW", blob(2))
         self.put("lib", "a/IMG_0003.ARW", blob(3))
@@ -272,6 +280,7 @@ class Verify(Fixture):
 
 class BackupOnly(Fixture):
     def test_backup_raw_matching_no_library_raw_is_listed_with_top_folder_and_bytes(self):
+        """GIVEN backup raws with a library match, no match, top-level placement, or matching only a library placeholder WHEN external_copy_rows runs THEN unrepresented backup raws become backup_only rows while placeholder-matched ones are flagged not compared (Rule 7 / Section 5)."""
         lib, bk = self.root("lib"), self.root("bk")
         self.put("lib", "2020/IMG_0001.ARW", blob(1))
         self.put("lib", "2020/IMG_0009.ARW", blob(6, 8000), placeholder=1)
