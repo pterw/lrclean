@@ -155,6 +155,7 @@ class MoverCase(unittest.TestCase):
 
 class StageCommandTests(MoverCase):
     def test_rule44_a_clean_apply_is_exit_0_and_writes_the_journal_and_the_results_from_it(self):
+        """GIVEN a valid approved removal list WHEN stage --apply runs cleanly THEN it exits 0, stages files, and writes journal and stage CSV (Rule 44)."""
         code, out, err = self.stage()
         self.assertEqual((code, err), (0, ""))
         self.assertIn(self.sha, out)
@@ -168,6 +169,7 @@ class StageCommandTests(MoverCase):
         self.assertEqual([row["state"] for row in self.csv_rows(f"stage-{BATCH}.csv")], ["staged"] * 3)
 
     def test_rule44_a_held_row_is_exit_6_and_named_and_the_other_row_is_staged(self):
+        """GIVEN one row with a changed sidecar or unreadable copy and one clean row WHEN stage --apply runs THEN it exits 6, holds the bad row naming the cause, and stages the other (Rule 44)."""
         def sidecar_changed():  # its sidecar changed since the list
             os.utime(self.first[3][0], ns=(MTIME, MTIME))
             return contextlib.nullcontext(), "changed", self.first[3][0]
@@ -196,12 +198,14 @@ class StageCommandTests(MoverCase):
                 self.assertEqual([row["state"] for row in self.csv_rows(f"stage-{BATCH}.csv")], ["staged", "held"])
 
     def test_rule44_a_list_of_no_row_is_exit_0(self):
+        """GIVEN an empty approved removal list WHEN stage runs with or without --apply THEN it exits 0 (Rule 44)."""
         _path, sha = self.removal_list([])
         for apply in (False, True):
             with self.subTest(apply=apply):
                 self.assertEqual(self.stage(sha=sha, apply=apply)[0], 0)
 
     def test_rule44_a_stall_is_exit_5_and_nothing_is_renamed_or_written_as_results(self):
+        """GIVEN a stat call that exceeds --stall-seconds during stage --apply WHEN stage stalls THEN it aborts with exit 5 without renaming files or writing results CSV (Rules 43, 44)."""
         patch, finish = self.stall_on(self.first[0])
         before = self.w.listing()
         with patch:
@@ -211,6 +215,7 @@ class StageCommandTests(MoverCase):
         self.assertFalse(os.path.exists(os.path.join(self.out, f"stage-{BATCH}.csv")))
 
     def test_rule43_stage_names_the_batch_and_any_journal_on_stderr_before_abort(self):
+        """GIVEN a stall during stage dry-run or --apply WHEN stage aborts THEN batch and any journal path appear on stderr before abort, never on stdout (Rule 43)."""
         stderr = []
         for apply in (True, False):
             with self.subTest(apply=apply):
@@ -229,6 +234,7 @@ class StageCommandTests(MoverCase):
         self.assertEqual(len(set(stderr)), 2)
 
     def test_rule42_a_dry_run_changes_nothing_and_prints_the_sha_and_what_apply_would_do(self):
+        """GIVEN an approved removal list without --apply WHEN stage runs THEN it exits 0, changes nothing on disk, and prints would_stage rows and the SHA-256 (Rule 42)."""
         before = self.tree()
         code, out, err = self.stage(apply=False)
         self.assertEqual((code, err, self.tree()), (0, "", before))
@@ -236,6 +242,7 @@ class StageCommandTests(MoverCase):
         self.assertIn(self.sha, out)
 
     def test_rule34_stage_refuses_unmatched_role_entry_before_writing_journal_or_moving(self):
+        """GIVEN an unmatched catalog path in old_states WHEN stage runs THEN it exits 4 warning not to act before creating any journal, staging folder, or output (Rule 34)."""
         bad = os.path.join(self.w.tmp, "cats", "shoot-x.lrcat")
         cfg_path = os.path.join(self.w.base, "work", "config.json")
         with open(cfg_path, encoding="utf-8") as handle:
@@ -253,10 +260,12 @@ class StageCommandTests(MoverCase):
         self.assertTrue(os.path.exists(self.first[0]))
 
     def test_the_stage_dry_run_says_contents_are_hashed_only_with_apply(self):
+        """GIVEN a stage dry-run WHEN it completes THEN output notes that contents are hashed only with --apply (Rule 42)."""
         _code, out, _err = self.stage(apply=False)
         self.assertRegex(out, r"(?i)hashed only with --apply.*hold a row marked would_stage")
 
     def test_rule32_a_copy_of_the_list_with_its_own_sha_is_exit_2_and_the_opener_is_never_called(self):
+        """GIVEN a copy of the removal list at a non-official path with its SHA-256 WHEN stage runs THEN it exits 2 naming reject-removal-list.csv without calling opener (Rule 32)."""
         copy = os.path.join(self.out, "copy.csv")
         shutil.copy(self.list_path, copy)
         calls = []
@@ -267,12 +276,14 @@ class StageCommandTests(MoverCase):
         self.assertEqual(self.stage(apply=False)[0], 0)  # the real file is accepted
 
     def test_rule32_an_upper_case_approval_is_accepted(self):
+        """GIVEN an uppercase --approved-sha256 digest WHEN stage dry-run and --apply run THEN both exit 0 and record lowercase approved_sha256 in the journal (Rule 32)."""
         self.assertEqual(self.stage(sha=self.sha.upper(), apply=False)[0], 0)
         self.assertEqual(self.stage(sha=self.sha.upper())[0], 0)
         with open(self.journal(), encoding="utf-8") as handle:
             self.assertEqual(json.loads(handle.readline())["approved_sha256"], self.sha)  # kept in lower case
 
     def test_rule32_a_wrong_sha_is_exit_2_with_the_computed_one_before_any_other_read(self):
+        """GIVEN a wrong, truncated, or empty --approved-sha256 WHEN stage runs THEN it exits 2 printing the computed SHA-256 before reading processes or other files (Rule 32)."""
         calls, opened = [], []
         real_opener, real_stat = self.w.opener, self.w.stat
         spies = {"processes": lambda: calls.append("processes") or [],
@@ -287,11 +298,13 @@ class StageCommandTests(MoverCase):
         self.assertEqual((calls, set(opened)), ([], {self.list_path}))
 
     def test_rule32_a_list_that_is_missing_is_exit_2_and_changes_nothing(self):
+        """GIVEN a missing removal list file WHEN stage runs THEN it exits 2 and leaves the tree unchanged (Rule 32)."""
         os.remove(self.list_path)
         before = self.tree()
         self.assertEqual((self.stage(apply=False)[0], self.tree()), (2, before))
 
     def test_rule32_only_is_repeatable_and_picks_rows_and_an_unknown_name_is_exit_2(self):
+        """GIVEN repeatable --only source paths or an unknown path WHEN stage runs THEN known paths filter rows and an unknown path exits 2 (Rule 32)."""
         code, out, _err = self.stage("--only", self.second[0], "--only", self.first[0], apply=False)
         self.assertEqual((code, self.rows_in(out, "would_stage")), (0, 2))
         code, out, _err = self.stage("--only", self.second[0], apply=False)
@@ -299,6 +312,7 @@ class StageCommandTests(MoverCase):
         self.assertEqual(self.stage("--only", os.path.join(self.w.photo_root, "none.ARW"), apply=False)[0], 2)
 
     def test_rule36_a_sidecar_shared_with_a_row_only_leaves_out_holds_the_selected_row(self):
+        """GIVEN a sidecar shared between a selected row and a row omitted by --only WHEN stage --apply runs THEN it exits 6 holding the row as shared_sidecar (Rule 36)."""
         twin = (self.second[0], *self.second[1:3], self.first[3], *self.second[4:])
         _path, sha = self.removal_list([self.first, twin])
         code, out, _err = self.stage("--only", self.first[0], sha=sha)
@@ -307,6 +321,7 @@ class StageCommandTests(MoverCase):
         self.assertTrue(os.path.exists(self.first[0]))
 
     def test_rule33_a_source_outside_photo_root_is_exit_2_only_when_its_row_is_selected(self):
+        """GIVEN a list row whose source lies outside photo_root WHEN stage runs THEN selecting that row exits 2 while --only on a valid row passes (Rule 33)."""
         outside = os.path.join(self.w.archive_roots[0], "elsewhere.ARW")
         with open(outside, "wb") as handle:
             handle.write(b"x")
@@ -319,6 +334,7 @@ class StageCommandTests(MoverCase):
         self.assertEqual(self.stage("--only", self.first[0], sha=sha, apply=False)[0], 0)
 
     def test_rule44_an_oserror_of_a_journal_append_is_exit_6_naming_the_journal(self):
+        """GIVEN an OSError on a subsequent journal append during stage --apply WHEN stage runs THEN it exits 6 naming the journal path (Rule 44)."""
         appended = []
 
         def append(path, data):
@@ -334,6 +350,7 @@ class StageCommandTests(MoverCase):
         self.assertNotIn("no journal", err)
 
     def test_rule44_an_oserror_of_the_first_append_says_no_journal_was_written_and_nothing_moved(self):
+        """GIVEN an OSError on the very first journal append during stage --apply WHEN stage runs THEN it exits 6 saying no journal was written and moves nothing (Rule 44)."""
         def append(path, data):
             raise OSError("disk full")
         before = self.w.listing()
@@ -345,6 +362,7 @@ class StageCommandTests(MoverCase):
         self.assertNotIn(self.journal(), err)
 
     def test_rule44_an_oserror_of_the_results_file_is_exit_6_naming_the_journal(self):
+        """GIVEN an OSError when writing the stage results CSV after moving files WHEN stage --apply runs THEN it exits 6 naming the journal (Rule 44)."""
         def write(path, data):
             raise OSError("results refused")
         with self.keywords(write=write):
@@ -354,17 +372,20 @@ class StageCommandTests(MoverCase):
         self.assertTrue(os.path.exists(self.staged(self.first[0])))  # the files had moved: the journal holds that
 
     def test_rule43_stall_seconds_of_zero_or_not_a_number_is_refused_by_stage(self):
+        """GIVEN zero, negative, NaN, or infinite --stall-seconds WHEN stage runs THEN it exits 2 (Rule 43)."""
         for value in ("0", "-1", "nan", "inf"):
             with self.subTest(value=value):
                 self.assertEqual(self.stage("--stall-seconds", value, apply=False)[0], 2)
 
     def test_rule33_the_gate_refuses_a_running_lightroom_with_exit_3_before_anything_moves(self):
+        """GIVEN Lightroom running in the process list WHEN stage --apply runs THEN it exits 3 before anything moves (Rule 33)."""
         before = self.tree()
         with self.keywords(processes=lambda: ["Lightroom.exe"]):
             self.assertEqual((self.stage()[0], self.tree()), (3, before))
 
 
     def test_rc104_an_older_list_copied_over_the_official_path_is_exit_4_and_nothing_moves(self):
+        """GIVEN a list whose SHA-256 differs from the summary's Removal list line WHEN stage runs THEN it exits 4 advising to rerun catalogs and rejects and moves nothing (RC-104)."""
         _path, older = self.w.removal_list([self.first])  # the summary still names the list rejects wrote
         before = self.tree()
         for apply in (False, True):
@@ -376,12 +397,14 @@ class StageCommandTests(MoverCase):
         self.assertEqual(self.stage(sha=older, apply=False)[0], 0)
 
     def test_rc104_a_summary_without_the_removal_list_line_is_exit_4(self):
+        """GIVEN a rejects-summary.md lacking its Removal list SHA-256 line WHEN stage runs THEN it exits 4 and changes nothing (RC-104)."""
         with open(self.summary, "w", encoding="utf-8", newline="\n") as handle:
             handle.write(self.scan_text)
         before = self.tree()
         self.assertEqual((self.stage()[0], self.tree()), (4, before))
 
     def test_rc103_a_linked_tool_folder_is_exit_2_for_stage_and_nothing_is_written(self):
+        """GIVEN a symlink or junction on any tool folder including work/catalogs WHEN stage runs THEN it exits 2 naming the link and writes nothing (RC-103)."""
         os.makedirs(os.path.join(self.w.base, "work", "catalogs", "shoot-a-x"))
         for parts in (*LINKABLE, ("work", "catalogs"), ("work", "catalogs", "shoot-a-x")):
             with self.subTest(folder=parts):
@@ -401,6 +424,7 @@ class UndoPurgeCommandTests(MoverCase):
         self.listed = self.w.listing()
 
     def test_rc103_a_linked_tool_folder_is_exit_2_for_undo_and_purge_and_nothing_is_written(self):
+        """GIVEN a symlink or junction on a tool folder WHEN undo or purge runs THEN it exits 2 naming the link and writes nothing (RC-103)."""
         argv = {"undo": ["undo", BATCH, "--apply"],
                 "purge": ["purge", BATCH, "--apply", "--approved-sha256", self.purge_sha()]}
         for parts in LINKABLE:
@@ -416,6 +440,7 @@ class UndoPurgeCommandTests(MoverCase):
         self.assertEqual(self.w.main(*argv["undo"])[0], 0)
 
     def test_rule44_undo_restores_every_row_names_its_files_and_a_second_undo_is_exit_0(self):
+        """GIVEN a staged batch WHEN undo --apply runs once and then again THEN all files and sidecars restore, files are named, and the second undo exits 0 (Rule 44)."""
         code, out, err = self.w.main("undo", BATCH, "--apply")
         self.assertEqual((code, err, self.rows_in(out, "restored")), (0, "", 2))
         self.assertIn(f"    {self.first[3][0]}", out)
@@ -423,6 +448,7 @@ class UndoPurgeCommandTests(MoverCase):
         self.assertEqual(self.w.main("undo", BATCH, "--apply")[0], 0)
 
     def test_rule42_a_dry_run_of_undo_and_of_purge_changes_nothing_and_names_what_apply_would_do(self):
+        """GIVEN a staged batch without --apply WHEN undo and purge dry-runs run THEN both exit 0, change nothing, and report would_restore and would_purge lines (Rule 42)."""
         before = self.tree()
         code, out, _err = self.w.main("undo", BATCH)
         self.assertEqual((code, self.rows_in(out, "would_restore"), self.tree()), (0, 2, before))
@@ -432,12 +458,14 @@ class UndoPurgeCommandTests(MoverCase):
         self.assertNotIn(f"    {self.first[0]}", out)
 
     def test_rule43_stall_seconds_of_zero_or_not_a_number_is_refused_by_purge(self):
+        """GIVEN zero, negative, NaN, or infinite --stall-seconds WHEN purge runs THEN it exits 2, while 0.5 succeeds (Rule 43)."""
         for value in ("0", "-1", "nan", "inf"):
             with self.subTest(value=value):
                 self.assertEqual(self.w.main("purge", BATCH, "--stall-seconds", value)[0], 2)
         self.assertEqual(self.w.main("purge", BATCH, "--stall-seconds", "0.5")[0], 0)
 
     def test_rule33_undo_runs_with_lightroom_open_and_opens_no_database(self):
+        """GIVEN Lightroom running in the process list WHEN undo --apply runs THEN it succeeds with exit 0 without checking processes or opening the database (Rule 33)."""
         calls = []
         with self.keywords(processes=lambda: calls.append(1) or ["Lightroom.exe"]), \
                 mock.patch.object(cli.store, "connect", side_effect=AssertionError("opened the database")):
@@ -445,6 +473,7 @@ class UndoPurgeCommandTests(MoverCase):
         self.assertEqual((code, err, calls), (0, "", []))
 
     def test_rule33_purge_with_another_purge_set_sha_is_exit_2_and_deletes_nothing(self):
+        """GIVEN a missing, truncated, or wrong --approved-sha256 WHEN purge --apply runs THEN it exits 2 showing the real digest and deletes nothing (Rule 33)."""
         sha = self.purge_sha()
         before = self.tree()
         for approval in ("cd" * 32, sha[:63], None):
@@ -454,6 +483,7 @@ class UndoPurgeCommandTests(MoverCase):
                 self.assertEqual((code, sha in err, self.tree()), (2, True, before))
 
     def test_rule41_purge_deletes_the_approved_set_without_the_freshness_evidence_and_writes_the_results(self):
+        """GIVEN a staged batch with rejects-summary.md removed WHEN purge --apply runs with valid uppercase approval THEN it deletes staged files, writes purge CSV, and is idempotent (Rules 33, 41)."""
         os.remove(self.summary)  # rule 33: purge skips the freshness test
         code, _out, err = self.w.main("purge", BATCH, "--apply", "--approved-sha256", self.purge_sha().upper())
         self.assertEqual((code, err), (0, ""))
@@ -462,6 +492,7 @@ class UndoPurgeCommandTests(MoverCase):
         self.assertEqual(self.w.main("purge", BATCH, "--apply", "--approved-sha256", self.purge_sha())[0], 0)
 
     def test_rule33_purge_refuses_in_the_order_roots_approval_lightroom_coverage(self):
+        """GIVEN simultaneous archive-root, approval, Lightroom, and coverage failures WHEN purge --apply runs THEN refusals trigger in the order roots, approval, Lightroom, coverage (Rule 33)."""
         sha = self.purge_sha()
         config = os.path.join(self.w.base, "work", "config.json")
         with open(config, encoding="utf-8") as handle:
@@ -483,6 +514,7 @@ class UndoPurgeCommandTests(MoverCase):
         self.assertEqual(got, [(2, False), (2, True), (3, False), (4, False)])
 
     def test_rule44_an_unplaced_row_is_exit_6_and_the_other_row_is_done(self):
+        """GIVEN a staged batch with one row's original restored beside its staged file WHEN undo --apply runs THEN it exits 6 refusing that row as unplaced and restores the other (Rule 44)."""
         self.unplace_second()
         code, out, _err = self.w.main("undo", BATCH, "--apply")
         self.assertEqual((code, os.path.exists(self.first[0])), (6, True))
@@ -490,6 +522,7 @@ class UndoPurgeCommandTests(MoverCase):
         self.assertTrue(os.path.exists(self.staged(self.second[0])))
 
     def test_rule44_an_unplaced_row_is_held_by_purge_and_the_other_row_is_purged(self):
+        """GIVEN an unplaced row beside a clean staged row WHEN purge --apply runs THEN it exits 6 holding the unplaced row and purging the clean row (Rule 44)."""
         self.unplace_second()
         self.assertNotEqual(self.second[0], self.staged(self.second[0]))
         code, out, _err = self.w.main("purge", BATCH, "--apply", "--approved-sha256", self.purge_sha())
@@ -500,6 +533,7 @@ class UndoPurgeCommandTests(MoverCase):
                          [("purged", ""), ("purged", ""), ("held", "unplaced")])
 
     def test_rule44_an_invalid_journal_line_is_exit_2_for_undo_and_purge_and_changes_nothing(self):
+        """GIVEN a journal ending with non-JSON text WHEN undo --apply or purge --apply runs THEN both exit 2 naming the bad line and change nothing (Rule 44)."""
         sha = self.purge_sha()  # the right approval, taken before the bad line: only the line can refuse purge
         with open(self.journal(), "ab") as handle:
             handle.write(b"not json\n")
@@ -539,6 +573,7 @@ class UndoPurgeCommandTests(MoverCase):
             yield calls
 
     def test_rule41_an_entry_the_first_look_could_not_place_is_out_of_the_digest_and_the_deletion(self):
+        """GIVEN a row with an open purge step whose original stat raises PermissionError on first look WHEN purge dry-run and --apply run THEN it stays unplaced out of the digest and deletion (Rule 41)."""
         self.append_begin_of_second("purge")
         with self.looks(self.second[0], fail_first=True):
             sha = self.purge_sha()
@@ -551,6 +586,7 @@ class UndoPurgeCommandTests(MoverCase):
         self.assertEqual(self.starts()[-1]["purge_sha256"], sha)
 
     def test_rule41_each_purge_command_places_each_entry_once(self):
+        """GIVEN a row with an open purge step WHEN purge dry-run or --apply runs THEN stat is called once per entry rather than re-placed (Rule 41)."""
         self.append_begin_of_second("purge")
         sha = self.purge_sha()
         for argv in (["purge", BATCH], ["purge", BATCH, "--apply", "--approved-sha256", sha]):
@@ -559,6 +595,7 @@ class UndoPurgeCommandTests(MoverCase):
                 self.assertEqual(len(calls), 1)
 
     def test_rule39_a_row_with_no_usable_family_is_exit_2_for_purge_and_undo_restores_as_before(self):
+        """GIVEN any row begin line with missing, zero, string, or undersized family WHEN purge --apply runs THEN it exits 2 deleting nothing and advising undo, while undo still restores (Rule 39)."""
         sha = self.purge_sha()
         original = self.journal_lines()
         rows_at = [i for i, line in enumerate(original) if line["event"] == "begin" and "family" in line]
@@ -587,6 +624,7 @@ class UndoPurgeCommandTests(MoverCase):
         self.assertEqual((code, self.rows_in(out, "restored")), (0, 2))
 
     def test_rule41_purge_holds_an_open_stage_or_restore_step_with_its_file_in_staging(self):
+        """GIVEN an open stage or restore step on disk or in staging WHEN purge runs THEN files at original show nothing to purge, files in staging hold as family_incomplete, and undo clears them (Rule 41)."""
         self.assertEqual(self.w.main("undo", BATCH, "--apply")[0], 0)
         restored = self.journal_lines()
         self.append_begin_of_second("stage")  # a stage step with no `end`; its file is at the original
@@ -648,6 +686,7 @@ class UndoPurgeCommandTests(MoverCase):
                 self.assertIn(f"held {main} family_incomplete\n    {main}\n", out)
 
     def test_rule40_undo_of_a_stage_step_that_never_ran_skips_the_row_and_says_why(self):
+        """GIVEN an open stage begin line whose file never left original WHEN undo dry-run or --apply runs THEN it exits 0, skips the row explaining it never moved, and keeps the original (Rule 40)."""
         self.assertEqual(self.w.main("undo", BATCH, "--apply")[0], 0)
         self.append_begin_of_second("stage")  # the stalled stage: begun, its rename never ran
         for argv in (["undo", BATCH], ["undo", BATCH, "--apply"]):
@@ -659,6 +698,7 @@ class UndoPurgeCommandTests(MoverCase):
                 self.assertTrue(os.path.exists(self.second[0]))
 
     def test_rule44_a_failed_rename_back_stops_undo_with_exit_6_naming_the_journal(self):
+        """GIVEN rename raising OSError during undo --apply WHEN undo runs THEN it stops with exit 6 naming the journal and error (Rule 44)."""
         def refuse(src, dst):
             raise OSError("rename refused")
         with mock.patch.object(self.w, "rename", refuse):
@@ -668,6 +708,7 @@ class UndoPurgeCommandTests(MoverCase):
         self.assertIn("rename refused", err)
 
     def test_rule44_an_oserror_of_a_remove_stops_purge_with_exit_6_naming_the_journal(self):
+        """GIVEN remove raising OSError during purge --apply WHEN purge runs THEN it stops with exit 6 naming the journal and keeps staged files (Rule 44)."""
         sha = self.purge_sha()
 
         def refuse(path):
@@ -683,6 +724,7 @@ class UndoPurgeCommandTests(MoverCase):
             return [json.loads(line) for line in handle if json.loads(line)["event"] == "start"]
 
     def test_rule41_the_start_line_of_purge_holds_the_purge_set_the_owner_approved(self):
+        """GIVEN an approved purge --apply run WHEN it finishes THEN the journal purge start line records the batch and lowercase purge_sha256 (Rule 41)."""
         sha = self.purge_sha()
         self.assertEqual(self.w.main("purge", BATCH, "--apply", "--approved-sha256", sha.upper())[0], 0)
         starts = self.starts()
@@ -690,11 +732,13 @@ class UndoPurgeCommandTests(MoverCase):
         self.assertEqual((starts[1]["batch"], starts[1]["purge_sha256"]), (BATCH, sha))
 
     def test_rule41_the_start_line_of_undo_names_its_op_and_batch(self):
+        """GIVEN an undo --apply run WHEN it finishes THEN the journal start line records op undo and its batch (Rule 41)."""
         self.assertEqual(self.w.main("undo", BATCH, "--apply")[0], 0)
         starts = self.starts()
         self.assertEqual([(start["op"], start["batch"]) for start in starts], [("stage", BATCH), ("undo", BATCH)])
 
     def test_rule33_a_journal_original_outside_photo_root_is_exit_2_for_purge_and_deletes_nothing(self):
+        """GIVEN a journal entry whose original path lies outside photo_root WHEN purge --apply runs THEN it exits 2 naming the violation and deletes nothing (Rule 33)."""
         outside = os.path.join(self.w.archive_roots[0], "elsewhere.ARW")
         with open(self.journal(), encoding="utf-8") as handle:
             lines = [json.loads(line) for line in handle]
@@ -712,6 +756,7 @@ class UndoPurgeCommandTests(MoverCase):
         self.assertIn("outside photo_root", err)
 
     def test_rule33_purge_with_two_archive_roots_on_one_volume_is_exit_2_and_deletes_nothing(self):
+        """GIVEN two archive roots on one volume WHEN purge --apply runs THEN it exits 2 naming archive_roots and deletes nothing (Rule 33)."""
         sha = self.purge_sha()
         before = self.tree()
         with self.keywords(volume_of=lambda path: "one"):
@@ -720,6 +765,7 @@ class UndoPurgeCommandTests(MoverCase):
         self.assertIn("archive_roots", err)
 
     def test_rule44_a_stall_of_purge_is_exit_5_and_deletes_nothing(self):
+        """GIVEN a stat call stalling past --stall-seconds during purge --apply WHEN purge stalls THEN it exits 5 naming batch and journal on stderr and deletes nothing (Rules 43, 44)."""
         sha = self.purge_sha()
         target = self.staged(self.first[0])
         patch, finish = self.stall_on(target)
@@ -734,6 +780,7 @@ class UndoPurgeCommandTests(MoverCase):
         self.assertFalse(os.path.exists(os.path.join(self.out, f"purge-{BATCH}.csv")))
 
     def test_rule43_purge_names_the_batch_and_journal_on_stderr_before_abort(self):
+        """GIVEN a stall during purge --apply WHEN purge aborts THEN batch and journal appear on stderr before abort and not on stdout (Rule 43)."""
         argv = ["purge", BATCH, "--apply", "--approved-sha256", self.purge_sha(), "--stall-seconds", "10"]
         code, err, out, journal_exists = self.ended_by_a_stall(argv, self.staged(self.first[0]))
         batch, journal = f"batch {BATCH}", f"journal {self.journal()}"
@@ -744,6 +791,7 @@ class UndoPurgeCommandTests(MoverCase):
         self.assertNotIn(journal, out)
 
     def test_rule44_a_bad_batch_a_missing_journal_and_a_journal_without_a_start_line_are_exit_2(self):
+        """GIVEN an invalid batch name, missing journal, or journal lacking a start line WHEN undo or purge runs THEN it exits 2 and changes nothing (Rule 44)."""
         other = "20260102T000000Z"
         with open(self.journal(other), "w", encoding="utf-8", newline="\n") as handle:
             handle.write(json.dumps({"event": "stalled", "at": "t"}) + "\n")
@@ -761,6 +809,7 @@ class MoverOutputTests(MoverCase):
         return (self.first[0], *self.first[3], self.second[0])
 
     def test_stage_apply_ends_with_the_batch_the_journal_and_the_results_file(self):
+        """GIVEN a clean stage --apply run WHEN it finishes THEN stdout names the batch, journal path, and stage results CSV (RC-95)."""
         code, out, _err = self.stage()
         self.assertEqual(code, 0)
         self.assertIn(f"batch {BATCH}", out)
@@ -768,6 +817,7 @@ class MoverOutputTests(MoverCase):
         self.assertIn(os.path.join(self.out, f"stage-{BATCH}.csv"), out)
 
     def test_stage_dry_run_and_apply_list_every_file_of_every_row_sidecars_included(self):
+        """GIVEN a stage dry-run or --apply WHEN it runs THEN stdout lists every file of every row including sidecars (RC-95)."""
         for apply in (False, True):  # the dry run changes nothing, so the apply that follows is the first batch
             code, out, _err = self.stage(apply=apply)
             self.assertEqual(code, 0)
@@ -776,6 +826,7 @@ class MoverOutputTests(MoverCase):
                     self.assertIn(f"    {path}", out)
 
     def test_a_held_row_ends_with_a_stderr_line_and_one_sentence_for_its_reason_code(self):
+        """GIVEN two rows held for the same reason during stage --apply WHEN it finishes THEN stderr reports 2 held rows and stdout explains the reason code once (RC-95)."""
         os.utime(self.first[3][0], ns=(MTIME, MTIME))
         os.utime(self.second[0], ns=(MTIME, MTIME))  # two rows held for the one reason
         code, out, err = self.stage()
@@ -787,11 +838,13 @@ class MoverOutputTests(MoverCase):
         self.assertEqual(sum(line.startswith("changed:") for line in out.splitlines()), 1)
 
     def test_a_clean_run_writes_nothing_to_stderr_and_no_reason_sentence(self):
+        """GIVEN a clean stage --apply run WHEN it finishes THEN stderr is empty and stdout omits hold reason sentences (RC-95)."""
         code, out, err = self.stage()
         self.assertEqual((code, err), (0, ""))
         self.assertNotIn("changed:", out)
 
     def test_an_unknown_only_says_the_row_is_named_by_its_source_as_written(self):
+        """GIVEN a relative path passed to --only WHEN stage runs THEN it exits 2 explaining that rows are matched by full source path (RC-95)."""
         code, _out, err = self.stage("--only", "shoot-a/IMG_0002.ARW", apply=False)
         self.assertEqual(code, 2)
         self.assertIn("shoot-a/img_0002.arw", err)
@@ -802,6 +855,7 @@ class MoverOutputTests(MoverCase):
         return [self.staged(path) for path in self.files()]
 
     def test_undo_apply_ends_with_the_batch_and_the_journal(self):
+        """GIVEN a staged batch WHEN undo --apply runs THEN stdout names the batch and journal path (RC-95)."""
         self.stage()
         code, out, _err = self.w.main("undo", BATCH, "--apply")
         self.assertEqual(code, 0)
@@ -809,6 +863,7 @@ class MoverOutputTests(MoverCase):
         self.assertIn(self.journal(), out)
 
     def test_undo_dry_run_prints_each_rename_and_each_refusal(self):
+        """GIVEN a staged batch with and without an unplaced row WHEN undo dry-run runs THEN it prints each rename arrow and each unplaced refusal (RC-95)."""
         self.stage()
         code, out, _err = self.w.main("undo", BATCH)
         self.assertEqual(code, 0)
@@ -823,6 +878,7 @@ class MoverOutputTests(MoverCase):
         self.assertEqual(sum(line.startswith("unplaced:") for line in out.splitlines()), 1)
 
     def test_undo_where_every_row_is_refused_and_still_staged_prints_no_nothing_to_undo(self):
+        """GIVEN all staged rows modified in staging so every row is refused WHEN undo dry-run runs THEN it exits 6 reporting 2 refused rows without printing nothing to undo (RC-95)."""
         self.stage()
         for path in (self.first[0], self.second[0]):
             os.utime(self.staged(path), ns=(MTIME, MTIME))  # the staged file is no longer the one that was staged
@@ -833,6 +889,7 @@ class MoverOutputTests(MoverCase):
         self.assertNotIn("nothing to undo", out)
 
     def test_undo_of_a_finished_batch_says_there_is_nothing_to_do_and_gives_no_apply_hint(self):
+        """GIVEN an already undone batch WHEN undo dry-run runs THEN it exits 0 saying nothing to undo without suggesting --apply (RC-95)."""
         self.stage()
         self.w.main("undo", BATCH, "--apply")
         code, out, _err = self.w.main("undo", BATCH)
@@ -841,6 +898,7 @@ class MoverOutputTests(MoverCase):
         self.assertNotIn("--apply", out)
 
     def test_purge_dry_run_lists_every_staged_file_with_its_bytes_the_total_and_the_sha(self):
+        """GIVEN a staged batch WHEN purge dry-run runs THEN stdout lists every staged file with byte size, total bytes, and the single purge-set SHA-256 (RC-95)."""
         self.stage()
         code, out, _err = self.w.main("purge", BATCH)
         self.assertEqual(code, 0)
@@ -853,6 +911,7 @@ class MoverOutputTests(MoverCase):
         self.assertEqual(re.findall(r"[0-9a-f]{64}", out), [self.purge_sha()])  # the set's SHA-256, printed once
 
     def test_the_purge_dry_run_heads_the_delete_list_and_says_contents_are_hashed_only_with_apply(self):
+        """GIVEN a staged batch WHEN purge dry-run runs THEN it heads the deletion list and notes contents are hashed only with --apply (RC-95)."""
         self.stage()
         code, out, _err = self.w.main("purge", BATCH)
         self.assertEqual(code, 0)
@@ -861,6 +920,7 @@ class MoverOutputTests(MoverCase):
         self.assertRegex(out, r"(?i)hashed only with --apply.*hold a row marked would_purge")
 
     def test_purge_dry_run_totals_only_the_would_purge_files_and_lists_held_files_apart(self):
+        """GIVEN one staged row modified so it is held and one clean row WHEN purge dry-run runs THEN total counts only would_purge bytes, held files appear after, and SHA-256 still covers the full set (RC-95)."""
         self.stage()
         os.utime(self.staged(self.first[0]), ns=(MTIME, MTIME))  # row 1 is held: its staged file changed
         code, out, _err = self.w.main("purge", BATCH)
@@ -879,6 +939,7 @@ class MoverOutputTests(MoverCase):
         self.assertEqual(re.findall(r"[0-9a-f]{64}", out), [self.purge_sha()])
 
     def test_purge_apply_ends_with_the_batch_the_journal_and_the_results_file(self):
+        """GIVEN a clean purge --apply run WHEN it finishes THEN stdout names the batch, journal path, and purge results CSV (RC-95)."""
         self.stage()
         sha = self.purge_sha()
         code, out, _err = self.w.main("purge", BATCH, "--apply", "--approved-sha256", sha)
@@ -888,6 +949,7 @@ class MoverOutputTests(MoverCase):
         self.assertIn(os.path.join(self.out, f"purge-{BATCH}.csv"), out)
 
     def test_purge_of_a_finished_batch_says_there_is_nothing_to_do_and_gives_no_approval_hint(self):
+        """GIVEN an already purged batch WHEN purge dry-run runs THEN it exits 0 saying nothing to purge without open-step or --apply hints (RC-95)."""
         self.stage()
         self.w.main("purge", BATCH, "--apply", "--approved-sha256", self.purge_sha())
         code, out, _err = self.w.main("purge", BATCH)
@@ -897,6 +959,7 @@ class MoverOutputTests(MoverCase):
         self.assertNotIn("--apply", out)
 
     def test_a_held_purge_ends_with_a_stderr_line_and_the_reason_sentence(self):
+        """GIVEN an unplaced row during purge --apply WHEN it finishes THEN stderr reports 1 held row and stdout prints the reason sentence (RC-95)."""
         self.stage()
         self.unplace_second()
         code, out, err = self.w.main("purge", BATCH, "--apply", "--approved-sha256", self.purge_sha())
@@ -906,6 +969,7 @@ class MoverOutputTests(MoverCase):
 
 class MoverSeamsTests(MoverCase):
     def test_world_main_hands_cli_main_every_seam_of_the_world(self):
+        """GIVEN World.main WHEN invoked on a mover command THEN it forwards all filesystem and I/O seams to cli.main."""
         with mock.patch.object(cli, "main", return_value=0) as patched:
             self.w.main("undo", BATCH)
         keywords = patched.call_args.kwargs
@@ -914,6 +978,7 @@ class MoverSeamsTests(MoverCase):
                 self.assertEqual(keywords[name], getattr(self.w, name))
 
     def test_main_builds_the_seams_the_commands_use_from_its_keywords(self):
+        """GIVEN stage, undo, and purge invoked via World.main WHEN they execute THEN cli.main constructs mover_seams.Seams from keywords and commands use every seam."""
         used = set()
         names = ("is_link", "remove", "rmdir", "makedirs", "listdir", "append", "write", "rename")
         for name in names:
@@ -973,6 +1038,7 @@ class LongPathTests(MoverCase):
         return reject, staged
 
     def test_rc108_a_deep_path_goes_through_stage_undo_stage_and_purge(self):
+        """GIVEN paths exceeding Windows MAX_PATH limits WHEN stage, undo, stage, and purge run through refusing seams THEN all succeed using extended-length prefixes (RC-108)."""
         reject, staged = self.deep_reject()
         with self.refusing():
             self.assertEqual(self.stage()[0], 0)
@@ -992,6 +1058,7 @@ class LongPathTests(MoverCase):
         self.assertEqual(os.listdir(os.path.join(self.w.base, "work", "staging", later)), [])
 
     def test_rc108_a_link_in_a_long_folder_of_the_original_holds_the_undo_and_is_not_nothing_to_undo(self):
+        """GIVEN a deep staged file whose original parent folder above 248 chars becomes a link WHEN undo --apply runs THEN it exits 6 holding parent_link rather than nothing to undo (RC-108)."""
         reject, staged = self.deep_reject()
         links = set()
         with self.refusing(links):
@@ -1005,6 +1072,7 @@ class LongPathTests(MoverCase):
         self.assertEqual((os.path.exists(reject), os.path.exists(staged)), (False, True))
 
     def test_rc108_a_link_in_a_long_staging_folder_is_not_entered_or_removed_by_the_purge(self):
+        """GIVEN a deep staged file whose staging parent folder above 248 chars becomes a link WHEN purge --apply runs THEN it deletes the file without entering or removing the linked folder (RC-108)."""
         reject, staged = self.deep_reject()
         links = set()
         with self.refusing(links):

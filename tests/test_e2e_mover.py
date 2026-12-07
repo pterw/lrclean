@@ -127,6 +127,7 @@ class MoverEndToEndTests(MoverTreeCase):
         self.assertEqual(self.backup_cli("rejects"), (0, ""))
 
     def test_a_list_edited_by_one_byte_is_exit_2_with_the_old_approval_rule_32(self):
+        """GIVEN a verified reject-removal-list.csv edited by one byte after approval WHEN stage --apply runs with the old SHA-256 THEN it exits 2 and leaves the tree unchanged (Rule 32)."""
         self.check_rejects()
         approved, before = self.approval(), self.tree()
         with open(self.list_path, "rb") as handle:
@@ -139,6 +140,7 @@ class MoverEndToEndTests(MoverTreeCase):
         self.assertEqual(self.tree(), before)
 
     def test_rc104_an_older_list_over_the_one_rejects_wrote_is_exit_4_and_the_real_one_stages(self):
+        """GIVEN an older list copied over reject-removal-list.csv whose SHA-256 differs from rejects-summary.md WHEN stage --apply runs THEN it exits 4 and restoring the real list succeeds (RC-104)."""
         self.check_rejects()
         real = self.approval()
         with open(self.out("rejects-summary.md"), encoding="utf-8") as handle:
@@ -156,6 +158,7 @@ class MoverEndToEndTests(MoverTreeCase):
         self.assertEqual(self.stage()[0], 0)
 
     def test_a_catalogs_scan_after_rejects_is_exit_4_rule_34(self):
+        """GIVEN a fresh catalogs scan run after rejects WHEN stage --apply runs against the older rejects summary THEN it exits 4 and leaves the tree unchanged (Rule 34)."""
         self.check_rejects()
         before = self.tree()
         self.assertEqual(self.stage()[0], 0)  # the real list and summary pass
@@ -165,6 +168,7 @@ class MoverEndToEndTests(MoverTreeCase):
         self.assertEqual(self.tree(), before)
 
     def test_stage_undo_stage_purge_move_exactly_the_listed_files_rules_37_to_41(self):
+        """GIVEN verified rejected raws and sidecar WHEN stage, undo, stage, and purge run end-to-end THEN only listed files move, undo restores byte-for-byte, and journals bracket each file (Rules 37-41)."""
         self.check_rejects()
         listed = [paths.norm(p) for p in (*self.raws, self.sidecar)]
         before = self.tree()
@@ -213,6 +217,7 @@ class MoverEndToEndTests(MoverTreeCase):
             self.assertTrue(all("family" not in line for line in mine[1:]), row)
 
     def test_a_jpeg_beside_a_listed_raw_and_not_on_the_list_is_untouched_rule_45(self):
+        """GIVEN an unrecorded JPEG beside a rejected raw and a kept raw WHEN stage --apply and purge --apply run THEN both unlisted files remain untouched (Rule 45)."""
         self.check_rejects()
         rows = read_csv(self.list_path)
         self.assertEqual(sorted(paths.norm(row["source"]) for row in rows), sorted(paths.norm(p) for p in self.raws))
@@ -226,6 +231,7 @@ class MoverEndToEndTests(MoverTreeCase):
         self.assertEqual({p: self.tree().get(p) for p in unlisted}, before)
 
     def test_catalogs_archives_and_backup_roots_are_unchanged_by_stage_undo_and_purge_h2_r11(self):
+        """GIVEN populated catalog, backup, and archive roots WHEN stage, undo, stage, and purge run THEN every file outside photo_root and staging stays unchanged (Rule 11)."""
         self.check_rejects()
         before = self.outside()
         for root in (self.cats, self.backup, *self.archives):  # each root holds something to keep unchanged
@@ -281,6 +287,7 @@ class CopiesEndToEndTests(MoverTreeCase):
         self.assertEqual(self.backup_cli("copies"), (0, ""))
 
     def test_the_list_holds_one_class_a_and_one_class_b_row_rules_46_to_49(self):
+        """GIVEN one class (a) unrecorded twin of a live keeper and one class (b) unrecorded twin of a shoot reject WHEN copies runs THEN copy-removal-list.csv holds both rows and matches summary SHA-256 (Rules 46-49)."""
         self.check_copies()
         self.assertIn("2 rows", self.stdout)
         self.assertEqual({paths.norm(row["source"]): paths.norm(row["twin"]) if row["twin"] else ""
@@ -290,6 +297,7 @@ class CopiesEndToEndTests(MoverTreeCase):
             self.assertIn(f"- SHA-256: {self.approval()}\n", handle.read())
 
     def test_stage_undo_stage_purge_remove_the_two_copies_and_leave_the_twin_and_the_catalogs_rules_50_to_53(self):
+        """GIVEN class (a) and (b) copies on copy-removal-list.csv WHEN stage, undo, stage, and purge run THEN only the two copies leave, keeper and rejected twin stay, and catalogs stay untouched (Rules 50-53)."""
         self.check_copies()
         listed = [paths.norm(self.copy_a), paths.norm(self.copy_b)]
         before, catalogs = self.tree(), self.files(self.cats)

@@ -86,6 +86,7 @@ class ConfigTests(CliCase):
             self.assertFalse(os.path.exists(self.out_dir()))
 
     def test_a_path_spelled_wrongly_is_refused_for_every_key_before_anything_is_written(self):
+        """GIVEN a malformed or relative path spelling in any config path key, WHEN catalogs runs, THEN it exits 2 naming the key and path before writing anything."""
         os.makedirs(os.path.join(self.cats, "a"))
         self.addCleanup(os.chdir, os.getcwd())
         os.chdir(self.top)
@@ -115,6 +116,7 @@ class ConfigTests(CliCase):
                 self.refused(f"{key}: {name}", key, change, [repr(item), *fix])
 
     def test_a_nested_pair_or_a_shared_folder_is_refused_in_any_spelling_and_names_both_entries(self):
+        """GIVEN nested, duplicate, or overlapping root paths in any spelling, WHEN catalogs runs, THEN it exits 2 naming both entries and writes nothing."""
         nested = os.path.join(self.lib, "shoot-a")
         in_backup = os.path.join(self.backup, "x")
         in_cats = os.path.join(self.cats, "a")
@@ -154,6 +156,7 @@ class ConfigTests(CliCase):
             self.refused(name, key, change, [repr(text) if os.path.isabs(text) else text for text in named])  # paths as the message spells them
 
     def test_spellings_and_layouts_that_are_read_rightly_still_load(self):
+        """GIVEN valid configs with forward slashes, UNC/extended prefixes, casing, or sibling roots, WHEN load_config parses them, THEN all load without ConfigError."""
         path = os.path.join(self.base, "work", "config.json")
         drive = os.path.splitdrive(self.lib)[0] + "\\"
         cases = {
@@ -179,6 +182,7 @@ class ConfigTests(CliCase):
                     self.fail(f"refused: {exc}")
 
     def test_every_key_is_required_and_named(self):
+        """GIVEN a config missing any required key, WHEN catalogs runs, THEN it exits 2 and names the missing key."""
         for key in KEYS:
             with self.subTest(key=key):
                 self.write_config({k: v for k, v in self.config.items() if k != key})
@@ -187,6 +191,7 @@ class ConfigTests(CliCase):
                 self.assertIn(key, err)
 
     def test_wrong_types_and_bad_files_are_refused(self):
+        """GIVEN wrong field types, invalid JSON, or a missing config file, WHEN catalogs runs, THEN it exits 2 and names the offending key or file."""
         cases = {
             "string root": ("library_roots", {"library_roots": self.lib}),
             "non-string in a list": ("catalog_roots", {"catalog_roots": [5]}),
@@ -218,6 +223,7 @@ class OrderTests(CliCase):
         self.addCleanup(os.rmdir, link)  # the link only, never the target
 
     def test_issue25_a_linked_work_stops_stage_undo_and_purge_before_the_database_opens_rule_38(self):
+        """GIVEN a work folder that is a directory junction, WHEN stage, undo, purge, or catalogs runs, THEN mover commands exit 2 before opening or creating the database (Rule 38)."""
         # catalogs on the same layout proves the layout can show a database and that catalogs opens it first
         for argv, opens in ((("stage", "absent.csv", "--approved-sha256", "0" * 64), False),
                             (("purge", BATCH), False), (("undo", BATCH), False), (("catalogs",), True)):
@@ -241,6 +247,7 @@ class OrderTests(CliCase):
                     self.assertEqual(sorted(os.listdir(self.cats)), names)
 
     def test_a_link_at_work_or_its_snapshot_folders_stops_catalogs_and_the_original_is_untouched_rule_6(self):
+        """GIVEN a junction at work, work/catalogs, or a snapshot folder, WHEN catalogs runs, THEN it exits 2 and leaves original catalogs and sidecar files untouched (Rule 6)."""
         def original_files():
             out = {}
             for suffix in ("", "-wal", "-shm"):
@@ -279,12 +286,14 @@ class OrderTests(CliCase):
                     self.assertEqual(sorted(os.listdir(os.path.join(work, "catalogs"))), held)
 
     def test_lightroom_running_refuses_catalogs_and_copies_nothing(self):
+        """GIVEN a running Lightroom process, WHEN catalogs runs, THEN it exits 3, copies no catalogs, and stores no scan rows (Rule 6)."""
         code, err = self.run_cli("catalogs", processes=lambda: ["lightroom.exe"])
         self.assertEqual(code, 3)
         self.assertFalse(os.path.exists(os.path.join(self.base, "work", "catalogs")))
         self.assertEqual(self.rows("SELECT COUNT(*) FROM scan"), [(0,)])
 
     def test_catalog_scan_reraises_an_unrelated_runtime_error(self):
+        """GIVEN a process-enumeration RuntimeError unrelated to Lightroom detection, WHEN catalogs runs, THEN the unexpected RuntimeError is reraised."""
         failure = RuntimeError("boom")
         for call, side_effect in (("first", [failure]), ("second", [["explorer.exe"], failure])):
             with self.subTest(call=call):
@@ -294,6 +303,7 @@ class OrderTests(CliCase):
                 self.assertIs(caught.exception, failure)
 
     def test_steps_out_of_order_exit_with_a_message(self):
+        """GIVEN commands invoked before their prerequisite scans exist, WHEN inventory, hash, verify, or report runs, THEN each exits 4 naming the required prior step (Rule 1)."""
         cases = ((("inventory",), "run catalogs first"), (("hash",), "run inventory first"),
                  (("verify", self.lib), "run inventory first"), (("report",), "run inventory first"))
         for argv, message in cases:
@@ -303,6 +313,7 @@ class OrderTests(CliCase):
                 self.assertIn(message, err)
 
     def test_report_after_a_newer_catalogs_scan_writes_nothing(self):
+        """GIVEN a catalogs scan newer than the latest files scan, WHEN report runs, THEN it exits 4 prompting to rerun inventory and writes no output (Rule 1)."""
         for step in ("catalogs", "inventory", "catalogs"):
             self.assertEqual(self.run_cli(step)[0], 0)
         code, err = self.run_cli("report")
@@ -311,6 +322,7 @@ class OrderTests(CliCase):
         self.assertFalse(os.path.exists(self.out_dir()))
 
     def test_report_with_a_library_root_never_scanned_writes_nothing(self):
+        """GIVEN a catalogs scan with no files scan for the library root, WHEN report runs, THEN it exits 4 and writes no output directory (Rule 1)."""
         self.assertEqual(self.run_cli("catalogs")[0], 0)
         code, _ = self.run_cli("report")
         self.assertEqual(code, 4)
@@ -323,6 +335,7 @@ class WiringTests(CliCase):
             self.assertEqual((step, code, err), (step, 0, ""))
 
     def test_full_run_writes_eleven_files_and_summary(self):
+        """GIVEN a complete library and backup tree, WHEN catalogs, inventory, hash, report, and verify run, THEN all 11 CSV reports and summary.md are written and verify exits 0."""
         self.run_all()
         names = sorted(os.listdir(self.out_dir()))
         self.assertEqual(len(names), 12)
@@ -330,12 +343,14 @@ class WiringTests(CliCase):
         self.assertEqual(self.run_cli("verify", self.lib)[0], 0)
 
     def test_base_inside_a_scanned_root_is_not_walked(self):
+        """GIVEN the tool base folder located inside a scanned library root, WHEN a full Phase A run executes, THEN files under the tool folder are pruned from the inventory (Rule 14)."""
         self.run_all()
         under = self.rows("SELECT path_orig FROM file WHERE path_norm LIKE '%/tool/%'")
         self.assertEqual(under, [])
         self.assertTrue(self.rows("SELECT 1 FROM file WHERE path_norm LIKE '%/shoot-a/%'"))
 
     def test_owner_excluded_stale_catalog_does_not_limit_coverage(self):
+        """GIVEN a stale or unreadable catalog toggled in excluded_catalogs, WHEN the full pipeline runs, THEN coverage is limited only when the bad catalog is not excluded (Rule 5)."""
         gone = types.SimpleNamespace(st_size=-1, st_mtime_ns=-1)
 
         def stat(path, **kwargs):
@@ -357,6 +372,7 @@ class WiringTests(CliCase):
                     self.assertEqual("(limits coverage)" in handle.read(), expected)
 
     def test_catalog_whose_wal_file_or_lock_changed_since_its_snapshot_limits_coverage(self):
+        """GIVEN a catalog snapshot whose -wal size grows or .lock file appears after snapshotting, WHEN report runs, THEN summary.md reports limited coverage (Rules 5, 6)."""
         wal, lock = self.catalog + "-wal", self.catalog + ".lock"
 
         def write(path, size):
@@ -388,6 +404,7 @@ class WiringTests(CliCase):
             self.assertFalse(limited())
 
     def test_catalog_that_appeared_after_the_catalogs_scan_limits_coverage(self):
+        """GIVEN a new catalog, unlistable folder, or disconnected catalog root appearing after catalogs scan, WHEN report runs, THEN coverage is limited unless excluded and safe candidates drop to zero (Rule 5)."""
         # IMG_0002 is a byte-identical unrecorded twin of the recorded IMG_0001: a safe candidate
         # until a catalog saved after the catalogs step records it
         with open(os.path.join(self.lib, "shoot-a", "IMG_0002.ARW"), "wb") as handle:
@@ -463,11 +480,13 @@ class WiringTests(CliCase):
             self.assertIn("## 11. Not read (11_not_read.csv)\n\nRows: 0\n", summary)
 
     def test_catalogs_prints_how_many_are_unreadable(self):
+        """GIVEN one unreadable catalog alongside a valid catalog, WHEN catalogs runs, THEN stdout reports the unreadable or partial count (Rule 5)."""
         synth.make_unreadable(os.path.join(self.cats, "bad.lrcat"))
         self.assertEqual(self.run_cli("catalogs")[0], 0)
         self.assertIn("(1 unreadable or partial)", self.stdout)
 
     def test_catalogs_prints_each_catalog_unreadable_in_this_run_and_why_and_none_from_an_earlier_run(self):
+        """GIVEN unreadable catalogs across consecutive catalogs runs, WHEN each run executes, THEN stdout lists only the current run's unreadable catalogs and their failure reasons (Rule 5)."""
         earlier = os.path.join(self.cats, "bad.lrcat")
         synth.make_unreadable(earlier)
         other = os.path.join(self.top, "other")
@@ -503,6 +522,7 @@ class WiringTests(CliCase):
         self.assertEqual(printed[1], f"unreadable: {unlucky}: copying the catalog failed: disk full")
 
     def test_report_summary_holds_the_reason_a_catalog_was_unreadable(self):
+        """GIVEN an unreadable catalog with a stored failure reason, WHEN report runs, THEN summary.md includes the stored reason under coverage limits (Rule 5)."""
         bad = os.path.join(self.cats, "bad.lrcat")
         synth.make_unreadable(bad)
         for step in ("catalogs", "inventory", "hash"):
@@ -514,6 +534,7 @@ class WiringTests(CliCase):
             self.assertIn(f"unreadable (limits coverage): {reason}", handle.read())
 
     def test_stale_or_owner_excluded_catalog_blocks_safe_candidates(self):
+        """GIVEN an identical unrecorded twin whose keeper catalog becomes stale or excluded, WHEN the full pipeline runs, THEN safe candidates drop from 1 to 0 (Rules 3, 5, 13)."""
         # a byte-identical unrecorded twin of the recorded IMG_0001.ARW
         with open(os.path.join(self.lib, "shoot-a", "IMG_0002.ARW"), "wb") as handle:
             handle.write(b"a" * 100)
@@ -535,6 +556,7 @@ class WiringTests(CliCase):
                     self.assertEqual(len(list(csv.reader(handle))) - 1, expected)
 
     def test_owner_excluded_catalog_does_not_make_a_pair_an_own_photo_pair(self):
+        """GIVEN a RAW+JPEG pair whose JPEG is catalogued as its own photo, WHEN the catalog is excluded via excluded_catalogs, THEN own_photo_pairs drops from 1 to 0 (Rules 3, 12)."""
         # IMG_0001.JPG is catalogued as its own photo next to IMG_0001.ARW (C-56)
         root = self.lib.replace("\\", "/") + "/"
         with open(os.path.join(self.lib, "shoot-a", "IMG_0001.JPG"), "wb") as handle:
@@ -553,6 +575,7 @@ class WiringTests(CliCase):
                 self.assertEqual([r["own_photo_pairs"] for r in rows], [expected])
 
     def test_pair_rows_say_coverage_is_incomplete_when_a_catalog_is_unreadable(self):
+        """GIVEN a RAW+JPEG pair alongside an unreadable catalog, WHEN report runs with and without excluding the unreadable catalog, THEN how_decided notes incomplete coverage only while it remains unexcluded (Rules 5, 12)."""
         with open(os.path.join(self.lib, "shoot-a", "IMG_0001.JPG"), "wb") as handle:
             handle.write(b"j" * 10)
         bad = os.path.join(self.cats, "bad.lrcat")
@@ -568,6 +591,7 @@ class WiringTests(CliCase):
                 self.assertEqual(classify.NOT_RECORDED in rows[0]["how_decided"], expected)
 
     def test_base_that_is_a_root_is_refused_before_anything_is_created(self):
+        """GIVEN --base equal to a configured library, backup, or catalog root in any spelling, WHEN catalogs or report runs, THEN it exits 2 naming the root and creates no output (Rule 14)."""
         original_base = self.base
         self.addCleanup(setattr, self, "base", original_base)
         stray = os.path.join(original_base, "stray")
