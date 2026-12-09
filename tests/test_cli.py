@@ -227,11 +227,6 @@ class ConfigTests(CliCase):
         self.assertEqual((code, "config.json" in err), (2, True))
 
 class OrderTests(CliCase):
-    def junction(self, link, target):
-        made = subprocess.run(["cmd", "/c", "mklink", "/J", link, target], capture_output=True, text=True)
-        self.assertEqual(made.returncode, 0, made.stdout + made.stderr)
-        self.addCleanup(os.rmdir, link)  # the link only, never the target
-
     def test_issue25_a_linked_work_stops_stage_undo_and_purge_before_the_database_opens_rule_38(self):
         """GIVEN a work folder that is a directory junction,
         WHEN stage, undo, purge, or catalogs runs,
@@ -294,7 +289,7 @@ class OrderTests(CliCase):
                 else:
                     os.makedirs(os.path.join(work, *linked[:-1]), exist_ok=True)
                 link = os.path.join(work, *linked)
-                self.junction(link, self.cats)
+                synth.make_junction(self, link, self.cats)
                 before, names = original_files(), sorted(os.listdir(self.cats))
                 held = sorted(os.listdir(os.path.join(work, "catalogs"))) if listing_checked else None
                 code, err = self.run_cli("catalogs")
@@ -743,13 +738,17 @@ class OpenModeTests(CliCase):
         db = os.path.join(self.base, "work", "lrclean.sqlite")
         conn = store.connect(db)
         conn.close()
-        cols = [c for c in store.TABLES["image"] if c != "settings"]
-        raw = sqlite3.connect(db)
-        raw.execute(f'CREATE TABLE "image_old" AS SELECT {", ".join(cols)} FROM "image"')
-        raw.execute('DROP TABLE "image"')
-        raw.execute('ALTER TABLE "image_old" RENAME TO "image"')
-        raw.commit()
-        raw.close()
+        synth.downgrade_image_table(db)
+
+    def _record_db_opens(self, *argv, **kwargs):
+        calls = []
+        real_connect, real_open = store.connect, store.open_existing
+        with mock.patch.object(cli_common.store, "connect",
+                               side_effect=lambda p: calls.append(("connect", None)) or real_connect(p)), \
+             mock.patch.object(cli_common.store, "open_existing",
+                               side_effect=lambda p, *, read_only: calls.append(("open_existing", read_only)) or real_open(p, read_only=read_only)):
+            code, err = self.run_cli(*argv, **kwargs)
+        return code, err, calls
 
     def test_command_open_mode_map_routes_every_command_correctly(self):
         """GIVEN every command in the CLI open-mode map,
@@ -783,13 +782,7 @@ class OpenModeTests(CliCase):
                 argvs = self.command_argv()
                 self.make_older_db()
                 before = self.db_bytes()
-                calls = []
-                real_connect, real_open = store.connect, store.open_existing
-                with mock.patch.object(cli_common.store, "connect",
-                                       side_effect=lambda p: calls.append(("connect", None)) or real_connect(p)), \
-                     mock.patch.object(cli_common.store, "open_existing",
-                                       side_effect=lambda p, *, read_only: calls.append(("open_existing", read_only)) or real_open(p, read_only=read_only)):
-                    code, err = self.run_cli(*argvs[cmd], volume_of=volumes)
+                code, err, calls = self._record_db_opens(*argvs[cmd], volume_of=volumes)
                 if mode == "create":
                     self.assertEqual((code, err), (0, ""))
                     self.assertEqual(calls, [("connect", None)])
@@ -809,13 +802,7 @@ class OpenModeTests(CliCase):
                 argvs = self.command_argv()
                 self.assertEqual(self.run_cli("catalogs")[0], 0)
                 self.assertEqual(self.run_cli("inventory")[0], 0)
-                calls = []
-                real_connect, real_open = store.connect, store.open_existing
-                with mock.patch.object(cli_common.store, "connect",
-                                       side_effect=lambda p: calls.append(("connect", None)) or real_connect(p)), \
-                     mock.patch.object(cli_common.store, "open_existing",
-                                       side_effect=lambda p, *, read_only: calls.append(("open_existing", read_only)) or real_open(p, read_only=read_only)):
-                    self.run_cli(*argvs[cmd], volume_of=volumes)
+                _code, _err, calls = self._record_db_opens(*argvs[cmd], volume_of=volumes)
                 expected = {
                     "create": [("connect", None)],
                     "write": [("open_existing", False)],
@@ -826,55 +813,88 @@ class OpenModeTests(CliCase):
 
 
 class RootLinkTests(CliCase):
-    def make_junction(self, link, target):
-        os.makedirs(os.path.dirname(link), exist_ok=True)
-        made = subprocess.run(["cmd", "/c", "mklink", "/J", link, target], capture_output=True, text=True)
-        self.assertEqual(made.returncode, 0, made.stdout + made.stderr)
-        self.addCleanup(lambda p=link: os.rmdir(p) if os.path.exists(p) else None)
+    def _linked_config(self, key, value, *extra_arch):
+        arch2 = os.path.join(self.top, "arch2")
+        os.makedirs(arch2, exist_ok=True)
+        cfg = {**self.config}
+        if extra_arch:
+            for path in extra_arch:
+                os.makedirs(path, exist_ok=True)
+            cfg["archive_roots"] = [arch2, *extra_arch]
+        if key == "photo_root":
+            cfg[key] = value
+        elif key == "archive_roots":
+            cfg[key] = [value, arch2]
+        else:
+            cfg[key] = [value]
+        return cfg
+
+    def _assert_plain_junction(self, key, argv, get_target):
+        self.setUp()
+        arch_real = os.path.join(self.top, "arch-real")
+        os.makedirs(arch_real, exist_ok=True)
+        target = get_target() if get_target else arch_real
+        link = os.path.join(self.top, f"link-{key}")
+        synth.make_junction(self, link, target)
+        self.write_config(self._linked_config(key, link, arch_real))
+        code, err = self.run_cli(*argv, volume_of=lambda path: path)
+        self.assertEqual(code, 2, err)
+        for expected in (key, link, target):
+            self.assertIn(expected, err)
+        self.assertFalse(os.path.exists(os.path.join(self.base, "work", "lrclean.sqlite")))
+        self.assertFalse(os.path.exists(self.out_dir()))
 
     def test_a_plain_junction_is_refused_for_every_configured_root_key(self):
         """GIVEN a directory junction configured for any of the five root keys,
         WHEN a command that reads that key runs,
         THEN it exits 2 naming the key, link, and target without opening the database or writing out/."""
-        arch_real = os.path.join(self.top, "arch-real")
-        arch2 = os.path.join(self.top, "arch2")
-        os.makedirs(arch_real)
-        os.makedirs(arch2)
         cases = (
-            ("library_roots", ("catalogs",), self.lib),
-            ("backup_roots", ("inventory",), self.backup),
-            ("catalog_roots", ("catalogs",), self.cats),
-            ("photo_root", ("report",), self.lib),
-            ("archive_roots", ("backup-plan",), arch_real),
+            ("library_roots", ("catalogs",), lambda: self.lib),
+            ("backup_roots", ("inventory",), lambda: self.backup),
+            ("catalog_roots", ("catalogs",), lambda: self.cats),
+            ("photo_root", ("report",), lambda: self.lib),
+            ("archive_roots", ("backup-plan",), None),
         )
-        for key, argv, target in cases:
+        for key, argv, get_target in cases:
             with self.subTest(key=key):
-                self.setUp()
-                os.makedirs(arch_real, exist_ok=True)
-                os.makedirs(arch2, exist_ok=True)
-                link = os.path.join(self.top, f"link-{key}")
-                self.make_junction(link, target)
-                cfg = {**self.config, "archive_roots": [arch_real, arch2]}
-                if key == "photo_root":
-                    cfg[key] = link
-                elif key == "archive_roots":
-                    cfg[key] = [link, arch2]
-                else:
-                    cfg[key] = [link]
-                self.write_config(cfg)
-
-                def volumes(path):
-                    return path
-
-                code, err = self.run_cli(*argv, volume_of=volumes)
-                self.assertEqual(code, 2, err)
-                for expected in (key, link, target):
-                    self.assertIn(expected, err)
-                self.assertFalse(os.path.exists(os.path.join(self.base, "work", "lrclean.sqlite")))
-                self.assertFalse(os.path.exists(self.out_dir()))
+                self._assert_plain_junction(key, argv, get_target)
         # Positive control: plain folders succeed
         self.setUp()
         self.assertEqual(self.run_cli("catalogs"), (0, ""))
+
+    def _assert_linked_spelling(self, key, argv, kind):
+        self.setUp()
+        target = os.path.join(self.top, f"target-{key}-{kind}")
+        link = os.path.join(self.top, f"link-{key}-{kind}")
+        os.makedirs(target)
+        synth.make_junction(self, link, target)
+        if kind == "dangling":
+            os.rmdir(target)
+        configured = link + os.sep if kind == "trailing_sep" else link
+        self.write_config(self._linked_config(key, configured, os.path.join(self.top, "arch3")))
+
+        patch_ctx = contextlib.nullcontext()
+        if kind == "volume_target":
+            vol_target = r"\\?\Volume{12345678-0000-0000-0000-000000000001}\\"
+            patch_ctx = mock.patch("lrclean.mover_gate.os.readlink", return_value=vol_target)
+        elif kind == "unreadable":
+            patch_ctx = mock.patch("lrclean.mover_gate.os.readlink", side_effect=OSError("denied"))
+        with patch_ctx:
+            code, err = self.run_cli(*argv, volume_of=lambda path: path)
+        self.assertEqual(code, 2, err)
+        self.assertIn(key, err)
+        self.assertIn(configured, err)
+        expected = {
+            "dangling": (target,),
+            "volume_target": ("Volume{", "give the drive a letter and configure that"),
+            "unreadable": ("points somewhere that cannot be read",),
+            "trailing_sep": (target,),
+        }[kind]
+        for text in expected:
+            self.assertIn(text, err)
+        if kind == "dangling":
+            self.assertNotIn("not connected", err)
+        self.assertFalse(os.path.exists(os.path.join(self.base, "work", "lrclean.sqlite")))
 
     def test_linked_root_spellings_are_refused_for_required_key_and_archive_roots(self):
         """GIVEN dangling junction, volume-GUID target, unreadable target, and trailing-separator spellings,
@@ -883,47 +903,7 @@ class RootLinkTests(CliCase):
         for key, argv in (("catalog_roots", ("catalogs",)), ("archive_roots", ("backup-plan",))):
             for kind in ("dangling", "volume_target", "unreadable", "trailing_sep"):
                 with self.subTest(key=key, kind=kind):
-                    self.setUp()
-                    arch2 = os.path.join(self.top, "arch2")
-                    os.makedirs(arch2, exist_ok=True)
-                    target = os.path.join(self.top, f"target-{key}-{kind}")
-                    link = os.path.join(self.top, f"link-{key}-{kind}")
-                    os.makedirs(target)
-                    self.make_junction(link, target)
-                    if kind == "dangling":
-                        os.rmdir(target)
-                    configured = link + os.sep if kind == "trailing_sep" else link
-                    cfg = {**self.config, "archive_roots": [arch2, os.path.join(self.top, "arch3")]}
-                    os.makedirs(cfg["archive_roots"][1], exist_ok=True)
-                    cfg[key] = [configured] if key == "catalog_roots" else [configured, arch2]
-                    self.write_config(cfg)
-
-                    def volumes(path):
-                        return path
-
-                    extra = {"volume_of": volumes}
-                    patch_ctx = contextlib.nullcontext()
-                    if kind == "volume_target":
-                        vol_target = r"\\?\Volume{12345678-0000-0000-0000-000000000001}\\"
-                        patch_ctx = mock.patch("lrclean.mover_gate.os.readlink", return_value=vol_target)
-                    elif kind == "unreadable":
-                        patch_ctx = mock.patch("lrclean.mover_gate.os.readlink", side_effect=OSError("denied"))
-                    with patch_ctx:
-                        code, err = self.run_cli(*argv, **extra)
-                    self.assertEqual(code, 2, err)
-                    self.assertIn(key, err)
-                    self.assertIn(configured, err)
-                    if kind == "dangling":
-                        self.assertIn(target, err)
-                        self.assertNotIn("not connected", err)
-                    elif kind == "volume_target":
-                        self.assertIn("Volume{", err)
-                        self.assertIn("give the drive a letter and configure that", err)
-                    elif kind == "unreadable":
-                        self.assertIn("points somewhere that cannot be read", err)
-                    else:
-                        self.assertIn(target, err)
-                    self.assertFalse(os.path.exists(os.path.join(self.base, "work", "lrclean.sqlite")))
+                    self._assert_linked_spelling(key, argv, kind)
 
     def test_symlink_configured_root_is_refused_for_required_key_and_archive_roots(self):
         """GIVEN a directory symbolic link configured as catalog_roots or archive_roots,
@@ -934,22 +914,15 @@ class RootLinkTests(CliCase):
                 self.setUp()
                 target = os.path.join(self.top, f"sym-target-{key}")
                 link = os.path.join(self.top, f"sym-link-{key}")
-                arch2 = os.path.join(self.top, "arch2")
                 os.makedirs(target)
-                os.makedirs(arch2)
                 try:
                     os.symlink(target, link, target_is_directory=True)
                 except OSError as exc:
                     self.skipTest(f"creating a symbolic link is not permitted here: {exc}")
                 self.addCleanup(lambda p=link: os.rmdir(p) if os.path.exists(p) else None)
-                cfg = {**self.config, "archive_roots": [link, arch2]} if key == "archive_roots" else {
-                    **self.config, key: [link]}
-                self.write_config(cfg)
+                self.write_config(self._linked_config(key, link))
 
-                def volumes(path):
-                    return path
-
-                code, err = self.run_cli(*argv, volume_of=volumes)
+                code, err = self.run_cli(*argv, volume_of=lambda path: path)
                 self.assertEqual(code, 2, err)
                 for expected in (key, link, target):
                     self.assertIn(expected, err)
@@ -964,7 +937,7 @@ class RootLinkTests(CliCase):
         arch2 = os.path.join(self.top, "arch2")
         os.makedirs(arch_real)
         os.makedirs(arch2)
-        self.make_junction(arch_link, arch_real)
+        synth.make_junction(self, arch_link, arch_real)
         self.write_config({**self.config, "archive_roots": [arch_link, arch2]})
         for argv in (("catalogs",), ("inventory",), ("hash",), ("report",), ("verify", self.lib)):
             with self.subTest(cmd=argv[0]):
