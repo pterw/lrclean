@@ -166,6 +166,25 @@ def _summary_text(ctx, listing) -> str | None:
         return None
 
 
+def _unexplained_stale(cfg: dict, ctx, conn, active_stale: list[str], coverage) -> list[str]:
+    """Return active stale catalogs not already explained by delegated coverage causes."""
+    if not active_stale:
+        return []
+    catalog_roots = cfg.get("catalog_roots") or []
+    gone, non_dir = classify.absent_catalog_roots(catalog_roots, stat=ctx.seams.stat)
+    causes = classify.stale_causes(
+        conn, active_stale, catalog_roots=catalog_roots,
+        gone_roots=gone, non_dir_roots=non_dir,
+    )
+    cov_kinds = frozenset(coverage.kinds)
+    return [
+        s for s in active_stale
+        if coverage.complete
+        or causes[paths.norm(s)] not in classify.DELEGATED_STALE_KINDS
+        or causes[paths.norm(s)] not in cov_kinds
+    ]
+
+
 def _freshness(cfg: dict, ctx, conn, cats, stale, list_sha256, listing, excluded, coverage) -> str:
     """Verify list summary freshness, SHA-256 match, catalog roles, and staleness (rule 34); return refusal text or ''."""
     text = _summary_text(ctx, listing)
@@ -176,18 +195,7 @@ def _freshness(cfg: dict, ctx, conn, cats, stale, list_sha256, listing, excluded
     changed = next((c["source_path"] for c in cats
                     if c["role"] != catalogs.role_of(c["source_path"], live, old)), "")
     active_stale = [s for s in stale if paths.norm(s) not in excluded]
-    gone, non_dir = classify.absent_catalog_roots(cfg.get("catalog_roots") or [], stat=ctx.seams.stat)
-    causes = classify.stale_causes(
-        conn, active_stale, catalog_roots=cfg.get("catalog_roots") or [],
-        gone_roots=gone, non_dir_roots=non_dir,
-    )
-    cov_kinds = frozenset(coverage.kinds)
-    stale_fresh = [
-        s for s in active_stale
-        if coverage.complete
-        or causes[paths.norm(s)] not in classify.DELEGATED_STALE_KINDS
-        or causes[paths.norm(s)] not in cov_kinds
-    ]
+    stale_fresh = _unexplained_stale(cfg, ctx, conn, active_stale, coverage)
     problems = [
         ("there is no catalogs scan", not latest),
         (f"out/{listing.summary} is missing or unreadable", named is None),

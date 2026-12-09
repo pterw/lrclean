@@ -178,8 +178,8 @@ def _refusals_phase2(run: cli_common._Run, op: str, ctx, list_sha256: str | None
     cli_common._refuse(mover_gate.first_refusal(op, facts, None))
 
 
-def _stage(run: cli_common._Run) -> int:
-    """Execute or dry-run the stage subcommand for an approved removal list and return an exit code."""
+def _prepare_stage_selection(run: cli_common._Run) -> tuple[mover_list.ListKind, str, list[str], frozenset[str], list]:
+    """Read, approve, and select rows from the removal list; return `(listing, computed, roots, shared, chosen)`."""
     args = run.args
     listing = mover_list.check_list_path(args.list, run.base)
     data = _read_bytes(run, args.list)
@@ -193,6 +193,13 @@ def _stage(run: cli_common._Run) -> int:
     except mover_list.ListError as exc:
         raise mover_list.ListError(f"{exc}; a row is named by its source as written in the list (the full path)") \
             from exc
+    return listing, computed, roots, shared, chosen
+
+
+def _stage(run: cli_common._Run) -> int:
+    """Execute or dry-run the stage subcommand for an approved removal list and return an exit code."""
+    args = run.args
+    listing, computed, roots, shared, chosen = _prepare_stage_selection(run)
     batch = mover_files.batch_name(run.now())
     ctx = _mover_ctx(run, batch)
     _refusals_phase1(run, "stage", [row.source for row in chosen], None)

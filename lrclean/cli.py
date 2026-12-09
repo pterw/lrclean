@@ -187,6 +187,33 @@ def _dispatch(run: cli_common._Run) -> int:
     return _COMMANDS[cmd](run)
 
 
+_HANDLED_ERRORS = (
+    sqlite3.DatabaseError,
+    OSError,
+    cli_common.ConfigError,
+    mover_gate.Refusal,
+    catalogs.LightroomRunning,
+    cli_common.StepMissing,
+)
+
+
+def _exit_for_error(exc: Exception, command: str, db_path: str) -> tuple[int, str]:
+    """Map a handled CLI exception to its `(exit_code, stderr_message)` pair."""
+    if isinstance(exc, sqlite3.DatabaseError):
+        return cli_common.HELD, f"{command} stopped on a database error at {db_path} ({exc})"
+    if isinstance(exc, OSError):  # a file of the tool folder that cannot be written (the movers say more)
+        return cli_common.HELD, f"{command} stopped on an error ({exc})"
+    if isinstance(exc, cli_common.ConfigError):
+        return cli_common.CONFIG_ERROR, f"configuration error: {exc}"
+    if isinstance(exc, mover_gate.Refusal):
+        return exc.code, exc.message
+    if isinstance(exc, catalogs.LightroomRunning):
+        return cli_common.LIGHTROOM_RUNNING, str(exc)
+    if isinstance(exc, cli_common.StepMissing):
+        return cli_common.STEP_MISSING, str(exc)
+    raise exc
+
+
 def main(argv: list[str] | None = None, *, processes=catalogs.running_processes,
          now=store.utc_now, stat=os.stat, attrs_of=None, exists=os.path.exists,
          volume_of=paths.volume, free_bytes=backup_plan.free_space, clock=time.monotonic,
@@ -215,15 +242,5 @@ def main(argv: list[str] | None = None, *, processes=catalogs.running_processes,
         if args.command == "backup-plan":
             cli_backup._require_connected(run)
         return _dispatch(run)
-    except sqlite3.DatabaseError as exc:
-        return cli_common._fail(cli_common.HELD, f"{args.command} stopped on a database error at {db_path} ({exc})")
-    except OSError as exc:  # a file of the tool folder that cannot be written (the movers say more)
-        return cli_common._fail(cli_common.HELD, f"{args.command} stopped on an error ({exc})")
-    except cli_common.ConfigError as exc:
-        return cli_common._fail(cli_common.CONFIG_ERROR, f"configuration error: {exc}")
-    except mover_gate.Refusal as exc:
-        return cli_common._fail(exc.code, exc.message)
-    except catalogs.LightroomRunning as exc:
-        return cli_common._fail(cli_common.LIGHTROOM_RUNNING, str(exc))
-    except cli_common.StepMissing as exc:
-        return cli_common._fail(cli_common.STEP_MISSING, str(exc))
+    except _HANDLED_ERRORS as exc:
+        return cli_common._fail(*_exit_for_error(exc, args.command, db_path))
