@@ -673,9 +673,7 @@ class BackupVerifyTests(BackupCase):
         target = os.path.join(self.top, "arch1-real")
         link = os.path.join(self.top, "arch1-link")
         os.makedirs(target)
-        made = subprocess.run(["cmd", "/c", "mklink", "/J", link, target], capture_output=True, text=True)
-        self.assertEqual(made.returncode, 0, made.stdout + made.stderr)
-        self.addCleanup(os.rmdir, link)
+        synth.make_junction(self, link, target)
         self.write_config({**self.config, "archive_roots": [link, self.arch2]})
         for argv in (("backup-plan",), ("backup-run", self.manifest), ("backup-verify", self.manifest)):
             with self.subTest(command=argv[0]):
