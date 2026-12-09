@@ -19,19 +19,20 @@ def _catalogs(run: cli_common._Run) -> int:
     names = run.processes()
     if any(name.startswith("lightroom") for name in names):
         raise catalogs.LightroomRunning("Lightroom is running: refusing to copy a catalog")
-    ids = catalogs.scan_catalogs(
-        run.conn, catalog_roots=run.cfg["catalog_roots"], own_dir=run.base,
-        exclude=cli_common._exclude(run), work_dir=os.path.join(run.base, "work"),
-        live_catalog=run.cfg["live_catalog"], old_states=run.cfg["old_states"],
-        processes=run.processes, now=run.now)
-    latest = scan_state.latest_catalogs(run.conn)
-    bad = sum(1 for c in latest if c["status"] in ("unreadable", "partial"))
-    print(f"catalogs stored: {len(ids)} ({bad} unreadable or partial)")
-    this_run = set(ids)  # a catalog stored unreadable by an earlier run is not printed again
-    for row in latest:
-        if row["id"] in this_run and row["status"] == "unreadable":
-            print(f"unreadable: {row['source_path']}: {row['reason']}")
-    return cli_common.OK
+    with cli_common.database(run, "create") as run:
+        ids = catalogs.scan_catalogs(
+            run.conn, catalog_roots=run.cfg["catalog_roots"], own_dir=run.base,
+            exclude=cli_common._exclude(run), work_dir=os.path.join(run.base, "work"),
+            live_catalog=run.cfg["live_catalog"], old_states=run.cfg["old_states"],
+            processes=run.processes, now=run.now)
+        latest = scan_state.latest_catalogs(run.conn)
+        bad = sum(1 for c in latest if c["status"] in ("unreadable", "partial"))
+        print(f"catalogs stored: {len(ids)} ({bad} unreadable or partial)")
+        this_run = set(ids)  # a catalog stored unreadable by an earlier run is not printed again
+        for row in latest:
+            if row["id"] in this_run and row["status"] == "unreadable":
+                print(f"unreadable: {row['source_path']}: {row['reason']}")
+        return cli_common.OK
 
 
 def _inventory(run: cli_common._Run) -> int:
@@ -143,9 +144,8 @@ class _Prologue(NamedTuple):
     summary: reject_out.SummaryInput
 
 
-def _prologue(run: cli_common._Run) -> _Prologue:
-    """What `rejects` and `copies` read before they decide: the latest `catalogs` scans once (both summaries
-    name that read), the views, the freshness checks, the coverage and the archive evidence."""
+def _prologue_config(run: cli_common._Run) -> list[str]:
+    """Validate archive_roots and excluded live_catalog before opening the work database."""
     cfg = run.cfg
     roots = cli_common._require_archive_roots(run)
     if len(roots) < 2:
@@ -153,6 +153,14 @@ def _prologue(run: cli_common._Run) -> _Prologue:
     live = cfg["live_catalog"]
     if live is not None and paths.norm(live) in {paths.norm(p) for p in cfg["excluded_catalogs"]}:
         raise cli_common.ConfigError("excluded_catalogs", "the live catalog is excluded and could keep nothing")
+    return roots
+
+
+def _prologue(run: cli_common._Run, roots: list[str]) -> _Prologue:
+    """What `rejects` and `copies` read before they decide: the latest `catalogs` scans once (both summaries
+    name that read), the views, the freshness checks, the coverage and the archive evidence."""
+    cfg = run.cfg
+    live = cfg["live_catalog"]
     scans = scan_state.catalog_scans(run.conn)
     views = rejects.latest_views(run.conn, excluded_catalogs=cfg["excluded_catalogs"])
     bad = catalogs.unmatched_entry(live, cfg["old_states"], [v.source for v in views])
@@ -190,17 +198,19 @@ def _prologue(run: cli_common._Run) -> _Prologue:
 
 def _rejects_run(run: cli_common._Run) -> int:
     """Execute the `rejects` subcommand, write reject outputs to `out/`, and return `OK`."""
-    pro = _prologue(run)
-    files_sidecars = {r["path_norm"]: r["path_orig"]
-                      for r in classify.inventoried_files(run.conn, run.cfg["library_roots"])
-                      if r["ext"] in paths.SIDECAR_EXTS}
-    found = rejects.decide(pro.views, pro.evidence, coverage_complete=pro.cov.complete, stat=run.stat,
-                           attrs_of=run.attrs_of,
-                           hashes=reject_twin.load_hashes(run.conn, run.cfg["library_roots"]),
-                           files_sidecars=files_sidecars)
-    reject_out.write_outputs(pro.out_dir, found, roots=len(pro.roots), summary=pro.summary)
-    print(f"reject check written to {pro.out_dir}: {len(found)} rejects")
-    return cli_common.OK
+    roots = _prologue_config(run)
+    with cli_common.database(run, "read") as run:
+        pro = _prologue(run, roots)
+        files_sidecars = {r["path_norm"]: r["path_orig"]
+                          for r in classify.inventoried_files(run.conn, run.cfg["library_roots"])
+                          if r["ext"] in paths.SIDECAR_EXTS}
+        found = rejects.decide(pro.views, pro.evidence, coverage_complete=pro.cov.complete, stat=run.stat,
+                               attrs_of=run.attrs_of,
+                               hashes=reject_twin.load_hashes(run.conn, run.cfg["library_roots"]),
+                               files_sidecars=files_sidecars)
+        reject_out.write_outputs(pro.out_dir, found, roots=len(pro.roots), summary=pro.summary)
+        print(f"reject check written to {pro.out_dir}: {len(found)} rejects")
+        return cli_common.OK
 
 
 def _unhashed(conn, files, hashes, photo_root: str) -> int:
@@ -224,28 +234,30 @@ def _unhashed(conn, files, hashes, photo_root: str) -> int:
 
 def _copies_run(run: cli_common._Run) -> int:
     """Execute the `copies` subcommand, write unrecorded-copy outputs to `out/`, and return `OK`."""
-    pro = _prologue(run)
-    cfg = run.cfg
-    try:
-        purged = copies.read_purged(pro.out_dir)
-    except copies.PurgeResultError as exc:
-        raise cli_common.ConfigError("out", str(exc)) from exc
-    files = classify.inventoried_files(run.conn, cfg["library_roots"])
-    hashes = reject_twin.load_hashes(run.conn, cfg["library_roots"])
-    try:
-        built = copies.build(files, pro.views, pro.evidence, hashes, purged,
-                             photo_root=cfg["photo_root"], coverage=pro.cov, stat=run.stat, attrs_of=run.attrs_of)
-    except copies.Incomplete as exc:
-        raise cli_common.StepMissing(str(exc)) from exc
-    unhashed = _unhashed(run.conn, files, hashes, cfg["photo_root"])
-    list_path = copy_out.write_outputs(pro.out_dir, built, roots=len(pro.roots), summary=pro.summary,
-                                       unhashed=unhashed)[0]
-    print(f"copies written to {pro.out_dir}: {len(built.rows)} rows")
-    with open(list_path, "rb") as handle:
-        print(f"SHA-256 of the list: {mover_list.list_sha256(handle.read())}")
-    if unhashed:
-        print(copy_out.unhashed_line(unhashed))
-    return cli_common.OK
+    roots = _prologue_config(run)
+    with cli_common.database(run, "read") as run:
+        pro = _prologue(run, roots)
+        cfg = run.cfg
+        try:
+            purged = copies.read_purged(pro.out_dir)
+        except copies.PurgeResultError as exc:
+            raise cli_common.ConfigError("out", str(exc)) from exc
+        files = classify.inventoried_files(run.conn, cfg["library_roots"])
+        hashes = reject_twin.load_hashes(run.conn, cfg["library_roots"])
+        try:
+            built = copies.build(files, pro.views, pro.evidence, hashes, purged,
+                                 photo_root=cfg["photo_root"], coverage=pro.cov, stat=run.stat, attrs_of=run.attrs_of)
+        except copies.Incomplete as exc:
+            raise cli_common.StepMissing(str(exc)) from exc
+        unhashed = _unhashed(run.conn, files, hashes, cfg["photo_root"])
+        list_path = copy_out.write_outputs(pro.out_dir, built, roots=len(pro.roots), summary=pro.summary,
+                                           unhashed=unhashed)[0]
+        print(f"copies written to {pro.out_dir}: {len(built.rows)} rows")
+        with open(list_path, "rb") as handle:
+            print(f"SHA-256 of the list: {mover_list.list_sha256(handle.read())}")
+        if unhashed:
+            print(copy_out.unhashed_line(unhashed))
+        return cli_common.OK
 
 
 def _with_old_note(command, summary: str):

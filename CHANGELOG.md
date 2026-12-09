@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: a command that reads the work database no longer creates, migrates or checkpoints it; a missing or older database is refused with exit 4 before anything is written, and `catalogs` refuses a linked tool folder or a running Lightroom before it creates the database (#57).
+
 ## 0.1.4 - 2026-12-07
 
 Internal boundaries. No command, output, exit code or file move changes: the commands, their tests and the report

@@ -100,7 +100,7 @@ for that long ends the run with exit 5.
 | 0 | Done (or nothing to do) |
 | 2 | Configuration, list, journal or approval refused; nothing was changed |
 | 3 | Lightroom is running, the list of processes cannot be read, or a lock file lies beside a catalog that is read |
-| 4 | Evidence is stale or incomplete: the message says what to run again (`catalogs`, `inventory`, `rejects`, `copies`) |
+| 4 | Evidence is stale or incomplete, or the work database is missing or older: the message says what to run again (`catalogs`, `inventory`, `rejects`, `copies`) |
 | 5 | A drive stalled; `stage` and `purge` print the batch and the journal that says where the run stopped (on stderr), `backup-run` the row it stopped on |
 | 6 | Finished, but at least one row was held or refused (each named with its reason), or a file-system or work database error stopped a command (the message names the file when the system reports one) |
 
@@ -255,6 +255,7 @@ the full text.
   refused (exit 2) because the sidecars are gone. A read-only sidecar stops `purge` at that sidecar, as sidecars go
   first.
 - **Time of check.** A change made in the moment between the last check and a rename or a delete is not seen.
+- **A crash-left `-wal` beside the work database.** A reading command leaves the work database and its `-wal` byte-identical; SQLite rewrites the `-shm` index, or creates it when it is missing.
 - **Windows only.** See [Requirements](#requirements).
 - **Lightroom's catalog format is private.** A future version could change the tables the tool reads. What the
   tool cannot read it reports as unreadable or unknown, and an unknown develop state keeps the photo.

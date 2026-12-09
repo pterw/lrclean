@@ -188,17 +188,31 @@ def _freshness(cfg: dict, ctx, conn, cats, stale, list_sha256, listing, excluded
     return ""
 
 
-def gather(op: str, *, cfg: dict, ctx, conn, processes, stale, coverage, sources, list_sha256,
-           listing=mover_list.REJECTS) -> RunFacts:
-    """Read the facts of rules 33 and 34; `purge` skips the freshness test (rule 34) and gets ''."""
+def gather_phase1(cfg: dict, base: str, stat, processes, sources) -> RunFacts:
+    """Read the phase 1 facts of rule 33 that need no work database: configuration and Lightroom."""
+    return RunFacts(_config_problem(cfg, base, stat, sources), _lightroom(processes), "", "", "")
+
+
+def gather_phase2(op: str, *, cfg: dict, ctx, conn, stale, coverage, list_sha256=None,
+                  listing=mover_list.REJECTS) -> RunFacts:
+    """Read the phase 2 facts of rules 33 and 34 from the work database: lock, freshness, and coverage."""
     cats = _latest_catalogs(conn)
     stat = ctx.seams.stat
     excluded = {paths.norm(p) for p in cfg.get("excluded_catalogs") or []}
     fresh = "" if op == "purge" else _freshness(cfg, ctx, conn, cats, stale, list_sha256, listing, excluded, coverage)
     limits = "; ".join(coverage.limiting) or "unknown"
     return RunFacts(
-        _config_problem(cfg, ctx.base, stat, sources), _lightroom(processes), _lock(cats, stat, excluded), fresh,
+        "", "", _lock(cats, stat, excluded), fresh,
         "" if coverage.complete else f"catalog coverage is incomplete ({limits}): {classify.cure(coverage)}")
+
+
+def gather(op: str, *, cfg: dict, ctx, conn, processes, stale, coverage, sources, list_sha256,
+           listing=mover_list.REJECTS) -> RunFacts:
+    """Read the facts of rules 33 and 34; `purge` skips the freshness test (rule 34) and gets ''."""
+    phase1 = gather_phase1(cfg, ctx.base, ctx.seams.stat, processes, sources)
+    phase2 = gather_phase2(op, cfg=cfg, ctx=ctx, conn=conn, stale=stale, coverage=coverage,
+                           list_sha256=list_sha256, listing=listing)
+    return RunFacts(phase1.config, phase1.lightroom, phase2.lock, phase2.freshness, phase2.coverage)
 
 
 def _refusal(code: int, message: str) -> Refusal | None:

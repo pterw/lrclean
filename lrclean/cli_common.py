@@ -1,10 +1,12 @@
 """Shared context, exit codes, errors, and cross-group helpers for CLI commands."""
 
 import argparse
+import contextlib
+import os
 import sys
 from typing import Any, NamedTuple
 
-from lrclean import backup_plan, classify, inventory
+from lrclean import backup_plan, classify, inventory, store
 
 OK, CONFIG_ERROR, LIGHTROOM_RUNNING, STEP_MISSING, STALLED, HELD = 0, 2, 3, 4, 5, 6
 
@@ -86,6 +88,31 @@ def _require_archive_roots(run: _Run) -> list[str]:
     except ValueError as exc:
         raise ConfigError("archive_roots", str(exc)) from exc
     return roots
+
+
+@contextlib.contextmanager
+def database(run: _Run, mode: str):
+    """Open the work database for `mode` (`create`, `write`, or `read`), yield `_Run` with `conn`,
+    and close it on exit; convert `store.NotReady` into `StepMissing`."""
+    db_path = os.path.join(run.base, "work", "lrclean.sqlite")
+    try:
+        if mode == "create":
+            conn = store.connect(db_path)
+        elif mode in ("write", "read"):
+            conn = store.open_existing(db_path, read_only=(mode == "read"))
+        else:
+            raise ValueError(f"unknown database open mode: {mode}")
+    except store.NotReady as exc:
+        if exc.reason == "missing":
+            raise StepMissing(f"run catalogs first: there is no work database at {db_path}") from exc
+        raise StepMissing(
+            f"the work database at {db_path} was made by an older lrclean: run catalogs to update it, "
+            "then run the steps after it again (inventory, hash, and the command you ran)"
+        ) from exc
+    try:
+        yield run._replace(conn=conn)
+    finally:
+        conn.close()
 
 
 def _refuse(refusal) -> None:

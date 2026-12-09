@@ -147,9 +147,8 @@ Each rule gets one test that names it.
    exists and cannot be listed, since its folders cannot then be checked; a file in its place is not that
    case, and each catalog is then `unreadable`. A snapshot whose folder, with links resolved,
    is or lies inside the catalog's own folder is refused as `unreadable` (rule 7). Before either refusal nothing
-   is removed, created or copied by the `catalogs` command; the work database, which `main` opens before
-   `catalogs` runs (`stage` and `purge` refuse a link before they open it, rule 38), is opened (and created, if new) where `work/` leads, so with `work/` itself a link it is opened inside that
-   folder. A catalog whose `.lrcat`, `-wal` or `-shm` file is an online-only placeholder, or has
+   is removed, created or copied by the `catalogs` command, and the work database is not opened or created until
+   both the link test and the Lightroom check pass. A catalog whose `.lrcat`, `-wal` or `-shm` file is an online-only placeholder, or has
    attributes that cannot be read, is not copied: it is stored as `unreadable` (rule 7). A `-wal`, `-shm` or
    `.lock` name over 255 units cannot exist beside its catalog and is read as absent; its stat failing in any
    other case is handled as before. Known limit: on Windows, a snapshot copy of a catalog whose file name is 248
@@ -445,9 +444,10 @@ photos). `developed` is `1` when either column equals 1; empty when the table, b
 missing, when a value is not usable, or when every present column is NULL; `0` otherwise. Both are INTEGER columns.
 `settings` (TEXT, for R22 and rule 26a) is the lowercase hex SHA-256 of the image's
 `Adobe_imageDevelopSettings.text`, encoded as UTF-8; it is empty when the table, the column or the image's row is
-missing, or the text is NULL or empty. An `image` table made before `settings` existed gains the column when the
-work database is opened (`store.connect` adds a missing column of a frozen table); its old rows hold an empty
-`settings`, which lets nothing go under rule 26a. No other table changes.
+missing, or the text is NULL or empty. An `image` table made before `settings` existed gains the column when
+`catalogs` opens the work database (`store.connect` adds a missing column of a frozen table); its old rows hold an
+empty `settings`, which lets nothing go under rule 26a. Commands that only read the database or update scan/hash
+rows refuse such an older database with exit 4 until `catalogs` runs. No other table changes.
 
 The catalogs named in `old_states` are the copies of the live catalog: its older states and any backup copy of it.
 They neither reject nor keep (R13, R17), except that their develop work and picks keep a photo (R18). Naming a
@@ -590,8 +590,9 @@ role. No configuration key is added.
     the `unreadable` and `partial` ones, and every catalog root whose latest scan is not complete. Catalogs the
     tool never read (R11) are not known to it, and the summary says so. `rejects` exits 0 when it wrote its files,
     also when there is no reject; 2 when the configuration or an input file is refused; 4 by rule 25.
-31. **Read-only.** `rejects` writes only under `out/`, apart from the column a work database made before
-    `settings` gains when it is opened (`store.connect`, see the `image` paragraph). It reads the work database
+31. **Read-only.** `rejects` writes only under `out/`: it opens the work database read-only and never creates,
+    migrates or checkpoints it (known limit: when a crash left a `-wal`, SQLite rewrites the `-shm` index, or creates
+    it when it is missing; the database and its `-wal` stay byte-identical). It reads the work database
     (the `catalog`, `record` and `image` tables and the latest `catalogs` scans), the configuration, the
     manifests, the verified lists, the `stat` of files and of each catalog source with its `-wal` and `.lock`, and
     the listing of the catalog roots that rule 5 asks for. It reads `file` rows for the sidecar names of rule 29
@@ -638,8 +639,8 @@ role. No configuration key is added.
     the second goes on the list, and the first stays `kept_for_work`. Several twins, where the first by `path_norm`
     fails condition 2 and a later one passes (the later one is named). The twin stays off the list when it is an
     existing sidecar of another reject that rule 26a lets go. A sidecar's own develop work still holds the row.
-    `store.connect` on a database whose `image` table lacks `settings` adds it and keeps its rows, and such an old
-    row lets nothing go.
+    `store.connect` (called by `catalogs`) on a database whose `image` table lacks `settings` adds it and keeps its
+    rows, and such an old row lets nothing go.
 - The removal list decides which files may leave the disk, so `rejects` ships a planted-defect gate
   (`tests/mutants/rejects.json`): the every-image test of rule 24, the keep test, the develop and pick test, the
   per-root archive test, the verified-list age test, the size and the time tests separately, the sidecar test, the
@@ -732,17 +733,21 @@ to 27, 29 and 30) are not repeated here; B2 checks their result again but does n
     SHA-256 is not the approved one (2, rule 32, before any other read; the message prints the SHA-256 computed, so
     the owner can compare it); `archive_roots` names fewer than two roots, a root is not a connected folder,
     `photo_root` is missing, `live_catalog` is named in `excluded_catalogs`, or a source lies outside `photo_root`
-    or inside an archive root, a backup root or the tool's folder (2); a Lightroom process is running, or a `.lock`
+    or inside an archive root, a backup root or the tool's folder (2); a Lightroom process is running (3); the work
+    database is missing or made by an older lrclean (4, checked here because the lock, freshness and coverage checks
+    read the catalogs the database records); a `.lock`
     file lies beside any catalog source of the latest `catalogs` scans that is not in `excluded_catalogs` (an
     excluded catalog is never read and protects nothing, R9) (3, the code of the phase A refusal; the message names
     the process or every such lock, and a stale lock is cleared by the owner in Lightroom, never by the tool); the
     evidence is not fresh or coverage is incomplete (4, rule 34; a new `.lock` is exit 3, never 4). `purge` makes
-    only the refusals that concern it, in this order: the archive roots (2), the approved SHA-256 of its purge set
-    (2), Lightroom (3) and incomplete coverage (4, read from the latest `catalogs` scan as `stage` reads it); it
+    only the refusals that concern it, in this order: the archive roots (2), the configuration problems (2), the
+    approved SHA-256 of its purge set with `--apply` (2), Lightroom (3), the work database missing or older (4), a
+    `.lock` (3) and incomplete coverage (4, read from the latest `catalogs` scan as `stage` reads it); it
     skips the freshness test of rule 34 and nothing else of it, and its sources for the path tests are the original
     paths its journal records. `undo` makes none of the whole-run ones but the link test of rule 38 (rule 40). A
     refusal changes nothing, in `out/` included, and says what to run. The link test of rule 38 comes before every
-    refusal above, and, for `stage` and `purge`, before the work database is opened.
+    refusal above, and, for `stage` and `purge`, every refusal that needs no database (approval, archive roots,
+    configuration, Lightroom) runs before the work database is opened.
 34. **Fresh evidence (rule 25 again).** A run is stale when the removal list was made from scans that are not the
     latest ones. `stage` therefore requires `out/rejects-summary.md` to exist (the reject check removes it before it
     replaces the list, so a run that stopped half way leaves none) and the scans it names (kind, id) to be exactly
@@ -812,7 +817,8 @@ to 27, 29 and 30) are not repeated here; B2 checks their result again but does n
     path is a refusal, not a write. That test reads the spelling of a path, so the folders themselves must be what
     they say: when the tool's folder, `work`, `work/staging`, `work/journal` or `out` exists and is a junction or a
     symbolic link, `stage`, `undo` and `purge` refuse the run, exit 2, before anything is written; `stage` and
-    `purge` do so before the work database is opened (`undo` never opens it; `catalogs` opens it first, rule 6).
+    `purge` do so before the work database is opened (`undo` never opens it; `catalogs` checks for a link and for
+    Lightroom before it opens or creates it, rule 6).
     The six folders (these five and `work/catalogs`, rule 6) are tested for a link before `work/catalogs` is
     listed, so a link is named as a link even when its target cannot be listed; a folder that is no link and
     cannot be listed is refused as in rule 6.
@@ -888,9 +894,10 @@ to 27, 29 and 30) are not repeated here; B2 checks their result again but does n
     `<staged path>\t<sha256>\n` of the files the dry run lists; `--apply` refuses (exit 2) when it differs from
     `--approved-sha256`, so what is deleted is what the owner read. Each command places each journal entry once
     (rule 40); the files listed, the SHA-256 and the deletions all use those same placements.
-42. **A dry run changes nothing.** Without `--apply`, B2 creates no file or folder anywhere and renames and
-    removes nothing; the one write left is the column migration `store.connect` makes when `stage` or `purge`
-    opens the work database (as rule 31). The listing of rule 15 holds for every dry run.
+42. **A dry run changes nothing.** Without `--apply`, B2 creates no file or folder anywhere, opens the work
+    database read-only without creating, migrating or checkpointing it, and renames and removes nothing (known limit:
+    when a crash left a `-wal`, SQLite rewrites the `-shm` index, or creates it when it is missing; the database and
+    its `-wal` stay byte-identical). The listing of rule 15 holds for every dry run.
 43. **A stalled drive ends the run.** The full reads of rule 35 and rule 41 follow rule 22: no progress for
     `stall_seconds` (default 120; `--stall-seconds` takes only a finite number greater than 0) writes the fact to
     the journal and ends the run, exit 5, with the row in hand untouched (it has not yet been renamed or deleted).
