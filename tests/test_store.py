@@ -229,6 +229,24 @@ class StoreTests(unittest.TestCase):
         self.assertLess(gap, 5)
 
 
+class _SpyConn:
+    """Connection proxy that records close calls while forwarding all other operations."""
+
+    def __init__(self, inner, closed):
+        object.__setattr__(self, "_inner", inner)
+        object.__setattr__(self, "_closed", closed)
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+    def __setattr__(self, name, value):
+        setattr(self._inner, name, value)
+
+    def close(self):
+        self._closed.append(True)
+        self._inner.close()
+
+
 class OpenExistingTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -366,22 +384,8 @@ class OpenExistingTests(unittest.TestCase):
         older = self.make_db("close-check.db", drop_column=("image", "settings"))
         closed = []
         real_connect = sqlite3.connect
-
-        class SpyConn:
-            def __init__(self, inner):
-                object.__setattr__(self, "_inner", inner)
-
-            def __getattr__(self, name):
-                return getattr(self._inner, name)
-
-            def __setattr__(self, name, value):
-                setattr(self._inner, name, value)
-
-            def close(self):
-                closed.append(True)
-                self._inner.close()
-
-        with mock.patch("lrclean.store.sqlite3.connect", side_effect=lambda p: SpyConn(real_connect(p))):
+        with mock.patch("lrclean.store.sqlite3.connect",
+                        side_effect=lambda p: _SpyConn(real_connect(p), closed)):
             with self.assertRaises(store.NotReady):
                 store.open_existing(older, read_only=True)
         self.assertEqual(closed, [True])

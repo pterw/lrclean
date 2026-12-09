@@ -1035,9 +1035,7 @@ class ExitCodeTests(RejectsCase):
         target = os.path.join(self.top, "arch0-real")
         link = os.path.join(self.top, "arch0-link")
         os.makedirs(target)
-        made = subprocess.run(["cmd", "/c", "mklink", "/J", link, target], capture_output=True, text=True)
-        self.assertEqual(made.returncode, 0, made.stdout + made.stderr)
-        self.addCleanup(os.rmdir, link)
+        synth.make_junction(self, link, target)
         self.write_config({**self.config, "archive_roots": [link, self.arch[1]]})
         db = os.path.join(self.base, "work", "lrclean.sqlite")
         for cmd in ("rejects", "copies"):

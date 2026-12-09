@@ -34,6 +34,30 @@ def make_tree(root: str, files: dict[str, bytes]) -> None:
             handle.write(data)
 
 
+def make_junction(case, link: str, target: str) -> None:
+    """Create a directory junction at `link` pointing to `target`, removing `link` on cleanup."""
+    parent = os.path.dirname(link)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    made = subprocess.run(["cmd", "/c", "mklink", "/J", link, target], capture_output=True, text=True)
+    case.assertEqual(made.returncode, 0, made.stdout + made.stderr)
+    case.addCleanup(lambda p=link: os.rmdir(p) if os.path.lexists(p) else None)
+
+
+def downgrade_image_table(db_path: str) -> None:
+    """Drop the `settings` column from `image` in `db_path` to create an older-schema DB."""
+    raw = sqlite3.connect(db_path)
+    try:
+        cols = [row[1] for row in raw.execute('PRAGMA table_info("image")') if row[1] != "settings"]
+        quoted = ", ".join(f'"{col}"' for col in cols)
+        raw.execute(f'CREATE TABLE "image_old" AS SELECT {quoted} FROM "image"')
+        raw.execute('DROP TABLE "image"')
+        raw.execute('ALTER TABLE "image_old" RENAME TO "image"')
+        raw.commit()
+    finally:
+        raw.close()
+
+
 _DEVELOP_TABLE = "Adobe_imageDevelopSettings"
 _DEVELOP_KEY_OF = {"hasDevelopAdjustments": "developed", "hasDevelopAdjustmentsEx": "developed_ex", "text": "settings"}
 
