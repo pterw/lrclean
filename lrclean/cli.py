@@ -199,18 +199,17 @@ _HANDLED_ERRORS = (
 
 def _exit_for_error(exc: Exception, command: str, db_path: str) -> tuple[int, str]:
     """Map a handled CLI exception to its `(exit_code, stderr_message)` pair."""
-    if isinstance(exc, sqlite3.DatabaseError):
-        return cli_common.HELD, f"{command} stopped on a database error at {db_path} ({exc})"
-    if isinstance(exc, OSError):  # a file of the tool folder that cannot be written (the movers say more)
-        return cli_common.HELD, f"{command} stopped on an error ({exc})"
-    if isinstance(exc, cli_common.ConfigError):
-        return cli_common.CONFIG_ERROR, f"configuration error: {exc}"
-    if isinstance(exc, mover_gate.Refusal):
-        return exc.code, exc.message
-    if isinstance(exc, catalogs.LightroomRunning):
-        return cli_common.LIGHTROOM_RUNNING, str(exc)
-    if isinstance(exc, cli_common.StepMissing):
-        return cli_common.STEP_MISSING, str(exc)
+    handlers = (
+        (sqlite3.DatabaseError, lambda e: (cli_common.HELD, f"{command} stopped on a database error at {db_path} ({e})")),
+        (OSError, lambda e: (cli_common.HELD, f"{command} stopped on an error ({e})")),
+        (cli_common.ConfigError, lambda e: (cli_common.CONFIG_ERROR, f"configuration error: {e}")),
+        (mover_gate.Refusal, lambda e: (e.code, e.message)),
+        (catalogs.LightroomRunning, lambda e: (cli_common.LIGHTROOM_RUNNING, str(e))),
+        (cli_common.StepMissing, lambda e: (cli_common.STEP_MISSING, str(e))),
+    )
+    for exc_type, build in handlers:
+        if isinstance(exc, exc_type):
+            return build(exc)
     raise exc
 
 
