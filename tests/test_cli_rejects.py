@@ -1028,6 +1028,27 @@ class ExitCodeTests(RejectsCase):
                 self.assertNotIn("Traceback", err)
                 self.assertEqual(self.listings(), before)
 
+    def test_linked_archive_root_refuses_rejects_and_copies_before_opening_database(self):
+        """GIVEN a directory junction in archive_roots with no work database,
+        WHEN rejects or copies runs,
+        THEN both exit 2 naming archive_roots, link, and target without opening the database."""
+        target = os.path.join(self.top, "arch0-real")
+        link = os.path.join(self.top, "arch0-link")
+        os.makedirs(target)
+        made = subprocess.run(["cmd", "/c", "mklink", "/J", link, target], capture_output=True, text=True)
+        self.assertEqual(made.returncode, 0, made.stdout + made.stderr)
+        self.addCleanup(os.rmdir, link)
+        self.write_config({**self.config, "archive_roots": [link, self.arch[1]]})
+        db = os.path.join(self.base, "work", "lrclean.sqlite")
+        for cmd in ("rejects", "copies"):
+            with self.subTest(command=cmd):
+                before = self.snapshot()
+                code, err = self.run_cli(cmd, volume_of=lambda p: self.volumes.get(p, "z:"))
+                self.assertEqual((code, self.snapshot()), (2, before), err)
+                for expected in ("archive_roots", link, target):
+                    self.assertIn(expected, err)
+                self.assertFalse(os.path.exists(db))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -78,7 +78,10 @@ Real paths are private, so they live in an untracked JSON file, `work/config.jso
   configuration every time a verdict is made; it is never stored with a scan.
 
 The tool's own folder is always excluded, whatever the configuration says. Verdicts (sections 3, 4, 6, 7, 9 and
-10) are about files on library roots only; files on backup roots appear only in sections 2, 5 and 11.
+10) are about files on library roots only; files on backup roots appear only in sections 2, 5 and 11. Every command
+except `undo` refuses (exit 2, naming the key, link and target) before anything is opened or written when any of
+`library_roots`, `backup_roots`, `catalog_roots` or `photo_root` is itself a link (junction, symbolic link or mount
+point), and every command that reads `archive_roots` refuses the same way when an archive root is a link.
 
 ### Frozen schema
 
@@ -186,8 +189,10 @@ Each rule gets one test that names it.
 14. **Own folder.** The tool's folder is pruned before the walk descends into it, so two runs find the same
     original catalogs and never a snapshot.
 15. **Read-only.** A listing of path, size and time under every walked root is equal before and after a run.
-    Links and junctions are not followed. The files scan records each one it does not enter (when it inventories
-    that folder) as a row that no verdict reads, and the scan stays complete; section 11 names it.
+    Links and junctions are not followed. A configured root that is itself a link (junction, symbolic link or mount
+    point) is refused (exit 2) by every command that reads it (except `undo`, rule 33); a link below a root is
+    recorded (when `inventory` walks that folder) as a row that no verdict reads, and the scan stays complete; section
+    11 names it.
 
 ### Report sections
 
@@ -268,8 +273,8 @@ The key is optional for the phase A subcommands and required by the three below.
 - `backup-plan` writes one manifest per archive root, `out/backup-manifest-<n>.csv` (`n` is the root's position
   in `archive_roots`), and a summary. It finds the folders by listing the tree under `photo_root` itself (the
   files scans record raw and JPEG files only), and reads the latest complete files scan of each library root
-  only to count the raws outside `photo_root`. It refuses, exit 2, naming the root, when the drive of an archive
-  root is not connected, before the work database is opened and before anything is written.
+  only to count the raws outside `photo_root`. It refuses, exit 2, naming the root, when an archive root is a link or
+  its drive is not connected, before the work database is opened and before anything is written.
   - A folder is selected when it lies under `photo_root` and a photo or video file sits directly in it: its
     extension, ignoring case, is a raw one (`paths.RAW_EXTS`); `jpg` or `jpeg`; `heic`, `heif`, `png`, `tif`,
     `tiff`, `psd`, `psb`, `gif`, `webp` or `bmp`; or `mp4`, `mov`, `m4v`, `avi`, `mts`, `m2ts`, `3gp` or `mkv`.
@@ -744,8 +749,10 @@ to 27, 29 and 30) are not repeated here; B2 checks their result again but does n
     approved SHA-256 of its purge set with `--apply` (2), Lightroom (3), the work database missing or older (4), a
     `.lock` (3) and incomplete coverage (4, read from the latest `catalogs` scan as `stage` reads it); it
     skips the freshness test of rule 34 and nothing else of it, and its sources for the path tests are the original
-    paths its journal records. `undo` makes none of the whole-run ones but the link test of rule 38 (rule 40). A
-    refusal changes nothing, in `out/` included, and says what to run. The link test of rule 38 comes before every
+    paths its journal records. `undo` makes none of the whole-run ones and checks no configured root so a staged batch
+    can always go back, keeping only the link test of rule 38 (rule 40). A
+    refusal changes nothing, in `out/` included, and says what to run. The configuration refusals (the configured
+    root-link check included) run before the tool-folder link test of rule 38, which comes before every
     refusal above, and, for `stage` and `purge`, every refusal that needs no database (approval, archive roots,
     configuration, Lightroom) runs before the work database is opened.
 34. **Fresh evidence (rule 25 again).** A run is stale when the removal list was made from scans that are not the

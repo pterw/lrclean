@@ -107,6 +107,30 @@ def _lock(cats, stat, excluded) -> str:
             "by you in Lightroom, never by this tool") if locked else ""
 
 
+def _format_link_refusal(path: str, *, label: str = "", tail: str, volume_hint: str = "") -> str:
+    """Format a link-refusal message naming `path`, its target or fallback, and `tail`."""
+    try:
+        target = os.readlink(paths.fs_path(path))
+        where = f"points to {target}"
+    except (OSError, ValueError):
+        target = ""
+        where = "points somewhere that cannot be read"
+    extra = volume_hint if volume_hint and target.lower().startswith("\\\\?\\volume{") else ""
+    return f"{path}{label} is a link (junction or symbolic link) that {where}: {tail}{extra}"
+
+
+def first_root_link(roots, is_link) -> str:
+    """Return the link-refusal detail for the first configured root in `roots` that is a link, or ''."""
+    linked = next((root for root in roots if is_link(paths.fs_path(root))), "")
+    if not linked:
+        return ""
+    return _format_link_refusal(
+        linked,
+        tail="configure its real folder instead",
+        volume_hint="; give the drive a letter and configure that",
+    )
+
+
 def link_refusal(base: str, is_link, listdir) -> Refusal | None:
     """Exit 2 when the tool's folder or one of its own folders, `work/catalogs` and each snapshot folder in it
     included, is a link (RC-103, RC-155): a write would leave the tree."""
@@ -127,15 +151,10 @@ def link_refusal(base: str, is_link, listdir) -> Refusal | None:
         linked = next((folder for folder in entries if is_link(folder)), "")
     if not linked:
         return None
-    try:
-        where = f"points to {os.readlink(linked)}"
-    except (OSError, ValueError):
-        where = "points somewhere that cannot be read"
     if linked in entries:
-        return Refusal(2, f"{linked}, a catalog's snapshot folder, is a link (junction or symbolic link) "
-                          f"that {where}: it must be a real folder, so remove the link")
-    return Refusal(2, f"{linked} is a link (junction or symbolic link) that {where}: "
-                      "the tool's folders must be real folders")
+        return Refusal(2, _format_link_refusal(
+            linked, label=", a catalog's snapshot folder,", tail="it must be a real folder, so remove the link"))
+    return Refusal(2, _format_link_refusal(linked, tail="the tool's folders must be real folders"))
 
 
 def _summary_text(ctx, listing) -> str | None:

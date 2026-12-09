@@ -6,7 +6,7 @@ import os
 import sys
 from typing import Any, NamedTuple
 
-from lrclean import backup_plan, classify, inventory, store
+from lrclean import backup_plan, classify, inventory, mover_gate, store
 
 OK, CONFIG_ERROR, LIGHTROOM_RUNNING, STEP_MISSING, STALLED, HELD = 0, 2, 3, 4, 5, 6
 
@@ -77,10 +77,13 @@ def _partial_lines(run: _Run, roots: list[str]) -> list[str]:
 
 
 def _require_archive_roots(run: _Run) -> list[str]:
-    """Validate and return configured archive roots, raising ConfigError when missing or invalid."""
+    """Validate and return configured archive roots, raising ConfigError when missing, linked, or invalid."""
     roots = run.cfg.get("archive_roots")
     if roots is None:
         raise ConfigError("archive_roots", "missing")
+    linked = mover_gate.first_root_link(roots, run.seams.is_link)
+    if linked:
+        raise ConfigError("archive_roots", linked)
     try:
         backup_plan.check_archive_roots(
             roots, library_roots=run.cfg["library_roots"], own_dir=run.base,

@@ -56,9 +56,12 @@ catalog on purpose.
 
 The first nine keys (all but `archive_roots`) are required by every command. `archive_roots` is read only by
 `backup-plan`, `backup-run`, `backup-verify`, `rejects`, `copies`, `stage` and `purge`; add it before `backup-plan`.
-The report (`catalogs`, `inventory`, `hash`, `report`) runs without it.
+The report (`catalogs`, `inventory`, `hash`, `report`) runs without it. `undo` checks no configured root so a staged
+batch can always go back.
 
-Every command checks the configuration before it runs and names the key on refusal (exit 2). Use absolute paths
+Every command checks the configuration before it runs and names the key on refusal (exit 2). Every command except
+`undo` refuses (exit 2) when any configured root it reads is itself a junction, symbolic link or mount point, naming
+the key, the link and its target (for a `\\?\Volume{...}` target, give the drive a letter and configure that instead). Use absolute paths
 without `.` or `..` segments or control characters. Write each backslash twice in JSON or use forward slashes.
 Extended paths starting with `\\?\` require backslashes. Doubled separators are allowed only at the start of UNC and
 extended paths. A single trailing separator and another letter case are fine.
@@ -256,6 +259,14 @@ the full text.
   first.
 - **Time of check.** A change made in the moment between the last check and a rename or a delete is not seen.
 - **A crash-left `-wal` beside the work database.** A reading command leaves the work database and its `-wal` byte-identical; SQLite rewrites the `-shm` index, or creates it when it is missing.
+- **Links above a root, cloud-sync folders, and `subst` letters.** A link in a parent folder above a configured root,
+  a cloud-sync folder that is not a reparse point, and `subst` drive letters are not refused. For `subst`, `stage`
+  and `purge` hold the row as `archive_mismatch` because they compare volume device IDs; full volume identity of the
+  configured roots is deferred.
+- **Upgrading after configuring a root's real path.** Before replacing a linked root in `work/config.json` with its
+  real path, purge or undo every staged batch, then run `backup-plan` and `backup-verify` again. Earlier manifests
+  and journals keep the spelling they were made with, and a purge of an older batch holds `archive_mismatch`
+  (exit 6) and moves nothing.
 - **Windows only.** See [Requirements](#requirements).
 - **Lightroom's catalog format is private.** A future version could change the tables the tool reads. What the
   tool cannot read it reports as unreadable or unknown, and an unknown develop state keeps the photo.

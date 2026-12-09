@@ -825,5 +825,152 @@ class OpenModeTests(CliCase):
                 self.assertEqual(calls, expected)
 
 
+class RootLinkTests(CliCase):
+    def make_junction(self, link, target):
+        os.makedirs(os.path.dirname(link), exist_ok=True)
+        made = subprocess.run(["cmd", "/c", "mklink", "/J", link, target], capture_output=True, text=True)
+        self.assertEqual(made.returncode, 0, made.stdout + made.stderr)
+        self.addCleanup(lambda p=link: os.rmdir(p) if os.path.exists(p) else None)
+
+    def test_a_plain_junction_is_refused_for_every_configured_root_key(self):
+        """GIVEN a directory junction configured for any of the five root keys,
+        WHEN a command that reads that key runs,
+        THEN it exits 2 naming the key, link, and target without opening the database or writing out/."""
+        arch_real = os.path.join(self.top, "arch-real")
+        arch2 = os.path.join(self.top, "arch2")
+        os.makedirs(arch_real)
+        os.makedirs(arch2)
+        cases = (
+            ("library_roots", ("catalogs",), self.lib),
+            ("backup_roots", ("inventory",), self.backup),
+            ("catalog_roots", ("catalogs",), self.cats),
+            ("photo_root", ("report",), self.lib),
+            ("archive_roots", ("backup-plan",), arch_real),
+        )
+        for key, argv, target in cases:
+            with self.subTest(key=key):
+                self.setUp()
+                os.makedirs(arch_real, exist_ok=True)
+                os.makedirs(arch2, exist_ok=True)
+                link = os.path.join(self.top, f"link-{key}")
+                self.make_junction(link, target)
+                cfg = {**self.config, "archive_roots": [arch_real, arch2]}
+                if key == "photo_root":
+                    cfg[key] = link
+                elif key == "archive_roots":
+                    cfg[key] = [link, arch2]
+                else:
+                    cfg[key] = [link]
+                self.write_config(cfg)
+
+                def volumes(path):
+                    return path
+
+                code, err = self.run_cli(*argv, volume_of=volumes)
+                self.assertEqual(code, 2, err)
+                for expected in (key, link, target):
+                    self.assertIn(expected, err)
+                self.assertFalse(os.path.exists(os.path.join(self.base, "work", "lrclean.sqlite")))
+                self.assertFalse(os.path.exists(self.out_dir()))
+        # Positive control: plain folders succeed
+        self.setUp()
+        self.assertEqual(self.run_cli("catalogs"), (0, ""))
+
+    def test_linked_root_spellings_are_refused_for_required_key_and_archive_roots(self):
+        """GIVEN dangling junction, volume-GUID target, unreadable target, and trailing-separator spellings,
+        WHEN catalog_roots or archive_roots holds the link,
+        THEN exit 2 names the key, link, and target or guidance without creating a database."""
+        for key, argv in (("catalog_roots", ("catalogs",)), ("archive_roots", ("backup-plan",))):
+            for kind in ("dangling", "volume_target", "unreadable", "trailing_sep"):
+                with self.subTest(key=key, kind=kind):
+                    self.setUp()
+                    arch2 = os.path.join(self.top, "arch2")
+                    os.makedirs(arch2, exist_ok=True)
+                    target = os.path.join(self.top, f"target-{key}-{kind}")
+                    link = os.path.join(self.top, f"link-{key}-{kind}")
+                    os.makedirs(target)
+                    self.make_junction(link, target)
+                    if kind == "dangling":
+                        os.rmdir(target)
+                    configured = link + os.sep if kind == "trailing_sep" else link
+                    cfg = {**self.config, "archive_roots": [arch2, os.path.join(self.top, "arch3")]}
+                    os.makedirs(cfg["archive_roots"][1], exist_ok=True)
+                    cfg[key] = [configured] if key == "catalog_roots" else [configured, arch2]
+                    self.write_config(cfg)
+
+                    def volumes(path):
+                        return path
+
+                    extra = {"volume_of": volumes}
+                    patch_ctx = contextlib.nullcontext()
+                    if kind == "volume_target":
+                        vol_target = r"\\?\Volume{12345678-0000-0000-0000-000000000001}\\"
+                        patch_ctx = mock.patch("lrclean.mover_gate.os.readlink", return_value=vol_target)
+                    elif kind == "unreadable":
+                        patch_ctx = mock.patch("lrclean.mover_gate.os.readlink", side_effect=OSError("denied"))
+                    with patch_ctx:
+                        code, err = self.run_cli(*argv, **extra)
+                    self.assertEqual(code, 2, err)
+                    self.assertIn(key, err)
+                    self.assertIn(configured, err)
+                    if kind == "dangling":
+                        self.assertIn(target, err)
+                        self.assertNotIn("not connected", err)
+                    elif kind == "volume_target":
+                        self.assertIn("Volume{", err)
+                        self.assertIn("give the drive a letter and configure that", err)
+                    elif kind == "unreadable":
+                        self.assertIn("points somewhere that cannot be read", err)
+                    else:
+                        self.assertIn(target, err)
+                    self.assertFalse(os.path.exists(os.path.join(self.base, "work", "lrclean.sqlite")))
+
+    def test_symlink_configured_root_is_refused_for_required_key_and_archive_roots(self):
+        """GIVEN a directory symbolic link configured as catalog_roots or archive_roots,
+        WHEN a command reading that root runs,
+        THEN it exits 2 naming the key, link, and target."""
+        for key, argv in (("catalog_roots", ("catalogs",)), ("archive_roots", ("backup-plan",))):
+            with self.subTest(key=key):
+                self.setUp()
+                target = os.path.join(self.top, f"sym-target-{key}")
+                link = os.path.join(self.top, f"sym-link-{key}")
+                arch2 = os.path.join(self.top, "arch2")
+                os.makedirs(target)
+                os.makedirs(arch2)
+                try:
+                    os.symlink(target, link, target_is_directory=True)
+                except OSError as exc:
+                    self.skipTest(f"creating a symbolic link is not permitted here: {exc}")
+                self.addCleanup(lambda p=link: os.rmdir(p) if os.path.exists(p) else None)
+                cfg = {**self.config, "archive_roots": [link, arch2]} if key == "archive_roots" else {
+                    **self.config, key: [link]}
+                self.write_config(cfg)
+
+                def volumes(path):
+                    return path
+
+                code, err = self.run_cli(*argv, volume_of=volumes)
+                self.assertEqual(code, 2, err)
+                for expected in (key, link, target):
+                    self.assertIn(expected, err)
+                self.assertFalse(os.path.exists(os.path.join(self.base, "work", "lrclean.sqlite")))
+
+    def test_commands_that_do_not_read_archive_roots_run_with_linked_archive_root(self):
+        """GIVEN a junction configured in archive_roots,
+        WHEN catalogs, inventory, hash, report, and verify run,
+        THEN all five succeed because none reads archive_roots."""
+        arch_real = os.path.join(self.top, "arch-real")
+        arch_link = os.path.join(self.top, "arch-link")
+        arch2 = os.path.join(self.top, "arch2")
+        os.makedirs(arch_real)
+        os.makedirs(arch2)
+        self.make_junction(arch_link, arch_real)
+        self.write_config({**self.config, "archive_roots": [arch_link, arch2]})
+        for argv in (("catalogs",), ("inventory",), ("hash",), ("report",), ("verify", self.lib)):
+            with self.subTest(cmd=argv[0]):
+                code, err = self.run_cli(*argv)
+                self.assertEqual((code, err), (0, ""))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import threading
@@ -960,6 +961,44 @@ class UndoPurgeCommandTests(MoverCase):
             code, _out, err = self.w.main("purge", BATCH, "--apply", "--approved-sha256", sha)
         self.assertEqual((code, self.tree()), (2, before))
         self.assertIn("archive_roots", err)
+
+    def test_linked_archive_root_refuses_stage_and_purge_while_undo_still_restores(self):
+        """GIVEN a staged batch and a directory junction configured in archive_roots (plus linked non-undo roots),
+        WHEN stage, purge, and undo --apply run,
+        THEN stage and purge exit 2 naming archive_roots without touching files, while undo restores all rows."""
+        sha = self.purge_sha()
+        target = os.path.join(self.w.tmp, "arch-real")
+        link = os.path.join(self.w.tmp, "arch-link")
+        os.makedirs(target)
+        made = subprocess.run(["cmd", "/c", "mklink", "/J", link, target], capture_output=True, text=True)
+        self.assertEqual(made.returncode, 0, made.stdout + made.stderr)
+        self.addCleanup(os.rmdir, link)
+        cfg_path = os.path.join(self.w.base, "work", "config.json")
+        with open(cfg_path, encoding="utf-8") as handle:
+            cfg = json.load(handle)
+        with open(cfg_path, "w", encoding="utf-8", newline="\n") as handle:
+            json.dump({**cfg, "archive_roots": [link, self.w.archive_roots[1]]}, handle)
+        for argv in (["stage", self.list_path, "--approved-sha256", self.sha],
+                     ["purge", BATCH, "--apply", "--approved-sha256", sha]):
+            with self.subTest(refused=argv[0]), self.keywords(is_link=mover_seams.REAL.is_link):
+                before = self.tree()
+                code, _out, err = self.w.main(*argv)
+                self.assertEqual((code, self.tree()), (2, before), err)
+                for expected in ("archive_roots", link, target):
+                    self.assertIn(expected, err)
+        # undo checks no configured root (neither archive_roots nor required roots) so recovery succeeds
+        cat_target = os.path.join(self.w.tmp, "cat-real")
+        cat_link = os.path.join(self.w.tmp, "cat-link")
+        os.makedirs(cat_target)
+        made_cat = subprocess.run(["cmd", "/c", "mklink", "/J", cat_link, cat_target], capture_output=True, text=True)
+        self.assertEqual(made_cat.returncode, 0, made_cat.stdout + made_cat.stderr)
+        self.addCleanup(os.rmdir, cat_link)
+        with open(cfg_path, "w", encoding="utf-8", newline="\n") as handle:
+            json.dump({**cfg, "archive_roots": [link, self.w.archive_roots[1]], "catalog_roots": [cat_link]}, handle)
+        with self.keywords(is_link=mover_seams.REAL.is_link):
+            code, out, err = self.w.main("undo", BATCH, "--apply")
+        self.assertEqual((code, err, self.rows_in(out, "restored")), (0, "", 2))
+        self.assertTrue(os.path.exists(self.first[0]) and os.path.exists(self.second[0]))
 
     def test_rule44_a_stall_of_purge_is_exit_5_and_deletes_nothing(self):
         """GIVEN a stat call stalling past --stall-seconds during purge --apply
