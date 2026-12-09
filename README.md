@@ -50,7 +50,8 @@ pipx install lrclean
 
 Make a tool folder outside your photo folders, make a `work` folder inside it, and write `work/config.json` there.
 These are the nine required keys, with made-up values (`archive_roots`, two folders on two archive drives, is added
-before the backup phase):
+before the backup phase). Give the real folders: every command but `undo` refuses (exit 2) a configured root that is
+itself a junction, symbolic link or mount point, naming the link and its target.
 
 ```json
 {
@@ -78,7 +79,8 @@ only from complete library scans when looking for twins.
 
 `--base` defaults to the current folder, so run from the tool folder or put `--base <tool folder>` before the
 command: `lrclean --base <tool folder> report`. Close Lightroom, then run the read-only report. It writes only inside
-the tool folder (`work/` and `out/`):
+the tool folder (`work/` and `out/`). `catalogs` creates the work database; a command that reads it refuses
+(exit 4) until it exists, and says to run `catalogs` first:
 
 ```
 lrclean catalogs
@@ -144,6 +146,6 @@ from the per-shoot catalogs by id, each write proved by counts before and after.
 - Lightroom's catalog format is private; a future version could change the tables the tool reads.
 
 How long a pass takes depends on the drives and on how much is read again; the guide's
-[Limits](docs/guide.md#limits) gives one example. Roadmap: the [0.2 milestone](https://github.com/pterw/lrclean/milestones).
+[Limits](docs/guide.md#limits) gives one example. Roadmap: the [milestones](https://github.com/pterw/lrclean/milestones).
 How it was built: [`docs/process/README.md`](docs/process/README.md). Licence: [MIT](LICENSE).
 `lrclean` is an independent project, not made or endorsed by Adobe.
