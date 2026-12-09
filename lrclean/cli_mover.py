@@ -154,9 +154,15 @@ def _load_journal(run: cli_common._Run):
     return ctx, journal, mover_journal.entries(lines)
 
 
-def _refusals(run: cli_common._Run, op: str, ctx, sources: list, approval, list_sha256: str | None = None,
-              listing=mover_list.REJECTS) -> None:
-    """Gather mover gate facts for op and raise the first applicable Refusal, if any."""
+def _refusals_phase1(run: cli_common._Run, op: str, sources: list, approval) -> None:
+    """Gather phase 1 mover gate facts (requiring no database) and raise the first Refusal, if any."""
+    facts = mover_gate.gather_phase1(run.cfg, run.base, run.stat, run.processes, sources)
+    cli_common._refuse(mover_gate.first_refusal(op, facts, approval))
+
+
+def _refusals_phase2(run: cli_common._Run, op: str, ctx, list_sha256: str | None = None,
+                     listing=mover_list.REJECTS) -> None:
+    """Gather phase 2 mover gate facts (requiring the work database) and raise the first Refusal, if any."""
     stale = scan_state.stale_catalogs(run.conn, stat=run.stat)
     unseen, unlisted = scan_state.unseen_catalogs(
         run.conn, catalog_roots=run.cfg["catalog_roots"], own_dir=run.base,
@@ -167,14 +173,13 @@ def _refusals(run: cli_common._Run, op: str, ctx, sources: list, approval, list_
         excluded_catalogs=run.cfg["excluded_catalogs"],
         stale=stale, unseen=unseen, unlisted=unlisted, stat=run.stat,
     )
-    facts = mover_gate.gather(op, cfg=run.cfg, ctx=ctx, conn=run.conn, processes=run.processes, stale=stale,
-                              coverage=coverage,
-                              sources=sources, list_sha256=list_sha256, listing=listing)
-    cli_common._refuse(mover_gate.first_refusal(op, facts, approval))
+    facts = mover_gate.gather_phase2(op, cfg=run.cfg, ctx=ctx, conn=run.conn, stale=stale,
+                                     coverage=coverage, list_sha256=list_sha256, listing=listing)
+    cli_common._refuse(mover_gate.first_refusal(op, facts, None))
 
 
-def _stage(run: cli_common._Run) -> int:
-    """Execute or dry-run the stage subcommand for an approved removal list and return an exit code."""
+def _prepare_stage_selection(run: cli_common._Run) -> tuple[mover_list.ListKind, str, list[str], frozenset[str], list]:
+    """Read, approve, and select rows from the removal list; return `(listing, computed, roots, shared, chosen)`."""
     args = run.args
     listing = mover_list.check_list_path(args.list, run.base)
     data = _read_bytes(run, args.list)
@@ -188,30 +193,39 @@ def _stage(run: cli_common._Run) -> int:
     except mover_list.ListError as exc:
         raise mover_list.ListError(f"{exc}; a row is named by its source as written in the list (the full path)") \
             from exc
+    return listing, computed, roots, shared, chosen
+
+
+def _stage(run: cli_common._Run) -> int:
+    """Execute or dry-run the stage subcommand for an approved removal list and return an exit code."""
+    args = run.args
+    listing, computed, roots, shared, chosen = _prepare_stage_selection(run)
     batch = mover_files.batch_name(run.now())
     ctx = _mover_ctx(run, batch)
-    _refusals(run, "stage", ctx, [row.source for row in chosen], None, computed, listing)
-    try:
-        evidence = reject_archive.load_evidence(os.path.join(run.base, "out"), roots, exists=run.exists,
-                                                stat=run.stat)
-    except backup_plan.ManifestError as exc:
-        raise cli_common.ConfigError("out", str(exc)) from exc
-    start = {"list_sha256": computed, "approved_sha256": mover_list.approved_sha(args.approved_sha256),
-             "scans": [["catalogs", s["id"]] for s in store.latest_scans(run.conn, "catalogs")]}
-    journal = _open_journal(run, ctx, batch)
-    ctx = _with_stall_notice(ctx, journal, args.apply)
-    outcome = mover_stage.run_stage(chosen, evidence=evidence, ctx=ctx, journal=journal, start=start,
-                                    stall_seconds=args.stall_seconds, apply=args.apply, shared_paths=shared)
-    print(f"SHA-256 of the list: {computed}")
-    _show(outcome.results)
-    if outcome.stalled:
-        return cli_common.STALLED
-    if args.apply:
-        _write_results(run, "stage", batch, ctx, journal)
-    else:
-        print("dry run: nothing was changed; --apply would stage the rows marked would_stage."
-              " File contents are hashed only with --apply, so --apply can still hold a row marked would_stage")
-    return _held(outcome.results, f"out/stage-{batch}.csv" if args.apply else None)
+    _refusals_phase1(run, "stage", [row.source for row in chosen], None)
+    with cli_common.database(run, "read") as run:
+        _refusals_phase2(run, "stage", ctx, computed, listing)
+        try:
+            evidence = reject_archive.load_evidence(os.path.join(run.base, "out"), roots, exists=run.exists,
+                                                    stat=run.stat)
+        except backup_plan.ManifestError as exc:
+            raise cli_common.ConfigError("out", str(exc)) from exc
+        start = {"list_sha256": computed, "approved_sha256": mover_list.approved_sha(args.approved_sha256),
+                 "scans": [["catalogs", s["id"]] for s in store.latest_scans(run.conn, "catalogs")]}
+        journal = _open_journal(run, ctx, batch)
+        ctx = _with_stall_notice(ctx, journal, args.apply)
+        outcome = mover_stage.run_stage(chosen, evidence=evidence, ctx=ctx, journal=journal, start=start,
+                                        stall_seconds=args.stall_seconds, apply=args.apply, shared_paths=shared)
+        print(f"SHA-256 of the list: {computed}")
+        _show(outcome.results)
+        if outcome.stalled:
+            return cli_common.STALLED
+        if args.apply:
+            _write_results(run, "stage", batch, ctx, journal)
+        else:
+            print("dry run: nothing was changed; --apply would stage the rows marked would_stage."
+                  " File contents are hashed only with --apply, so --apply can still hold a row marked would_stage")
+        return _held(outcome.results, f"out/stage-{batch}.csv" if args.apply else None)
 
 
 def _undo(run: cli_common._Run) -> int:
@@ -263,24 +277,26 @@ def _purge(run: cli_common._Run) -> int:
     looked = mover_purge.look_all(entries, ctx)  # one look per entry: the digest, the set and the run share it
     computed = mover_purge.purge_sha256(looked)
     approval = mover_gate.purge_approved(computed, args.approved_sha256) if args.apply else None
-    _refusals(run, "purge", ctx, [entry.original for entry in entries], approval)
-    ctx = _with_stall_notice(ctx, journal, args.apply)
-    results = mover_purge.run_purge(looked, roots=roots, ctx=ctx, journal=journal,
-                                    start={"purge_sha256": computed}, stall_seconds=args.stall_seconds,
-                                    apply=args.apply)
-    print(f"SHA-256 of the purge set: {computed}")
-    _show(_held_at_staged(results, looked))
-    if any((entry.state, look) in mover_purge.OPEN_IN_STAGING for entry, look in looked):
-        print("an open stage or restore step remains in staging; undo places it")
-    if ctx.stop.is_set():
-        return cli_common.STALLED
-    if not results:
-        _nothing_to_purge(args.batch, looked)
-    if args.apply:
-        _write_results(run, "purge", args.batch, ctx, journal)
-    elif results:
-        _show_purge_set(mover_purge.purge_set(looked), results)
-    return _held(results)
+    _refusals_phase1(run, "purge", [entry.original for entry in entries], approval)
+    with cli_common.database(run, "read") as run:
+        _refusals_phase2(run, "purge", ctx)
+        ctx = _with_stall_notice(ctx, journal, args.apply)
+        results = mover_purge.run_purge(looked, roots=roots, ctx=ctx, journal=journal,
+                                        start={"purge_sha256": computed}, stall_seconds=args.stall_seconds,
+                                        apply=args.apply)
+        print(f"SHA-256 of the purge set: {computed}")
+        _show(_held_at_staged(results, looked))
+        if any((entry.state, look) in mover_purge.OPEN_IN_STAGING for entry, look in looked):
+            print("an open stage or restore step remains in staging; undo places it")
+        if ctx.stop.is_set():
+            return cli_common.STALLED
+        if not results:
+            _nothing_to_purge(args.batch, looked)
+        if args.apply:
+            _write_results(run, "purge", args.batch, ctx, journal)
+        elif results:
+            _show_purge_set(mover_purge.purge_set(looked), results)
+        return _held(results)
 
 
 def _nothing_to_purge(batch: str, looked: list) -> None:

@@ -385,10 +385,11 @@ class PartialRootTests(CliCase):
             os.remove(os.path.join(root, "IMG_0003.ARW"))
 
     def test_backup_plan_for_a_root_with_no_files_scan_still_says_run_inventory_first(self):
-        """GIVEN a library root with no files scan,
+        """GIVEN a catalog scan and a library root with no files scan,
         WHEN backup-plan runs,
         THEN it exits 4 prompting to run inventory first (Rule 1)."""
         self.write_config({**self.config, "archive_roots": [os.path.join(self.top, "arch1")]})
+        self.assertEqual(self.run_cli("catalogs")[0], 0)
         code, err = self.run_cli("backup-plan", volume_of=lambda p: p)
         self.assertEqual(code, 4)
         self.assertIn("run inventory first", err)

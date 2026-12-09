@@ -170,15 +170,26 @@ class RejectsRefusalTests(RejectsCase):
         def moved_role(): self.write_config({**self.config, "old_states": [self.catalog]})
         def no_images(): self.catalog_of(self.live, []); self.steps()
         def no_picks(): self.catalog_of(self.live, [(1, None), (2, None)]); self.steps()
-        for change in (live_none, grown, locked, moved_role, no_images, no_picks):
+        def missing_db():
+            db = os.path.join(self.base, "work", "lrclean.sqlite")
+            for suffix in ("", "-wal", "-shm"):
+                if os.path.exists(db + suffix):
+                    os.remove(db + suffix)
+
+        for change in (live_none, grown, locked, moved_role, no_images, no_picks, missing_db):
             with self.subTest(change.__name__):
                 self.steps()
+                if change is missing_db:
+                    self.assertEqual(self.run_cli("inventory")[0], 0)
                 self.assertEqual(self.go()[0], 0)
                 before = self.snapshot()
                 change()
                 code, err = self.go()
                 self.assertEqual((code, self.snapshot()), (4, before), err)
                 self.assertIn("must not be acted on", err)
+                if change is missing_db:
+                    self.assertFalse(os.path.exists(os.path.join(self.base, "work", "lrclean.sqlite")))
+                    self.steps()
                 self.write_config(self.config)
                 self.catalog_of(self.live, [(1, -1), (2, 0)])
                 if os.path.exists(self.live + ".lock"):
@@ -220,17 +231,11 @@ class RejectsRefusalTests(RejectsCase):
     def test_a_first_run_without_a_database_exits_four_and_leaves_no_row(self):
         """GIVEN a fresh work directory with no prior scans
         WHEN rejects runs
-        THEN it exits 4 without warning of old reports and leaves all database tables empty (Rule 34)."""
+        THEN it exits 4 without warning of old reports and creates no work database (Rule 34)."""
         before = self.snapshot()
         code, err = self.go()
         self.assertEqual((code, self.snapshot()), (4, before), err)
-        con = sqlite3.connect(os.path.join(self.base, "work", "lrclean.sqlite"))
-        try:
-            tables = [r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
-            counts = [con.execute(f'SELECT COUNT(*) FROM "{t}"').fetchone()[0] for t in tables]
-        finally:
-            con.close()
-        self.assertEqual(sum(counts), 0)
+        self.assertFalse(os.path.exists(os.path.join(self.base, "work", "lrclean.sqlite")))
         self.assertNotIn("must not be acted on", err)
 
     def test_rule34_removed_root_stale_catalog_stage_cure_and_exclusion_sequence(self):
@@ -993,6 +998,10 @@ class ExitCodeTests(RejectsCase):
              ("work/lrclean.sqlite", False), {}),
             ("catalogs, work database is a folder", ("catalogs",), 6, database, None, {},
              ("work/lrclean.sqlite", True), {}),
+            ("report, work database is not a database", ("report",), 6, database, None, {},
+             ("work/lrclean.sqlite", False), {}),
+            ("report, work database is a folder", ("report",), 6, database, None, {},
+             ("work/lrclean.sqlite", True), {}),
         )
         for name, argv, code, in_err, out_line, config, occupied, extra in cases:
             with self.subTest(name):
@@ -1018,6 +1027,25 @@ class ExitCodeTests(RejectsCase):
                     self.assertIn(in_err, err)
                 self.assertNotIn("Traceback", err)
                 self.assertEqual(self.listings(), before)
+
+    def test_linked_archive_root_refuses_rejects_and_copies_before_opening_database(self):
+        """GIVEN a directory junction in archive_roots with no work database,
+        WHEN rejects or copies runs,
+        THEN both exit 2 naming archive_roots, link, and target without opening the database."""
+        target = os.path.join(self.top, "arch0-real")
+        link = os.path.join(self.top, "arch0-link")
+        os.makedirs(target)
+        synth.make_junction(self, link, target)
+        self.write_config({**self.config, "archive_roots": [link, self.arch[1]]})
+        db = os.path.join(self.base, "work", "lrclean.sqlite")
+        for cmd in ("rejects", "copies"):
+            with self.subTest(command=cmd):
+                before = self.snapshot()
+                code, err = self.run_cli(cmd, volume_of=lambda p: self.volumes.get(p, "z:"))
+                self.assertEqual((code, self.snapshot()), (2, before), err)
+                for expected in ("archive_roots", link, target):
+                    self.assertIn(expected, err)
+                self.assertFalse(os.path.exists(db))
 
 
 if __name__ == "__main__":

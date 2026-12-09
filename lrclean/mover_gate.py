@@ -107,6 +107,30 @@ def _lock(cats, stat, excluded) -> str:
             "by you in Lightroom, never by this tool") if locked else ""
 
 
+def _format_link_refusal(path: str, *, label: str = "", tail: str, volume_hint: str = "") -> str:
+    """Format a link-refusal message naming `path`, its target or fallback, and `tail`."""
+    try:
+        target = os.readlink(paths.fs_path(path))
+        where = f"points to {target}"
+    except (OSError, ValueError):
+        target = ""
+        where = "points somewhere that cannot be read"
+    extra = volume_hint if volume_hint and target.lower().startswith("\\\\?\\volume{") else ""
+    return f"{path}{label} is a link (junction or symbolic link) that {where}: {tail}{extra}"
+
+
+def first_root_link(roots, is_link) -> str:
+    """Return the link-refusal detail for the first configured root in `roots` that is a link, or ''."""
+    linked = next((root for root in roots if is_link(paths.fs_path(root))), "")
+    if not linked:
+        return ""
+    return _format_link_refusal(
+        linked,
+        tail="configure its real folder instead",
+        volume_hint="; give the drive a letter and configure that",
+    )
+
+
 def link_refusal(base: str, is_link, listdir) -> Refusal | None:
     """Exit 2 when the tool's folder or one of its own folders, `work/catalogs` and each snapshot folder in it
     included, is a link (RC-103, RC-155): a write would leave the tree."""
@@ -127,15 +151,10 @@ def link_refusal(base: str, is_link, listdir) -> Refusal | None:
         linked = next((folder for folder in entries if is_link(folder)), "")
     if not linked:
         return None
-    try:
-        where = f"points to {os.readlink(linked)}"
-    except (OSError, ValueError):
-        where = "points somewhere that cannot be read"
     if linked in entries:
-        return Refusal(2, f"{linked}, a catalog's snapshot folder, is a link (junction or symbolic link) "
-                          f"that {where}: it must be a real folder, so remove the link")
-    return Refusal(2, f"{linked} is a link (junction or symbolic link) that {where}: "
-                      "the tool's folders must be real folders")
+        return Refusal(2, _format_link_refusal(
+            linked, label=", a catalog's snapshot folder,", tail="it must be a real folder, so remove the link"))
+    return Refusal(2, _format_link_refusal(linked, tail="the tool's folders must be real folders"))
 
 
 def _summary_text(ctx, listing) -> str | None:
@@ -145,6 +164,25 @@ def _summary_text(ctx, listing) -> str | None:
             return handle.read().decode("utf-8", errors="replace")
     except OSError:
         return None
+
+
+def _unexplained_stale(cfg: dict, ctx, conn, active_stale: list[str], coverage) -> list[str]:
+    """Return active stale catalogs not already explained by delegated coverage causes."""
+    if not active_stale:
+        return []
+    catalog_roots = cfg.get("catalog_roots") or []
+    gone, non_dir = classify.absent_catalog_roots(catalog_roots, stat=ctx.seams.stat)
+    causes = classify.stale_causes(
+        conn, active_stale, catalog_roots=catalog_roots,
+        gone_roots=gone, non_dir_roots=non_dir,
+    )
+    cov_kinds = frozenset(coverage.kinds)
+    return [
+        s for s in active_stale
+        if coverage.complete
+        or causes[paths.norm(s)] not in classify.DELEGATED_STALE_KINDS
+        or causes[paths.norm(s)] not in cov_kinds
+    ]
 
 
 def _freshness(cfg: dict, ctx, conn, cats, stale, list_sha256, listing, excluded, coverage) -> str:
@@ -157,18 +195,7 @@ def _freshness(cfg: dict, ctx, conn, cats, stale, list_sha256, listing, excluded
     changed = next((c["source_path"] for c in cats
                     if c["role"] != catalogs.role_of(c["source_path"], live, old)), "")
     active_stale = [s for s in stale if paths.norm(s) not in excluded]
-    gone, non_dir = classify.absent_catalog_roots(cfg.get("catalog_roots") or [], stat=ctx.seams.stat)
-    causes = classify.stale_causes(
-        conn, active_stale, catalog_roots=cfg.get("catalog_roots") or [],
-        gone_roots=gone, non_dir_roots=non_dir,
-    )
-    cov_kinds = frozenset(coverage.kinds)
-    stale_fresh = [
-        s for s in active_stale
-        if coverage.complete
-        or causes[paths.norm(s)] not in classify.DELEGATED_STALE_KINDS
-        or causes[paths.norm(s)] not in cov_kinds
-    ]
+    stale_fresh = _unexplained_stale(cfg, ctx, conn, active_stale, coverage)
     problems = [
         ("there is no catalogs scan", not latest),
         (f"out/{listing.summary} is missing or unreadable", named is None),
@@ -188,17 +215,31 @@ def _freshness(cfg: dict, ctx, conn, cats, stale, list_sha256, listing, excluded
     return ""
 
 
-def gather(op: str, *, cfg: dict, ctx, conn, processes, stale, coverage, sources, list_sha256,
-           listing=mover_list.REJECTS) -> RunFacts:
-    """Read the facts of rules 33 and 34; `purge` skips the freshness test (rule 34) and gets ''."""
+def gather_phase1(cfg: dict, base: str, stat, processes, sources) -> RunFacts:
+    """Read the phase 1 facts of rule 33 that need no work database: configuration and Lightroom."""
+    return RunFacts(_config_problem(cfg, base, stat, sources), _lightroom(processes), "", "", "")
+
+
+def gather_phase2(op: str, *, cfg: dict, ctx, conn, stale, coverage, list_sha256=None,
+                  listing=mover_list.REJECTS) -> RunFacts:
+    """Read the phase 2 facts of rules 33 and 34 from the work database: lock, freshness, and coverage."""
     cats = _latest_catalogs(conn)
     stat = ctx.seams.stat
     excluded = {paths.norm(p) for p in cfg.get("excluded_catalogs") or []}
     fresh = "" if op == "purge" else _freshness(cfg, ctx, conn, cats, stale, list_sha256, listing, excluded, coverage)
     limits = "; ".join(coverage.limiting) or "unknown"
     return RunFacts(
-        _config_problem(cfg, ctx.base, stat, sources), _lightroom(processes), _lock(cats, stat, excluded), fresh,
+        "", "", _lock(cats, stat, excluded), fresh,
         "" if coverage.complete else f"catalog coverage is incomplete ({limits}): {classify.cure(coverage)}")
+
+
+def gather(op: str, *, cfg: dict, ctx, conn, processes, stale, coverage, sources, list_sha256,
+           listing=mover_list.REJECTS) -> RunFacts:
+    """Read the facts of rules 33 and 34; `purge` skips the freshness test (rule 34) and gets ''."""
+    phase1 = gather_phase1(cfg, ctx.base, ctx.seams.stat, processes, sources)
+    phase2 = gather_phase2(op, cfg=cfg, ctx=ctx, conn=conn, stale=stale, coverage=coverage,
+                           list_sha256=list_sha256, listing=listing)
+    return RunFacts(phase1.config, phase1.lightroom, phase2.lock, phase2.freshness, phase2.coverage)
 
 
 def _refusal(code: int, message: str) -> Refusal | None:

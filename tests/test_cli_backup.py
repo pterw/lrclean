@@ -236,9 +236,10 @@ class BackupPlanTests(CliCase):
         return sorted(found)
 
     def test_plan_without_a_files_scan_exits_four(self):
-        """GIVEN no prior files scan,
+        """GIVEN a catalog scan with no prior files scan,
         WHEN backup-plan runs,
         THEN it exits 4 naming files scan and writes no output."""
+        self.assertEqual(self.run_cli("catalogs")[0], 0)
         code, err = self.plan()
         self.assertEqual(code, 4)
         self.assertIn("files scan", err)
@@ -664,6 +665,23 @@ class BackupVerifyTests(BackupCase):
                 self.assertEqual(self.tree(), before)
                 with open(report, "rb") as handle:
                     self.assertEqual(handle.read(), b"field,data")
+
+    def test_linked_archive_root_refuses_backup_commands_before_writing(self):
+        """GIVEN an archive_roots entry that is a directory junction,
+        WHEN backup-plan, backup-run, or backup-verify runs,
+        THEN each exits 2 naming archive_roots, the link, and its target without writing."""
+        target = os.path.join(self.top, "arch1-real")
+        link = os.path.join(self.top, "arch1-link")
+        os.makedirs(target)
+        synth.make_junction(self, link, target)
+        self.write_config({**self.config, "archive_roots": [link, self.arch2]})
+        for argv in (("backup-plan",), ("backup-run", self.manifest), ("backup-verify", self.manifest)):
+            with self.subTest(command=argv[0]):
+                before = self.tree()
+                code, err = self.go(*argv)
+                self.assertEqual((code, self.tree()), (2, before), err)
+                for expected in ("archive_roots", link, target):
+                    self.assertIn(expected, err)
 
 
 if __name__ == "__main__":

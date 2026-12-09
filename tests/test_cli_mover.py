@@ -5,12 +5,14 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import sys
 import tempfile
 import threading
 import unittest
 from unittest import mock
 
+import synth
 from lrclean import cli, cli_mover, mover_files, mover_journal, mover_purge, mover_seams, store
 from mover_world import BATCH, World
 
@@ -524,7 +526,8 @@ class UndoPurgeCommandTests(MoverCase):
         THEN it succeeds with exit 0 without checking processes or opening the database (Rule 33)."""
         calls = []
         with self.keywords(processes=lambda: calls.append(1) or ["Lightroom.exe"]), \
-                mock.patch.object(cli.store, "connect", side_effect=AssertionError("opened the database")):
+                mock.patch.object(cli.store, "connect", side_effect=AssertionError("opened the database")), \
+                mock.patch.object(cli.store, "open_existing", side_effect=AssertionError("opened the database")):
             code, _out, err = self.w.main("undo", BATCH, "--apply")
         self.assertEqual((code, err, calls), (0, "", []))
 
@@ -574,6 +577,99 @@ class UndoPurgeCommandTests(MoverCase):
                                               "cd" * 32 if "approval" in active else sha)
             got.append((code, sha in err))
         self.assertEqual(got, [(2, False), (2, True), (3, False), (4, False)])
+
+    def _db_path(self):
+        return os.path.join(self.w.base, "work", "lrclean.sqlite")
+
+    def _assert_phase1_precedes_open(self, invoke):
+        db = self._db_path()
+        hidden = self.w.archive_roots[1] + "-hidden"
+        os.rename(self.w.archive_roots[1], hidden)
+        try:
+            self.assertEqual((invoke()[0], os.path.exists(db)), (2, False))
+        finally:
+            os.rename(hidden, self.w.archive_roots[1])
+        with self.keywords(processes=lambda: ["Lightroom.exe"]):
+            self.assertEqual((invoke()[0], os.path.exists(db)), (3, False))
+
+    def _assert_older_db_before_lock(self, cmd):
+        MoverCase.setUp(self) if cmd == "stage" else self.setUp()
+        path = self._db_path()
+        purge_sha = self.purge_sha() if cmd == "purge" else None
+        synth.downgrade_image_table(path)
+        with open(self.catalog + ".lock", "wb"):
+            pass
+        with open(path, "rb") as handle:
+            before_db = handle.read()
+        code, _out, err = (self.stage(apply=False) if cmd == "stage"
+                           else self.w.main("purge", BATCH, "--apply", "--approved-sha256", purge_sha))
+        self.assertEqual((code, "made by an older lrclean" in err), (4, True))
+        with open(path, "rb") as handle:
+            self.assertEqual(handle.read(), before_db)
+
+    def test_rule33_refusals_without_database_precede_open_and_older_db_precedes_lock(self):
+        """GIVEN a missing or older database alongside approval, config, Lightroom, and lock faults,
+        WHEN stage or purge runs,
+        THEN phase-1 refusals precede exit 4 with no database created, and exit 4 precedes lock exit 3 (Rule 33)."""
+        with self.subTest("stage missing db phase 1"):
+            MoverCase.setUp(self)
+            db = self._db_path()
+            os.remove(db)
+            self._assert_phase1_precedes_open(lambda: self.stage(apply=False))
+            code, _out, err = self.stage(sha="ab" * 32, apply=False)
+            self.assertEqual((code, self.sha in err, os.path.exists(db)), (2, True, False))
+
+        with self.subTest("purge missing db phase 1 and dry run"):
+            self.setUp()
+            db = self._db_path()
+            purge_sha = self.purge_sha()
+            os.remove(db)
+            self._assert_phase1_precedes_open(
+                lambda: self.w.main("purge", BATCH, "--apply", "--approved-sha256", purge_sha)
+            )
+            for bad_sha in ("cd" * 32, None):
+                args = ["--approved-sha256", bad_sha] if bad_sha else []
+                code, _out, err = self.w.main("purge", BATCH, "--apply", *args)
+                self.assertEqual((code, purge_sha in err, os.path.exists(db)), (2, True, False))
+            code, _out, err = self.w.main("purge", BATCH)
+            self.assertEqual((code, "run catalogs first" in err, os.path.exists(db)), (4, True, False))
+
+        for cmd in ("stage", "purge"):
+            with self.subTest(older_db_before_lock=cmd):
+                self._assert_older_db_before_lock(cmd)
+
+    def test_rule42_stage_and_purge_dry_run_and_apply_leave_database_and_wal_byte_identical(self):
+        """GIVEN a work database with a crash-left -wal sidecar,
+        WHEN stage dry-run, stage --apply, purge dry-run, and purge --apply run,
+        THEN all four leave the database and -wal byte-identical while --apply updates journals and files (Rules 31, 42)."""
+        MoverCase.setUp(self)
+        db_path = os.path.join(self.w.base, "work", "lrclean.sqlite")
+        wal_path = db_path + "-wal"
+        writer = sqlite3.connect(db_path)
+        writer.setconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, True)
+        writer.execute("PRAGMA journal_mode=WAL")
+        writer.execute('INSERT INTO "record" (catalog_id, path_norm, path_orig, via, ext, capture_time, is_sidecar) '
+                       "VALUES (1, 'x', 'x', 'absolute', 'ARW', '', 0)")
+        writer.commit()
+        writer.close()
+        self.assertTrue(os.path.exists(wal_path) and os.path.getsize(wal_path) > 0)
+
+        def snap_db():
+            with open(db_path, "rb") as h1, open(wal_path, "rb") as h2:
+                return h1.read(), h2.read()
+
+        before = snap_db()
+        self.assertEqual(self.stage(apply=False)[0], 0)
+        self.assertEqual(snap_db(), before)
+        self.assertEqual(self.stage(apply=True)[0], 0)
+        self.assertEqual(snap_db(), before)
+        self.assertTrue(os.path.exists(self.journal()))
+        self.assertTrue(os.path.exists(self.staged(self.first[0])))
+        sha = self.purge_sha()
+        self.assertEqual(snap_db(), before)
+        self.assertEqual(self.w.main("purge", BATCH, "--apply", "--approved-sha256", sha)[0], 0)
+        self.assertEqual(snap_db(), before)
+        self.assertFalse(os.path.exists(self.staged(self.first[0])))
 
     def test_rule44_an_unplaced_row_is_exit_6_and_the_other_row_is_done(self):
         """GIVEN a staged batch with one row's original restored beside its staged file
@@ -853,6 +949,40 @@ class UndoPurgeCommandTests(MoverCase):
             code, _out, err = self.w.main("purge", BATCH, "--apply", "--approved-sha256", sha)
         self.assertEqual((code, self.tree()), (2, before))
         self.assertIn("archive_roots", err)
+
+    def test_linked_archive_root_refuses_stage_and_purge_while_undo_still_restores(self):
+        """GIVEN a staged batch and a directory junction configured in archive_roots (plus linked non-undo roots),
+        WHEN stage, purge, and undo --apply run,
+        THEN stage and purge exit 2 naming archive_roots without touching files, while undo restores all rows."""
+        sha = self.purge_sha()
+        target = os.path.join(self.w.tmp, "arch-real")
+        link = os.path.join(self.w.tmp, "arch-link")
+        os.makedirs(target)
+        synth.make_junction(self, link, target)
+        cfg_path = os.path.join(self.w.base, "work", "config.json")
+        with open(cfg_path, encoding="utf-8") as handle:
+            cfg = json.load(handle)
+        with open(cfg_path, "w", encoding="utf-8", newline="\n") as handle:
+            json.dump({**cfg, "archive_roots": [link, self.w.archive_roots[1]]}, handle)
+        for argv in (["stage", self.list_path, "--approved-sha256", self.sha],
+                     ["purge", BATCH, "--apply", "--approved-sha256", sha]):
+            with self.subTest(refused=argv[0]), self.keywords(is_link=mover_seams.REAL.is_link):
+                before = self.tree()
+                code, _out, err = self.w.main(*argv)
+                self.assertEqual((code, self.tree()), (2, before), err)
+                for expected in ("archive_roots", link, target):
+                    self.assertIn(expected, err)
+        # undo checks no configured root (neither archive_roots nor required roots) so recovery succeeds
+        cat_target = os.path.join(self.w.tmp, "cat-real")
+        cat_link = os.path.join(self.w.tmp, "cat-link")
+        os.makedirs(cat_target)
+        synth.make_junction(self, cat_link, cat_target)
+        with open(cfg_path, "w", encoding="utf-8", newline="\n") as handle:
+            json.dump({**cfg, "archive_roots": [link, self.w.archive_roots[1]], "catalog_roots": [cat_link]}, handle)
+        with self.keywords(is_link=mover_seams.REAL.is_link):
+            code, out, err = self.w.main("undo", BATCH, "--apply")
+        self.assertEqual((code, err, self.rows_in(out, "restored")), (0, "", 2))
+        self.assertTrue(os.path.exists(self.first[0]) and os.path.exists(self.second[0]))
 
     def test_rule44_a_stall_of_purge_is_exit_5_and_deletes_nothing(self):
         """GIVEN a stat call stalling past --stall-seconds during purge --apply
