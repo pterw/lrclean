@@ -593,61 +593,58 @@ class UndoPurgeCommandTests(MoverCase):
             raw.commit()
             raw.close()
 
-        with self.subTest("stage missing db phase 1"):
-            MoverCase.setUp(self)
-            os.remove(db_path())
-            self.assertFalse(os.path.exists(db_path()))
-            code, _out, err = self.stage(sha="ab" * 32, apply=False)
-            self.assertEqual((code, self.sha in err, os.path.exists(db_path())), (2, True, False))
+        def check_phase1_order(invoke, check_digest):
             hidden = self.w.archive_roots[1] + "-hidden"
             os.rename(self.w.archive_roots[1], hidden)
             try:
-                code, _out, _err = self.stage(apply=False)
-                self.assertEqual((code, os.path.exists(db_path())), (2, False))
+                self.assertEqual((invoke()[0], os.path.exists(db_path())), (2, False))
             finally:
                 os.rename(hidden, self.w.archive_roots[1])
             with self.keywords(processes=lambda: ["Lightroom.exe"]):
-                code, _out, _err = self.stage(apply=False)
-            self.assertEqual((code, os.path.exists(db_path())), (3, False))
+                self.assertEqual((invoke()[0], os.path.exists(db_path())), (3, False))
+            check_digest()
+
+        with self.subTest("stage missing db phase 1"):
+            MoverCase.setUp(self)
+            os.remove(db_path())
+            check_phase1_order(
+                lambda: self.stage(apply=False),
+                lambda: self.assertEqual(
+                    (self.stage(sha="ab" * 32, apply=False)[0], os.path.exists(db_path())), (2, False)),
+            )
+            code, _out, err = self.stage(sha="ab" * 32, apply=False)
+            self.assertEqual((code, self.sha in err), (2, True))
 
         with self.subTest("purge missing db phase 1 and dry run"):
             self.setUp()
             purge_sha = self.purge_sha()
             os.remove(db_path())
-            for bad_sha in ("cd" * 32, None):
-                args = ["--approved-sha256", bad_sha] if bad_sha else []
-                code, _out, err = self.w.main("purge", BATCH, "--apply", *args)
-                self.assertEqual((code, purge_sha in err, os.path.exists(db_path())), (2, True, False))
-            hidden = self.w.archive_roots[1] + "-hidden"
-            os.rename(self.w.archive_roots[1], hidden)
-            try:
-                code, _out, _err = self.w.main("purge", BATCH, "--apply", "--approved-sha256", purge_sha)
-                self.assertEqual((code, os.path.exists(db_path())), (2, False))
-            finally:
-                os.rename(hidden, self.w.archive_roots[1])
-            with self.keywords(processes=lambda: ["Lightroom.exe"]):
-                code, _out, _err = self.w.main("purge", BATCH, "--apply", "--approved-sha256", purge_sha)
-            self.assertEqual((code, os.path.exists(db_path())), (3, False))
+
+            def check_purge_digests():
+                for bad_sha in ("cd" * 32, None):
+                    args = ["--approved-sha256", bad_sha] if bad_sha else []
+                    code, _out, err = self.w.main("purge", BATCH, "--apply", *args)
+                    self.assertEqual((code, purge_sha in err, os.path.exists(db_path())), (2, True, False))
+
+            check_phase1_order(
+                lambda: self.w.main("purge", BATCH, "--apply", "--approved-sha256", purge_sha),
+                check_purge_digests,
+            )
             code, _out, err = self.w.main("purge", BATCH)
             self.assertEqual((code, "run catalogs first" in err, os.path.exists(db_path())), (4, True, False))
 
         for cmd in ("stage", "purge"):
             with self.subTest(older_db_before_lock=cmd):
-                if cmd == "stage":
-                    MoverCase.setUp(self)
-                else:
-                    self.setUp()
+                MoverCase.setUp(self) if cmd == "stage" else self.setUp()
                 path = db_path()
                 purge_sha = self.purge_sha() if cmd == "purge" else None
                 downgrade_db(path)
-                with open(self.catalog + ".lock", "wb") as handle:
-                    handle.write(b"")
+                with open(self.catalog + ".lock", "wb"):
+                    pass
                 with open(path, "rb") as handle:
                     before_db = handle.read()
-                if cmd == "stage":
-                    code, _out, err = self.stage(apply=False)
-                else:
-                    code, _out, err = self.w.main("purge", BATCH, "--apply", "--approved-sha256", purge_sha)
+                code, _out, err = (self.stage(apply=False) if cmd == "stage"
+                                   else self.w.main("purge", BATCH, "--apply", "--approved-sha256", purge_sha))
                 self.assertEqual((code, "made by an older lrclean" in err), (4, True))
                 with open(path, "rb") as handle:
                     self.assertEqual(handle.read(), before_db)

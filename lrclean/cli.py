@@ -155,6 +155,29 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _check_base_outside_roots(cfg: dict, base: str) -> None:
+    """Refuse configured roots that lie inside or equal the tool folder `base`."""
+    for key in ("library_roots", "backup_roots", "catalog_roots"):
+        for root in cfg[key]:
+            if backup_plan.is_inside(root, base):
+                raise cli_common.ConfigError(key, f"root {root} is the tool folder or lies inside it ({base})")
+    if backup_plan.is_inside(cfg["photo_root"], base):
+        raise cli_common.ConfigError(
+            "photo_root",
+            f"{cfg['photo_root']!r} is the tool folder or lies inside it; move the tool folder "
+            f"{base!r} outside the photo folder",
+        )
+
+
+def _dispatch(run: cli_common._Run) -> int:
+    """Run the command for `run.args.command`, opening the work database first when main owns it."""
+    cmd = run.args.command
+    if cmd in ("inventory", "hash", "verify", "report", "backup-plan"):
+        with cli_common.database(run, _OPEN_MODE[cmd]) as db_run:
+            return _COMMANDS[cmd](db_run)
+    return _COMMANDS[cmd](run)
+
+
 def main(argv: list[str] | None = None, *, processes=catalogs.running_processes,
          now=store.utc_now, stat=os.stat, attrs_of=None, exists=os.path.exists,
          volume_of=paths.volume, free_bytes=backup_plan.free_space, clock=time.monotonic,
@@ -168,21 +191,10 @@ def main(argv: list[str] | None = None, *, processes=catalogs.running_processes,
             stream.reconfigure(encoding="utf-8", errors="backslashreplace")
     args = _parser().parse_args(argv)
     base = os.path.abspath(args.base)
-    try:
-        cfg = load_config(os.path.join(base, "work", "config.json"))
-    except cli_common.ConfigError as exc:
-        return cli_common._fail(cli_common.CONFIG_ERROR, f"configuration error: {exc}")
-    for key in ("library_roots", "backup_roots", "catalog_roots"):
-        for root in cfg[key]:
-            if backup_plan.is_inside(root, base):
-                return cli_common._fail(cli_common.CONFIG_ERROR, f"configuration error: {key}: root {root} is the tool folder "
-                                           f"or lies inside it ({base})")
-    if backup_plan.is_inside(cfg["photo_root"], base):
-        return cli_common._fail(cli_common.CONFIG_ERROR, f"configuration error: photo_root: {cfg['photo_root']!r} is the tool "
-                                   "folder or lies inside it; move the tool folder "
-                                   f"{base!r} outside the photo folder")
     db_path = os.path.join(base, "work", "lrclean.sqlite")
     try:
+        cfg = load_config(os.path.join(base, "work", "config.json"))
+        _check_base_outside_roots(cfg, base)
         run = cli_common._Run(args, cfg, None, base, processes, now, stat, attrs_of, exists, volume_of, free_bytes,
                    clock, opener, writer, rename, abort, scandir,
                    mover_seams.Seams(stat, attrs_of, is_link, opener, rename, remove, rmdir, makedirs, listdir,
@@ -191,10 +203,7 @@ def main(argv: list[str] | None = None, *, processes=catalogs.running_processes,
             cli_common._refuse(mover_gate.link_refusal(base, is_link, listdir))
         if args.command == "backup-plan":
             cli_backup._require_connected(run)
-        if args.command in ("inventory", "hash", "verify", "report", "backup-plan"):
-            with cli_common.database(run, _OPEN_MODE[args.command]) as run:
-                return _COMMANDS[args.command](run)
-        return _COMMANDS[args.command](run)
+        return _dispatch(run)
     except sqlite3.DatabaseError as exc:
         return cli_common._fail(cli_common.HELD, f"{args.command} stopped on a database error at {db_path} ({exc})")
     except OSError as exc:  # a file of the tool folder that cannot be written (the movers say more)

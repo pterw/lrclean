@@ -281,7 +281,7 @@ class OpenExistingTests(unittest.TestCase):
         THEN NotReady('older') is raised and file bytes stay unchanged."""
         missing_col = self.make_db("older.db", drop_column=("image", "settings"))
         empty = os.path.join(self.top, "empty.db")
-        with open(empty, "wb") as handle:
+        with open(empty, "wb"):
             pass
         for label, path in (("missing column", missing_col), ("zero-byte file", empty)):
             for read_only in (True, False):

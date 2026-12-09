@@ -772,7 +772,10 @@ class OpenModeTests(CliCase):
             "undo": "none",
         }
         self.assertEqual(set(expected_modes), set(cli._OPEN_MODE))
-        volumes = lambda p: p
+
+        def volumes(path):
+            return path
+
         for cmd, mode in expected_modes.items():
             with self.subTest(phase="older", cmd=cmd, mode=mode):
                 self.setUp()
