@@ -834,17 +834,54 @@ class PurgeStallTests(unittest.TestCase):
             self.assertEqual([line["event"] for line in fx.lines()], ["start", "stalled"])
 
     def test_rule_43_a_run_that_keeps_reading_is_not_stalled_though_it_takes_longer_than_the_limit(self):
-        """GIVEN slow reads that each finish within stall_seconds while total ticks exceed the limit,
-        WHEN purged,
-        THEN Rule 43 completes without aborting."""
+        """GIVEN slow reads that each span k ticks (0 < k < stall) on a clock-driven schedule,
+        WHEN purged across more than stall ticks in total,
+        THEN Rule 43 completes without aborting because progress resets the stall timer."""
         with fixture() as fx:
             rows = fx.family(0) + fx.family(1)
-            fx.on_open = lambda path: threading.Event().wait(0.05)  # every read is slow, none for the limit
+            stall, per_read = 8, 2
+            self.assertGreater(per_read, 0)
+            self.assertLess(per_read, stall)
+            cond = threading.Condition()
+            watch_thread = threading.current_thread()
+            target: list[int | None] = [None]
+            spans: list[int] = []
+
+            def clock():
+                with cond:
+                    if (threading.current_thread() is watch_thread
+                            and target[0] is not None and fx.world.ticks < target[0]):
+                        value = fx.world.clock()
+                        cond.notify_all()
+                        return value
+                    return float(fx.world.ticks)
+
+            def on_open(path):
+                if threading.current_thread() is watch_thread:  # journal.write("start") reads before watch() starts
+                    return
+                with cond:
+                    start = fx.world.ticks
+                    goal = start + per_read
+                    target[0] = goal
+                    reached = cond.wait_for(lambda: fx.world.ticks >= goal or fx.release.is_set(), timeout=WAIT)
+                    target[0] = None
+                    span = fx.world.ticks - start
+                self.assertTrue(reached)
+                spans.append(span)
+
+            fx.use(clock=clock)
+            fx.on_open = on_open
             started = fx.world.ticks
-            results = fx.purge(rows, stall=8)  # the fake clock moves once per poll of the watch
+            results = fx.purge(rows, stall=stall)
             self.assertEqual([r.state for r in results], ["purged", "purged"])
             self.assertEqual(fx.aborted, [])
-            self.assertGreater(fx.world.ticks - started, 8)  # in all, longer than the limit
+            content_opens = [path for path in fx.opens if path != fx.journal_path]
+            self.assertEqual(len(spans), len(content_opens))
+            self.assertTrue(spans)
+            for span in spans:
+                self.assertGreater(span, 0)
+                self.assertLess(span, stall)
+            self.assertGreater(fx.world.ticks - started, stall)
 
 
 if __name__ == "__main__":
