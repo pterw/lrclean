@@ -169,6 +169,15 @@ def _check_base_outside_roots(cfg: dict, base: str) -> None:
         )
 
 
+def _check_root_links(cfg: dict, is_link) -> None:
+    """Refuse configured roots (`library_roots`, `backup_roots`, `catalog_roots`, `photo_root`) that are links."""
+    for key in ("library_roots", "backup_roots", "catalog_roots", "photo_root"):
+        items = [cfg[key]] if key == "photo_root" else cfg[key]
+        detail = mover_gate.first_root_link(items, is_link)
+        if detail:
+            raise cli_common.ConfigError(key, detail)
+
+
 def _dispatch(run: cli_common._Run) -> int:
     """Run the command for `run.args.command`, opening the work database first when main owns it."""
     cmd = run.args.command
@@ -195,6 +204,8 @@ def main(argv: list[str] | None = None, *, processes=catalogs.running_processes,
     try:
         cfg = load_config(os.path.join(base, "work", "config.json"))
         _check_base_outside_roots(cfg, base)
+        if args.command != "undo":
+            _check_root_links(cfg, is_link)
         run = cli_common._Run(args, cfg, None, base, processes, now, stat, attrs_of, exists, volume_of, free_bytes,
                    clock, opener, writer, rename, abort, scandir,
                    mover_seams.Seams(stat, attrs_of, is_link, opener, rename, remove, rmdir, makedirs, listdir,

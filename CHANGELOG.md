@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: a configured root that is itself a junction, symbolic link or mount point is refused with exit 2, naming the key, the link and its target; `undo` checks none, so a batch can always go back (#56).
 - Fixed: a command that reads the work database no longer creates, migrates or checkpoints it; a missing or older database is refused with exit 4 before anything is written, and `catalogs` refuses a linked tool folder or a running Lightroom before it creates the database (#57).
 
 ## 0.1.4 - 2026-12-07

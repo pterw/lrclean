@@ -666,6 +666,25 @@ class BackupVerifyTests(BackupCase):
                 with open(report, "rb") as handle:
                     self.assertEqual(handle.read(), b"field,data")
 
+    def test_linked_archive_root_refuses_backup_commands_before_writing(self):
+        """GIVEN an archive_roots entry that is a directory junction,
+        WHEN backup-plan, backup-run, or backup-verify runs,
+        THEN each exits 2 naming archive_roots, the link, and its target without writing."""
+        target = os.path.join(self.top, "arch1-real")
+        link = os.path.join(self.top, "arch1-link")
+        os.makedirs(target)
+        made = subprocess.run(["cmd", "/c", "mklink", "/J", link, target], capture_output=True, text=True)
+        self.assertEqual(made.returncode, 0, made.stdout + made.stderr)
+        self.addCleanup(os.rmdir, link)
+        self.write_config({**self.config, "archive_roots": [link, self.arch2]})
+        for argv in (("backup-plan",), ("backup-run", self.manifest), ("backup-verify", self.manifest)):
+            with self.subTest(command=argv[0]):
+                before = self.tree()
+                code, err = self.go(*argv)
+                self.assertEqual((code, self.tree()), (2, before), err)
+                for expected in ("archive_roots", link, target):
+                    self.assertIn(expected, err)
+
 
 if __name__ == "__main__":
     unittest.main()

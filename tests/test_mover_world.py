@@ -260,7 +260,7 @@ class MainTests(WorldCase):
                         conn=None, base=w.base, processes=None, now=w.now, stat=w.stat,
                         attrs_of=w.attrs_of, exists=os.path.exists, volume_of=w.volume_of,
                         free_bytes=w.free_bytes, clock=w.clock, opener=w.opener, writer=None,
-                        rename=w.rename, abort=w.abort, scandir=os.scandir)
+                        rename=w.rename, abort=w.abort, scandir=os.scandir, seams=w.seams())
 
     def test_the_worlds_volume_of_makes_require_archive_roots_accept_two_roots_in_one_tree(self):
         """GIVEN a World config under one temp dir
