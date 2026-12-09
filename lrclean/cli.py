@@ -101,7 +101,21 @@ _COMMANDS = {"catalogs": cli_analysis._catalogs, "inventory": cli_analysis._inve
              "backup-plan": cli_backup._backup_plan, "backup-run": cli_backup._backup_run,
              "backup-verify": cli_backup._backup_verify, "stage": cli_mover._mover(cli_mover._stage),
              "undo": cli_mover._mover(cli_mover._undo), "purge": cli_mover._mover(cli_mover._purge)}
-_NO_DATABASE = ("backup-run", "backup-verify", "undo")
+_OPEN_MODE = {
+    "catalogs": "create",
+    "inventory": "write",
+    "hash": "write",
+    "verify": "write",
+    "report": "read",
+    "rejects": "read",
+    "copies": "read",
+    "backup-plan": "read",
+    "stage": "read",
+    "purge": "read",
+    "backup-run": "none",
+    "backup-verify": "none",
+    "undo": "none",
+}
 
 
 def _positive_seconds(text: str) -> float:
@@ -168,7 +182,6 @@ def main(argv: list[str] | None = None, *, processes=catalogs.running_processes,
                                    "folder or lies inside it; move the tool folder "
                                    f"{base!r} outside the photo folder")
     db_path = os.path.join(base, "work", "lrclean.sqlite")
-    conn = None
     try:
         run = cli_common._Run(args, cfg, None, base, processes, now, stat, attrs_of, exists, volume_of, free_bytes,
                    clock, opener, writer, rename, abort, scandir,
@@ -178,9 +191,9 @@ def main(argv: list[str] | None = None, *, processes=catalogs.running_processes,
             cli_common._refuse(mover_gate.link_refusal(base, is_link, listdir))
         if args.command == "backup-plan":
             cli_backup._require_connected(run)
-        if args.command not in _NO_DATABASE:
-            conn = store.connect(db_path)
-            run = run._replace(conn=conn)
+        if args.command in ("inventory", "hash", "verify", "report", "backup-plan"):
+            with cli_common.database(run, _OPEN_MODE[args.command]) as run:
+                return _COMMANDS[args.command](run)
         return _COMMANDS[args.command](run)
     except sqlite3.DatabaseError as exc:
         return cli_common._fail(cli_common.HELD, f"{args.command} stopped on a database error at {db_path} ({exc})")
@@ -194,6 +207,3 @@ def main(argv: list[str] | None = None, *, processes=catalogs.running_processes,
         return cli_common._fail(cli_common.LIGHTROOM_RUNNING, str(exc))
     except cli_common.StepMissing as exc:
         return cli_common._fail(cli_common.STEP_MISSING, str(exc))
-    finally:
-        if conn is not None:
-            conn.close()

@@ -236,9 +236,10 @@ class BackupPlanTests(CliCase):
         return sorted(found)
 
     def test_plan_without_a_files_scan_exits_four(self):
-        """GIVEN no prior files scan,
+        """GIVEN a catalog scan with no prior files scan,
         WHEN backup-plan runs,
         THEN it exits 4 naming files scan and writes no output."""
+        self.assertEqual(self.run_cli("catalogs")[0], 0)
         code, err = self.plan()
         self.assertEqual(code, 4)
         self.assertIn("files scan", err)

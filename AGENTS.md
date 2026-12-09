@@ -67,7 +67,8 @@ Anti-patterns:
 
 - A broad `except` that hides an error's cause, or turns an unrelated error into a promised exit code. Catch the
   narrowest exception, at the call that raises it; where a handler must be broad, it prints the cause it caught.
-- Work done before a refusal: opening the work database, creating a folder or writing a file. Refusals come first.
+- Work done before a refusal that does not need it: opening the work database, creating or updating it, creating a
+  folder or writing a file. Refusals come first.
 - A message that tells you to run a command that cannot cure the cause it reports.
 - A name the tool derives from a file or catalog name (a part file, a snapshot folder) that is never checked
   against the 255-character limit.

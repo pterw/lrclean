@@ -43,6 +43,39 @@ def _create_sql(table: str, columns: tuple[str, ...]) -> str:
     return f'CREATE TABLE IF NOT EXISTS "{table}" ({", ".join(parts)})'
 
 
+class NotReady(Exception):
+    """The work database is missing or lacks a frozen column."""
+
+    def __init__(self, reason: str):
+        super().__init__(reason)
+        self.reason = reason
+
+
+def open_existing(db_path: str, *, read_only: bool) -> sqlite3.Connection:
+    """Open an existing work database at `db_path`, verify frozen columns, and return the connection.
+
+    Raises `NotReady("missing")` when nothing exists at `db_path`, or `NotReady("older")` when any
+    column of `TABLES` is absent. Never creates, migrates, changes journal mode, or commits.
+    """
+    if not os.path.exists(db_path):
+        raise NotReady("missing")
+    has_wal = os.path.exists(db_path + "-wal")
+    conn = sqlite3.connect(db_path)
+    try:
+        if read_only and has_wal:
+            conn.setconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, True)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA query_only=ON" if read_only else "PRAGMA synchronous=NORMAL")
+        for table, columns in TABLES.items():
+            have = {r["name"] for r in conn.execute(f'PRAGMA table_info("{table}")')}
+            if not set(columns).issubset(have):
+                raise NotReady("older")
+    except BaseException:
+        conn.close()
+        raise
+    return conn
+
+
 def connect(db_path: str) -> sqlite3.Connection:
     """Open or create the SQLite work database at `db_path`, migrate schema, and return the connection."""
     folder = os.path.dirname(db_path)

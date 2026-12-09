@@ -13,7 +13,7 @@ import unittest
 from unittest import mock
 
 import synth
-from lrclean import cli, cli_common, classify, paths
+from lrclean import cli, cli_common, classify, mover_list, paths, store
 from mover_world import BATCH
 
 NOW = "2026-01-01T00:00:00Z"
@@ -235,10 +235,9 @@ class OrderTests(CliCase):
     def test_issue25_a_linked_work_stops_stage_undo_and_purge_before_the_database_opens_rule_38(self):
         """GIVEN a work folder that is a directory junction,
         WHEN stage, undo, purge, or catalogs runs,
-        THEN mover commands exit 2 before opening or creating the database (Rule 38)."""
-        # catalogs on the same layout proves the layout can show a database and that catalogs opens it first
-        for argv, opens in ((("stage", "absent.csv", "--approved-sha256", "0" * 64), False),
-                            (("purge", BATCH), False), (("undo", BATCH), False), (("catalogs",), True)):
+        THEN all exit 2 before opening or creating the database, and catalogs succeeds once unlinked (Rules 6, 38)."""
+        for argv in (("stage", "absent.csv", "--approved-sha256", "0" * 64),
+                     ("purge", BATCH), ("undo", BATCH), ("catalogs",)):
             with self.subTest(argv[0]):
                 self.setUp()  # a fresh synthetic tree for each command
                 if argv[0] == "stage":
@@ -246,17 +245,24 @@ class OrderTests(CliCase):
                 work = os.path.join(self.base, "work")
                 shutil.move(os.path.join(work, "config.json"), os.path.join(self.cats, "config.json"))
                 shutil.rmtree(work)
-                self.junction(work, self.cats)
-                names = sorted(os.listdir(self.cats))
-                self.assertNotIn("lrclean.sqlite", names)
-                code, err = self.run_cli(*argv)
-                self.assertEqual(code, 2)
-                self.assertIn(work, err)
-                if opens:
-                    self.assertIn("lrclean.sqlite", os.listdir(self.cats))
-                else:
+                made = subprocess.run(["cmd", "/c", "mklink", "/J", work, self.cats], capture_output=True, text=True)
+                self.assertEqual(made.returncode, 0, made.stdout + made.stderr)
+                try:
+                    names = sorted(os.listdir(self.cats))
+                    self.assertNotIn("lrclean.sqlite", names)
+                    code, err = self.run_cli(*argv)
+                    self.assertEqual(code, 2)
+                    self.assertIn(work, err)
                     self.assertIn("is a link", err)
                     self.assertEqual(sorted(os.listdir(self.cats)), names)
+                finally:
+                    if os.path.exists(work):
+                        os.rmdir(work)
+                if argv[0] == "catalogs":
+                    os.makedirs(work)
+                    shutil.move(os.path.join(self.cats, "config.json"), os.path.join(work, "config.json"))
+                    self.assertEqual(self.run_cli("catalogs"), (0, ""))
+                    self.assertTrue(os.path.exists(os.path.join(work, "lrclean.sqlite")))
 
     def test_a_link_at_work_or_its_snapshot_folders_stops_catalogs_and_the_original_is_untouched_rule_6(self):
         """GIVEN a junction at work, work/catalogs, or a snapshot folder,
@@ -302,11 +308,11 @@ class OrderTests(CliCase):
     def test_lightroom_running_refuses_catalogs_and_copies_nothing(self):
         """GIVEN a running Lightroom process,
         WHEN catalogs runs,
-        THEN it exits 3, copies no catalogs, and stores no scan rows (Rule 6)."""
+        THEN it exits 3, copies no catalogs, and creates no work database (Rule 6)."""
         code, err = self.run_cli("catalogs", processes=lambda: ["lightroom.exe"])
         self.assertEqual(code, 3)
         self.assertFalse(os.path.exists(os.path.join(self.base, "work", "catalogs")))
-        self.assertEqual(self.rows("SELECT COUNT(*) FROM scan"), [(0,)])
+        self.assertFalse(os.path.exists(os.path.join(self.base, "work", "lrclean.sqlite")))
 
     def test_catalog_scan_reraises_an_unrelated_runtime_error(self):
         """GIVEN a process-enumeration RuntimeError unrelated to Lightroom detection,
@@ -321,16 +327,23 @@ class OrderTests(CliCase):
                 self.assertIs(caught.exception, failure)
 
     def test_steps_out_of_order_exit_with_a_message(self):
-        """GIVEN commands invoked before their prerequisite scans exist,
+        """GIVEN commands invoked before catalogs or inventory has run,
         WHEN inventory, hash, verify, or report runs,
-        THEN each exits 4 naming the required prior step (Rule 1)."""
-        cases = ((("inventory",), "run catalogs first"), (("hash",), "run inventory first"),
-                 (("verify", self.lib), "run inventory first"), (("report",), "run inventory first"))
-        for argv, message in cases:
-            with self.subTest(argv=argv):
+        THEN each exits 4 naming the required prior step and fresh folders create no database (Rule 1)."""
+        for argv in (("inventory",), ("hash",), ("verify", self.lib), ("report",)):
+            with self.subTest(fresh=argv[0]):
+                self.setUp()
                 code, err = self.run_cli(*argv)
                 self.assertEqual(code, 4)
-                self.assertIn(message, err)
+                self.assertIn("run catalogs first", err)
+                self.assertFalse(os.path.exists(os.path.join(self.base, "work", "lrclean.sqlite")))
+        for argv in (("hash",), ("report",)):
+            with self.subTest(after_catalogs=argv[0]):
+                self.setUp()
+                self.assertEqual(self.run_cli("catalogs")[0], 0)
+                code, err = self.run_cli(*argv)
+                self.assertEqual(code, 4)
+                self.assertIn("run inventory first", err)
 
     def test_report_after_a_newer_catalogs_scan_writes_nothing(self):
         """GIVEN a catalogs scan newer than the latest files scan,
@@ -675,6 +688,138 @@ class WiringTests(CliCase):
                 self.assertIn("library_roots", err)
                 self.assertIn(spelled, err)
                 self.assertFalse(os.path.exists(self.out_dir()))
+
+
+class OpenModeTests(CliCase):
+    def prepare(self):
+        self.arch1 = os.path.join(self.top, "arch1")
+        self.arch2 = os.path.join(self.top, "arch2")
+        os.makedirs(self.arch1, exist_ok=True)
+        os.makedirs(self.arch2, exist_ok=True)
+        self.write_config({**self.config, "archive_roots": [self.arch1, self.arch2]})
+        self.list_path = os.path.join(self.base, "out", "reject-removal-list.csv")
+        os.makedirs(os.path.dirname(self.list_path), exist_ok=True)
+        list_bytes = b"source,bytes,mtime_ns,sidecars,sidecar_bytes,dest_1,dest_2,twin\n"
+        with open(self.list_path, "wb") as handle:
+            handle.write(list_bytes)
+        self.list_sha = mover_list.list_sha256(list_bytes)
+        journal_dir = os.path.join(self.base, "work", "journal")
+        os.makedirs(journal_dir, exist_ok=True)
+        with open(os.path.join(journal_dir, f"mover-{BATCH}.jsonl"), "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(json.dumps({"event": "start", "op": "stage", "batch": BATCH}) + "\n")
+        src = os.path.join(self.lib, "shoot-a", "IMG_0001.ARW")
+        dst = os.path.join(self.arch1, "shoot-a", "IMG_0001.ARW")
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        with open(dst, "wb") as handle:
+            handle.write(b"a" * 100)
+        self.manifest = os.path.join(self.top, "manifest.csv")
+        with open(self.manifest, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write("source,dest,bytes,mtime_ns,action,sha256\n")
+            st = os.stat(src)
+            handle.write(f"{src},{dst},{st.st_size},{st.st_mtime_ns},copy,\n")
+
+    def command_argv(self):
+        return {
+            "catalogs": ("catalogs",),
+            "inventory": ("inventory",),
+            "hash": ("hash",),
+            "verify": ("verify", self.lib),
+            "report": ("report",),
+            "rejects": ("rejects",),
+            "copies": ("copies",),
+            "backup-plan": ("backup-plan",),
+            "stage": ("stage", self.list_path, "--approved-sha256", self.list_sha),
+            "purge": ("purge", BATCH),
+            "backup-run": ("backup-run", self.manifest),
+            "backup-verify": ("backup-verify", self.manifest),
+            "undo": ("undo", BATCH),
+        }
+
+    def db_bytes(self):
+        with open(os.path.join(self.base, "work", "lrclean.sqlite"), "rb") as handle:
+            return handle.read()
+
+    def make_older_db(self):
+        db = os.path.join(self.base, "work", "lrclean.sqlite")
+        conn = store.connect(db)
+        conn.close()
+        cols = [c for c in store.TABLES["image"] if c != "settings"]
+        raw = sqlite3.connect(db)
+        raw.execute(f'CREATE TABLE "image_old" AS SELECT {", ".join(cols)} FROM "image"')
+        raw.execute('DROP TABLE "image"')
+        raw.execute('ALTER TABLE "image_old" RENAME TO "image"')
+        raw.commit()
+        raw.close()
+
+    def test_command_open_mode_map_routes_every_command_correctly(self):
+        """GIVEN every command in the CLI open-mode map,
+        WHEN run against an older database and against a current database,
+        THEN create migrates, write/read exit 4 on older keeping bytes, read opens read-only, and none opens nothing."""
+        self.prepare()
+        expected_modes = {
+            "catalogs": "create",
+            "inventory": "write",
+            "hash": "write",
+            "verify": "write",
+            "report": "read",
+            "rejects": "read",
+            "copies": "read",
+            "backup-plan": "read",
+            "stage": "read",
+            "purge": "read",
+            "backup-run": "none",
+            "backup-verify": "none",
+            "undo": "none",
+        }
+        self.assertEqual(set(expected_modes), set(cli._OPEN_MODE))
+        volumes = lambda p: p
+        for cmd, mode in expected_modes.items():
+            with self.subTest(phase="older", cmd=cmd, mode=mode):
+                self.setUp()
+                self.prepare()
+                argvs = self.command_argv()
+                self.make_older_db()
+                before = self.db_bytes()
+                calls = []
+                real_connect, real_open = store.connect, store.open_existing
+                with mock.patch.object(cli_common.store, "connect",
+                                       side_effect=lambda p: calls.append(("connect", None)) or real_connect(p)), \
+                     mock.patch.object(cli_common.store, "open_existing",
+                                       side_effect=lambda p, *, read_only: calls.append(("open_existing", read_only)) or real_open(p, read_only=read_only)):
+                    code, err = self.run_cli(*argvs[cmd], volume_of=volumes)
+                if mode == "create":
+                    self.assertEqual((code, err), (0, ""))
+                    self.assertEqual(calls, [("connect", None)])
+                    self.assertIn("settings", [r[1] for r in self.rows('PRAGMA table_info("image")')])
+                elif mode in ("write", "read"):
+                    self.assertEqual(code, 4, err)
+                    self.assertIn("made by an older lrclean", err)
+                    self.assertEqual(self.db_bytes(), before)
+                    self.assertEqual(calls, [("open_existing", mode == "read")])
+                else:
+                    self.assertEqual(calls, [])
+                    self.assertEqual(self.db_bytes(), before)
+
+            with self.subTest(phase="current", cmd=cmd, mode=mode):
+                self.setUp()
+                self.prepare()
+                argvs = self.command_argv()
+                self.assertEqual(self.run_cli("catalogs")[0], 0)
+                self.assertEqual(self.run_cli("inventory")[0], 0)
+                calls = []
+                real_connect, real_open = store.connect, store.open_existing
+                with mock.patch.object(cli_common.store, "connect",
+                                       side_effect=lambda p: calls.append(("connect", None)) or real_connect(p)), \
+                     mock.patch.object(cli_common.store, "open_existing",
+                                       side_effect=lambda p, *, read_only: calls.append(("open_existing", read_only)) or real_open(p, read_only=read_only)):
+                    self.run_cli(*argvs[cmd], volume_of=volumes)
+                expected = {
+                    "create": [("connect", None)],
+                    "write": [("open_existing", False)],
+                    "read": [("open_existing", True)],
+                    "none": [],
+                }[mode]
+                self.assertEqual(calls, expected)
 
 
 if __name__ == "__main__":
