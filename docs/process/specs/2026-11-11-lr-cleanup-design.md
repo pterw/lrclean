@@ -737,9 +737,10 @@ to 27, 29 and 30) are not repeated here; B2 checks their result again but does n
 33. **Refusals of the whole run.** `stage` and `purge` refuse the whole run, before they read a file's content or
     write anything, in this order, with the exit code named: the list is not `out/reject-removal-list.csv` or its
     SHA-256 is not the approved one (2, rule 32, before any other read; the message prints the SHA-256 computed, so
-    the owner can compare it); `archive_roots` names fewer than two roots, a root is not a connected folder,
-    `photo_root` is missing, `live_catalog` is named in `excluded_catalogs`, or a source lies outside `photo_root`
-    or inside an archive root, a backup root or the tool's folder (2); a Lightroom process is running (3); the work
+    the owner can compare it); `archive_roots` names fewer than two roots or a root is not a connected folder;
+    `photo_root` has no drive letter or is missing (check the letter before testing the directory);
+    `live_catalog` is named in `excluded_catalogs`, or a source lies outside `photo_root`
+    or inside an archive root, a backup root or the tool's folder (all 2); a Lightroom process is running (3); the work
     database is missing or made by an older lrclean (4, checked here because the lock, freshness and coverage checks
     read the catalogs the database records); a `.lock`
     file lies beside any catalog source of the latest `catalogs` scans that is not in `excluded_catalogs` (an

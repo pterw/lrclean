@@ -70,6 +70,7 @@ Within `library_roots`, `backup_roots` or `catalog_roots`, keep only the outer f
 and backup roots must be separate. A catalog root inside a library root is fine for a whole-drive layout. The tool
 folder can sit inside a root. Place `library_roots`, `backup_roots`, `catalog_roots` and `photo_root` outside the tool folder.
 
+Use a drive-letter path for `photo_root` when running `stage` or `purge`.
 The tool folder must be on the same drive as the files `stage` moves: a file on another drive is held
 `other_volume` and stays where it is.
 

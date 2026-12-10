@@ -251,39 +251,65 @@ class WholeRunRefusalTest(unittest.TestCase):
         self.fx = Fixture(self)
 
     def test_rule33_a_clean_run_is_not_refused(self):
-        """GIVEN valid config, scans, summary, and no locks or Lightroom
+        """GIVEN valid config using an ordinary or extended drive path
         WHEN gathering refusals
-        THEN Rule 33 returns None."""
-        for op in ("stage", "purge"):
-            self.assertIsNone(self.fx.refusal(op))
+        THEN Rule 33 checks the directory and returns None."""
+        fx = self.fx
+        drive = fx.w.photo_root
+        extended = "\\\\?\\" + drive
+
+        def stat(path):
+            return fx.w.stat(drive if path == extended else path)
+
+        for root in (drive, extended):
+            for op in ("stage", "purge"):
+                with self.subTest(root=root, op=op), mock.patch.dict(fx.cfg, photo_root=root):
+                    observed = mock.Mock(side_effect=stat)
+                    self.assertIsNone(fx.refusal(op, stat=observed))
+                    self.assertIn(mock.call(root), observed.call_args_list)
 
     def test_rule33_configuration_faults_are_exit_2(self):
-        """GIVEN missing or invalid archive_roots, photo_root, or excluded live_catalog
+        """GIVEN an archive, photo-root or live-catalog configuration fault
         WHEN gathering refusals
-        THEN Rule 33 returns exit 2."""
+        THEN Rule 33 returns exit 2 in order and skips the directory stat for a no-drive root."""
         fx = self.fx
         missing = os.path.join(fx.w.tmp, "nowhere")
+        share = r"\\fixture\share\photos"
+        disconnected = [missing, fx.w.archive_roots[1]]
+
+        def stat(path):
+            if path == share:
+                return SimpleNamespace(st_mode=stat_module.S_IFDIR)
+            return fx.w.stat(path)
+
         cases = {
-            "one archive root": ("archive_roots", fx.w.archive_roots[:1], "fewer than two"),
-            "last root not connected": ("archive_roots", [fx.w.archive_roots[0], missing], missing),
-            "first root not connected": ("archive_roots", [missing, fx.w.archive_roots[1]], missing),
-            "a file in place of a root": ("archive_roots", [fx.cats[0], fx.w.archive_roots[1]], "not a connected"),
-            "photo_root missing": ("photo_root", missing, "photo_root"),
-            "a file in place of photo_root": ("photo_root", fx.cats[0], "photo_root"),
-            "live catalog excluded": ("excluded_catalogs", [fx.cats[0]], "excluded"),
+            "one archive root": ({"archive_roots": fx.w.archive_roots[:1]}, "fewer than two"),
+            "last root not connected": ({"archive_roots": [fx.w.archive_roots[0], missing]}, missing),
+            "first root not connected": ({"archive_roots": disconnected}, missing),
+            "a file in place of a root": (
+                {"archive_roots": [fx.cats[0], fx.w.archive_roots[1]]}, "not a connected"),
+            "photo_root missing": ({"photo_root": missing}, f"photo_root {missing} is missing"),
+            "a file in place of photo_root": (
+                {"photo_root": fx.cats[0]}, f"photo_root {fx.cats[0]} is missing"),
+            "photo_root without a drive letter": ({"photo_root": share}, f"photo_root {share} needs a drive letter"),
+            "disconnected archive before no-drive photo_root": (
+                {"archive_roots": disconnected, "photo_root": share}, f"the archive root {missing}"),
+            "live catalog excluded": (
+                {"live_catalog": fx.cats[0], "excluded_catalogs": [fx.cats[0]]}, "excluded"),
             "live catalog excluded in another spelling": (
-                "excluded_catalogs", [fx.cats[0].upper().replace("\\", "/")], "excluded"),
+                {"live_catalog": fx.cats[0],
+                 "excluded_catalogs": [fx.cats[0].upper().replace("\\", "/")]}, "excluded"),
         }
-        fx.cfg["live_catalog"] = fx.cats[0]
-        for name, (key, value, text) in cases.items():
+        for name, (updates, text) in cases.items():
             for op in ("stage", "purge"):
-                with self.subTest(name, op=op):
-                    cfg = dict(fx.cfg)
-                    fx.cfg[key] = value
-                    refusal = fx.refusal(op, sources=[])
-                    fx.cfg = cfg
+                with self.subTest(name, op=op), mock.patch.dict(fx.cfg, updates):
+                    observed = mock.Mock(side_effect=stat)
+                    refusal = fx.refusal(op, sources=[], stat=observed)
+                    self.assertIsNotNone(refusal, text)
                     self.assertEqual(refusal.code, 2)
                     self.assertIn(text, refusal.message)
+                    if fx.cfg["photo_root"] == share:
+                        self.assertNotIn(mock.call(share), observed.call_args_list)
 
     def test_rule33_a_source_that_may_not_be_touched_is_exit_2_wherever_it_stands(self):
         """GIVEN an off-limits source at any position in sources

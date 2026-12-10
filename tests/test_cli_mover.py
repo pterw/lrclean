@@ -6,10 +6,13 @@ import os
 import re
 import shutil
 import sqlite3
+import stat as stat_module
 import sys
 import tempfile
 import threading
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import synth
@@ -592,6 +595,60 @@ class UndoPurgeCommandTests(MoverCase):
         with self.keywords(processes=lambda: ["Lightroom.exe"]):
             self.assertEqual((invoke()[0], os.path.exists(db)), (3, False))
 
+    def _assert_no_drive_refuses_apply_before_effects(self, cmd, purge_sha=None):
+        """Use an approved list or journal and a simulated share to observe the Rule 33 refusal."""
+        share = r"\\fixture\share\photos"
+        journal = Path(self.journal())
+
+        def on_share(path):
+            return os.path.join(share, os.path.relpath(path, self.w.photo_root))
+
+        if cmd == "stage":
+            _, size, stamp, _, _, dests, _ = self.second
+            source = on_share(self.second[0])
+            self.list_path, self.sha = self.removal_list([(source, size, stamp, (), 0, dests, "")])
+            command = [cmd, self.list_path, "--apply", "--approved-sha256", self.sha]
+            evidence = self.list_path
+            self.assertFalse(journal.exists())
+        else:
+            lines = [json.loads(line) for line in journal.read_text(encoding="utf-8").splitlines()]
+            self.assertTrue(any(line.get("state") == "staged" for line in lines))
+            for line in lines:
+                if "original" in line:
+                    line["original"] = on_share(line["original"])
+            journal.write_text("".join(json.dumps(line) + "\n" for line in lines),
+                               encoding="utf-8", newline="\n")
+            command = [cmd, BATCH, "--apply", "--approved-sha256", purge_sha]
+            evidence = str(journal)
+
+        def stat(path):
+            if path == share:
+                return SimpleNamespace(st_mode=stat_module.S_IFDIR)
+            return self.w.stat(path)
+
+        config = Path(self.w.base, "work", "config.json")
+        parsed = json.loads(config.read_text(encoding="utf-8"))
+        parsed["photo_root"] = share
+        config.write_text(json.dumps(parsed), encoding="utf-8", newline="\n")
+        before = self.tree()
+        observed_stat = mock.Mock(side_effect=stat)
+        opener = mock.Mock(wraps=self.w.opener)
+        writes = {name: mock.Mock(side_effect=AssertionError(name))
+                  for name in ("append", "write", "rename", "remove", "rmdir", "makedirs")}
+        with self.keywords(stat=observed_stat, opener=opener, **writes), \
+                mock.patch.object(store, "connect", wraps=store.connect) as create, \
+                mock.patch.object(store, "open_existing", wraps=store.open_existing) as existing:
+            code, _out, err = self.w.main(*command)
+        self.assertEqual(code, 2, err)
+        self.assertIn(f"photo_root {share} needs a drive letter", err)
+        self.assertNotIn(mock.call(share), observed_stat.call_args_list)
+        create.assert_not_called()
+        existing.assert_not_called()
+        self.assertEqual(opener.call_args_list, [mock.call(evidence)])
+        for write in writes.values():
+            write.assert_not_called()
+        self.assertEqual(self.tree(), before)
+
     def _assert_older_db_before_lock(self, cmd):
         MoverCase.setUp(self) if cmd == "stage" else self.setUp()
         path = self._db_path()
@@ -608,7 +665,7 @@ class UndoPurgeCommandTests(MoverCase):
             self.assertEqual(handle.read(), before_db)
 
     def test_rule33_refusals_without_database_precede_open_and_older_db_precedes_lock(self):
-        """GIVEN a missing or older database alongside approval, config, Lightroom, and lock faults,
+        """GIVEN a missing or older database alongside approval, config (including no-drive), Lightroom, and lock faults,
         WHEN stage or purge runs,
         THEN phase-1 refusals precede exit 4 with no database created, and exit 4 precedes lock exit 3 (Rule 33)."""
         with self.subTest("stage missing db phase 1"):
@@ -618,6 +675,9 @@ class UndoPurgeCommandTests(MoverCase):
             self._assert_phase1_precedes_open(lambda: self.stage(apply=False))
             code, _out, err = self.stage(sha="ab" * 32, apply=False)
             self.assertEqual((code, self.sha in err, os.path.exists(db)), (2, True, False))
+
+        with self.subTest("stage apply no drive letter"):
+            self._assert_no_drive_refuses_apply_before_effects("stage")
 
         with self.subTest("purge missing db phase 1 and dry run"):
             self.setUp()
@@ -633,6 +693,9 @@ class UndoPurgeCommandTests(MoverCase):
                 self.assertEqual((code, purge_sha in err, os.path.exists(db)), (2, True, False))
             code, _out, err = self.w.main("purge", BATCH)
             self.assertEqual((code, "run catalogs first" in err, os.path.exists(db)), (4, True, False))
+
+        with self.subTest("purge apply no drive letter"):
+            self._assert_no_drive_refuses_apply_before_effects("purge", purge_sha)
 
         for cmd in ("stage", "purge"):
             with self.subTest(older_db_before_lock=cmd):

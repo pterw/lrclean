@@ -56,19 +56,23 @@ def _source_problem(sources, *, photo_root: str, keep_out: list[str]) -> str:
 
 
 def _config_problem(cfg: dict, base: str, stat, sources) -> str:
-    """Validate mover archive/photo/excluded catalog config and source placement; return problem text or ''."""
+    """Return the first configuration problem in rule 33 order, or ''."""
     roots, photo_root = cfg.get("archive_roots") or [], cfg.get("photo_root") or ""
-    live, excluded = cfg.get("live_catalog"), {paths.norm(p) for p in cfg.get("excluded_catalogs") or []}
-    gone = next((root for root in roots if not _is_dir(root, stat)), "")
-    checks = [
-        ("archive_roots names fewer than two roots", len(roots) < 2),
-        (f"the archive root {gone} is not a connected folder", bool(gone)),
-        (f"photo_root {photo_root} is missing", not _is_dir(photo_root, stat)),
-        ("the live catalog is named in excluded_catalogs", bool(live) and paths.norm(live) in excluded),
-    ]
-    found = next((text for text, bad in checks if bad), "")
-    return found or _source_problem(sources, photo_root=photo_root,
-                                    keep_out=[*roots, *(cfg.get("backup_roots") or []), base])
+    if len(roots) < 2:
+        return "archive_roots names fewer than two roots"
+    for root in roots:
+        if not _is_dir(root, stat):
+            return f"the archive root {root} is not a connected folder"
+    if photo_root and not paths.volume(photo_root):
+        return f"photo_root {photo_root} needs a drive letter"
+    if not _is_dir(photo_root, stat):
+        return f"photo_root {photo_root} is missing"
+    live = cfg.get("live_catalog")
+    excluded = {paths.norm(p) for p in cfg.get("excluded_catalogs") or []}
+    if live and paths.norm(live) in excluded:
+        return "the live catalog is named in excluded_catalogs"
+    return _source_problem(sources, photo_root=photo_root,
+                           keep_out=[*roots, *(cfg.get("backup_roots") or []), base])
 
 
 def _lightroom(processes) -> str:
