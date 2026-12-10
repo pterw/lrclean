@@ -7,6 +7,7 @@ import os
 from collections import defaultdict
 from collections.abc import Sequence
 
+from lrclean import list_proof
 from lrclean.reject_out import SummaryInput, write_csv
 from lrclean.report import GENERATED
 
@@ -39,9 +40,7 @@ def unhashed_line(unhashed: int) -> str:
 
 def _summary(built, summary: SummaryInput, list_sha256: str, unhashed: int) -> str:
     """Render the full copies-summary.md markdown text for built results and return it."""
-    lines = ["# Unrecorded copies", f"{GENERATED}{summary.generated}", "", "## Scans", ""]
-    lines += [f"- {s['kind']} scan {s['id']} of {s['root']}: {s['status']}, finished {s['finished']}"
-              for s in summary.scans] or ["- none"]
+    lines = ["# Unrecorded copies", f"{GENERATED}{summary.generated}", "", *list_proof.scan_lines(summary.scans)]
     lines += _class_lines("Class (a): copies with a kept twin", [r for r in built.rows if r.twin])
     lines += _class_lines("Class (b): copies of a reject", [r for r in built.rows if not r.twin])
     lines += ["", "## Examined", "",
@@ -54,7 +53,7 @@ def _summary(built, summary: SummaryInput, list_sha256: str, unhashed: int) -> s
     lines += ([f"- {v.source}: {v.status}" for v in summary.views if v.excluded]
               + [f"- limiting: {cause}" for cause in summary.limiting]
               + ([unhashed_line(unhashed)] if unhashed else [])) or ["- none"]
-    lines += ["", "## Removal list", "", f"- SHA-256: {list_sha256}"]
+    lines += ["", *list_proof.removal_lines(list_sha256)]
     return "\n".join(lines) + "\n"
 
 

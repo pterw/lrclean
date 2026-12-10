@@ -1,14 +1,11 @@
 """The refusals of the whole run and the two approvals of the B2 mover (rules 32 to 34)."""
 
 import os
-import re
 import stat as stat_module
 from typing import NamedTuple
 
-from lrclean import backup_plan, catalogs, classify, mover_list, paths, store
+from lrclean import backup_plan, catalogs, classify, list_proof, mover_list, paths, store
 
-_SCAN_LINE = re.compile(r"^- (\w+) scan (\d+) of ", re.MULTILINE)
-_LIST_LINE = re.compile(r"^## Removal list\r?\n\r?\n- SHA-256: ([0-9a-f]{64})\r?$", re.MULTILINE)
 _RERUN = "run catalogs and {command} again: the list is older than the latest scans and must not be acted on"
 
 
@@ -187,9 +184,7 @@ def _unexplained_stale(cfg: dict, ctx, conn, active_stale: list[str], coverage) 
 
 def _freshness(cfg: dict, ctx, conn, cats, stale, list_sha256, listing, excluded, coverage) -> str:
     """Verify list summary freshness, SHA-256 match, catalog roles, and staleness (rule 34); return refusal text or ''."""
-    text = _summary_text(ctx, listing)
-    named = None if text is None else {(kind, int(number)) for kind, number in _SCAN_LINE.findall(text)}
-    listed = _LIST_LINE.search(text or "")
+    named, listed = list_proof.parse(_summary_text(ctx, listing))
     latest = {("catalogs", s["id"]) for s in store.latest_scans(conn, "catalogs")}
     live, old = cfg.get("live_catalog"), cfg.get("old_states") or []
     changed = next((c["source_path"] for c in cats
@@ -201,7 +196,7 @@ def _freshness(cfg: dict, ctx, conn, cats, stale, list_sha256, listing, excluded
         (f"out/{listing.summary} is missing or unreadable", named is None),
         ("the scans the summary names are not the latest catalogs scans", named != latest),
         (f"the summary does not name the SHA-256 of this list, so the list is not the one {listing.command} wrote",
-         not (list_sha256 and listed and listed.group(1) == list_sha256)),
+         not (list_sha256 and listed == list_sha256)),
         (f"a catalog changed since its snapshot: {stale_fresh[0] if stale_fresh else ''}", bool(stale_fresh)),
     ]
     found = next((text for text, bad in problems if bad), "")
