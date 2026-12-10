@@ -11,7 +11,7 @@ from collections import Counter, defaultdict
 from collections.abc import Collection
 from typing import NamedTuple
 
-from lrclean import inventory, paths, store
+from lrclean import hashing, inventory, paths, store
 
 NOT_RECORDED = "not recorded by the catalogs that could be read; coverage incomplete: "
 
@@ -225,7 +225,8 @@ def _valid_hashes(conn, files) -> dict[int, _Hash]:
     found = {}
     for h in conn.execute('SELECT file_id, file_index, size, mtime_ns, sample, "full" FROM "hash"'):
         f = by_id.get(h["file_id"])
-        if f and (h["file_index"], h["size"], h["mtime_ns"]) == (f["file_index"], f["size"], f["mtime_ns"]):
+        if f and hashing.stored_hash_matches_file(
+                (h["size"], h["mtime_ns"], h["file_index"]), (f["size"], f["mtime_ns"], f["file_index"])):
             found[f["id"]] = _Hash(h["sample"] or "", h["full"] or "")
     return found
 

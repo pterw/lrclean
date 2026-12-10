@@ -34,6 +34,19 @@ def full_hash(path: str, opener=open_binary) -> str:
     return digest.hexdigest()
 
 
+_FileFacts = tuple[int | None, int | None, int | None]
+
+
+def stored_hash_matches_file(stored: _FileFacts, file_facts: _FileFacts) -> bool:
+    """Return whether a hash still matches the file's (size, mtime_ns, file_index) facts (rule 9)."""
+    return stored == file_facts
+
+
+def stat_matches_file(st: os.stat_result, file_facts: _FileFacts) -> bool:
+    """Return whether the stat matches (size, mtime_ns, file_index), with a signed inode (rule 9)."""
+    return (st.st_size, st.st_mtime_ns, paths.signed64(st.st_ino)) == file_facts
+
+
 def hash_one(conn, file_row, *, want_full: bool, opener=open_binary, stat=os.stat,
              now=store.utc_now) -> str:
     """Sample- and optionally full-hash one file_row if unchanged and not a placeholder; return status string."""
@@ -43,15 +56,15 @@ def hash_one(conn, file_row, *, want_full: bool, opener=open_binary, stat=os.sta
     try:
         st = stat(paths.fs_path(path))
         placeholder = paths.is_placeholder(getattr(st, "st_file_attributes", 0))
-        if placeholder or (st.st_size, st.st_mtime_ns, paths.signed64(st.st_ino)) != (
-                file_row["size"], file_row["mtime_ns"], file_row["file_index"]):
+        file_facts = (file_row["size"], file_row["mtime_ns"], file_row["file_index"])
+        if placeholder or not stat_matches_file(st, file_facts):
             conn.execute('DELETE FROM "hash" WHERE file_id = ?', (file_row["id"],))
             conn.commit()
             return "skipped_placeholder" if placeholder else "changed"
         old = conn.execute('SELECT * FROM "hash" WHERE file_id = ?',
                            (file_row["id"],)).fetchone()
-        valid = old is not None and (old["file_index"], old["size"], old["mtime_ns"]) == (
-            file_row["file_index"], file_row["size"], file_row["mtime_ns"])
+        valid = old is not None and stored_hash_matches_file(
+            (old["size"], old["mtime_ns"], old["file_index"]), file_facts)
         sample = old["sample"] if valid and old["sample"] else None
         full = old["full"] if valid and old["full"] else None
         if sample and (full or not want_full):

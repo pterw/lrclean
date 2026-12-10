@@ -151,7 +151,9 @@ def _candidates(files, hashes: reject_twin.HashIndex) -> list[_Cand]:
         first, *rest = grouped[pn]
         mine = _triple(first)
         hashed = hashes.by_path.get(pn)
-        counted = hashed if hashed and (hashed.size, hashed.mtime_ns, hashed.file_index) == mine else None
+        counted = None
+        if hashed and hashing.stored_hash_matches_file((hashed.size, hashed.mtime_ns, hashed.file_index), mine):
+            counted = hashed
         out.append(_Cand(pn, first["path_orig"], *mine, any(r["placeholder"] for r in grouped[pn]),
                          all(_triple(r) == mine for r in rest), counted))
     return out
@@ -182,7 +184,8 @@ def _placeholder(c: _Cand, w: _World) -> bool:
 def _changed(c: _Cand, w: _World) -> bool:
     """Decide whether the candidate is inconsistent across scans or changed on disk since inventory; return bool."""
     st = w.st.get(paths.fs_path(c.path))
-    return not c.consistent or st is None or (st.st_size, st.st_mtime_ns, paths.signed64(st.st_ino)) != (c.size, c.mtime_ns, c.file_index)
+    return (not c.consistent or st is None
+            or not hashing.stat_matches_file(st, (c.size, c.mtime_ns, c.file_index)))
 
 
 def _archive(c: _Cand, w: _World) -> list[tuple[str, str]]:
