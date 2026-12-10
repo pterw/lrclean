@@ -9,6 +9,8 @@
 - Fixed: stage requires the matching removal-list digest in the final summary section (#99).
 - Internal: the open mode, the removal-list proof and stored-hash validity are each decided in one place (#93,
   #95, #96).
+- Known limit: a cross-directory rename on an exFAT or FAT32 source volume can change the file index.
+  Stage's post-rename identity check rejects that change (#19).
 
 ## 0.1.5 - 2026-12-09
 
