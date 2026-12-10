@@ -10,7 +10,7 @@ import os
 from collections.abc import Mapping, Sequence
 from typing import NamedTuple
 
-from lrclean import inventory, paths, store
+from lrclean import hashing, inventory, paths, store
 
 _COUNTING_ROWS = (
     'SELECT p.path_norm, p.path_orig, p.size, p.mtime_ns, p.file_index, '
@@ -43,7 +43,7 @@ def _counted(conn, scan_id: int):
     """Yield `Hashed` records for non-excluded files in `scan_id` whose full hash matches current file facts."""
     for row in conn.execute(_COUNTING_ROWS, (scan_id, "lrdata", inventory.UNREADABLE, inventory.LINK)):
         mine = (row["size"], row["mtime_ns"], row["file_index"])
-        valid = (row["h_size"], row["h_mtime_ns"], row["h_file_index"]) == mine
+        valid = hashing.stored_hash_matches_file((row["h_size"], row["h_mtime_ns"], row["h_file_index"]), mine)
         if row["full"] and valid and row["hash_volume"] == row["volume"]:
             yield Hashed(row["path_norm"], row["path_orig"], *mine, row["full"])
 
@@ -70,7 +70,7 @@ def _stat_now(hashed: Hashed, stat):
         st = stat(paths.fs_path(hashed.path_orig))
     except OSError:
         return None
-    return st if (st.st_size, st.st_mtime_ns, paths.signed64(st.st_ino)) == (hashed.size, hashed.mtime_ns, hashed.file_index) else None
+    return st if hashing.stat_matches_file(st, (hashed.size, hashed.mtime_ns, hashed.file_index)) else None
 
 
 def _is_placeholder(hashed: Hashed, st, attrs_of) -> bool:

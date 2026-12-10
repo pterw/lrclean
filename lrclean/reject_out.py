@@ -9,7 +9,7 @@ from collections import Counter
 from collections.abc import Sequence
 from typing import NamedTuple
 
-from lrclean import paths
+from lrclean import list_proof, paths
 from lrclean.report import GENERATED
 from lrclean.rejects import VERDICTS, CatalogView, Reject, partly_rejected, relative_only_flags
 
@@ -71,9 +71,7 @@ def _summary(rejects: Sequence[Reject], summary: SummaryInput, list_sha256: str)
     for r in rejects:
         size[r.verdict] += 0 if paths.norm(r.path) in side else r.bytes + r.sidecar_bytes
     rejecting = Counter(entry for r in rejects for entry in r.rejected_by)
-    lines = ["# Reject check", f"{GENERATED}{summary.generated}", "", "## Scans", ""]
-    lines += [f"- {s['kind']} scan {s['id']} of {s['root']}: {s['status']}, finished {s['finished']}"
-              for s in summary.scans] or ["- none"]
+    lines = ["# Reject check", f"{GENERATED}{summary.generated}", "", *list_proof.scan_lines(summary.scans)]
     lines += ["", "## Per verdict", "", "| verdict | files | bytes |", "| --- | ---: | ---: |"]
     lines += [f"| {v} | {files[v]} | {size[v]} |" for v in VERDICTS]
     lines += ["", "## Per catalog", ""]
@@ -92,7 +90,7 @@ def _summary(rejects: Sequence[Reject], summary: SummaryInput, list_sha256: str)
     lines += ["", "## Not checked", ""]
     lines += ([f"- {v.source}: {v.status}" for v in summary.views if v.excluded]
               + [f"- limiting: {cause}" for cause in summary.limiting]) or ["- none"]
-    lines += ["", NEVER_READ, "", "## Removal list", "", f"- SHA-256: {list_sha256}"]
+    lines += ["", NEVER_READ, "", *list_proof.removal_lines(list_sha256)]
     return "\n".join(lines) + "\n"
 
 

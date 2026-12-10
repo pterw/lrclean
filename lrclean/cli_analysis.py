@@ -224,7 +224,8 @@ def _unhashed(conn, files, hashes, photo_root: str) -> int:
                 or not backup_plan.is_inside(r["path_orig"], photo_root, below_only=True)):
             continue
         h = rows.get(r["id"])
-        if h and h["sample"] and (h["size"], h["mtime_ns"], h["file_index"]) == (r["size"], r["mtime_ns"], r["file_index"]):
+        if h and h["sample"] and hashing.stored_hash_matches_file(
+                (h["size"], h["mtime_ns"], h["file_index"]), (r["size"], r["mtime_ns"], r["file_index"])):
             groups.setdefault((r["size"], h["sample"]), set()).add(r["path_norm"])
         else:
             missing.add(r["path_norm"])

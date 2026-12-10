@@ -43,6 +43,7 @@ class World:
         self.archive_roots = [os.path.join(self.tmp, "archive-1"), os.path.join(self.tmp, "archive-2")]
         self.links: set[str] = set()
         self.ids: dict[str, tuple] = {}  # path -> (dev, ino); None keeps that field's computed value
+        self.filesystems: dict[str, str | None] = {}
         self.attrs: dict[str, int] = {}
         self.aborted: list = []
         self.ticks = 0
@@ -197,6 +198,14 @@ class World:
         self._inside(path)
         return FREE
 
+    def filesystem_of(self, path) -> str | None:
+        self._inside(path)
+        by_norm = {paths.norm(key): value for key, value in self.filesystems.items()}
+        for candidate in (paths.norm(os.path.abspath(path)), paths.volume(path)):
+            if candidate and candidate in by_norm:
+                return by_norm[candidate]
+        return "NTFS"
+
     def seams(self) -> Seams:
         return Seams(self.stat, self.attrs_of, self.is_link, self.opener, self.rename, self.remove,
                      self.rmdir, self.makedirs, self.listdir, self.append, self.write, self.clock,
@@ -235,8 +244,8 @@ class World:
 
     def cli_keywords(self) -> dict:
         return {"processes": lambda: [], "now": self.now, "stat": self.stat, "attrs_of": self.attrs_of,
-                "volume_of": self.volume_of, "free_bytes": self.free_bytes, "clock": self.clock,
-                "opener": self.opener, "rename": self.rename, "abort": self.abort,
+                "volume_of": self.volume_of, "free_bytes": self.free_bytes, "filesystem_of": self.filesystem_of,
+                "clock": self.clock, "opener": self.opener, "rename": self.rename, "abort": self.abort,
                 "is_link": self.is_link, "remove": self.remove, "rmdir": self.rmdir,
                 "makedirs": self.makedirs, "listdir": self.listdir, "append": self.append,
                 "write": self.write, "scandir": self.scandir, "exists": self.exists}

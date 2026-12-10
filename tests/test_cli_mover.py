@@ -6,14 +6,17 @@ import os
 import re
 import shutil
 import sqlite3
+import stat as stat_module
 import sys
 import tempfile
 import threading
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import synth
-from lrclean import cli, cli_mover, mover_files, mover_journal, mover_purge, mover_seams, store
+from lrclean import cli, cli_mover, mover_files, mover_journal, mover_purge, mover_seams, paths, store
 from mover_world import BATCH, World
 
 MTIME = 1_700_000_000_000_000_000
@@ -465,6 +468,249 @@ class StageCommandTests(MoverCase):
         self.w.links = set()  # work/staging does not exist yet, and that is no refusal
         self.assertEqual(self.stage()[0], 0)
 
+    def test_rule33_stage_refuses_non_ntfs_or_unknown_source_or_staging_before_db_or_reads(self):
+        """GIVEN a non-NTFS or unidentified source or staging volume (and non-NTFS archive volumes)
+        WHEN stage dry-run or --apply runs
+        THEN non-NTFS/unknown source or staging exits 2 before DB open, photo reads, staging, or journal writes (Rule 33)."""
+        for target_label, target_path_fn in (("photo_root", lambda: self.w.photo_root), ("staging", lambda: self.w.base)):
+            for fs_value in ("exFAT", "FAT32", None):
+                for apply in (False, True):
+                    with self.subTest(target=target_label, fs=fs_value, apply=apply):
+                        self.setUp()
+                        real_opener = self.w.opener
+                        target_path = target_path_fn()
+                        self.w.filesystems = {target_path: fs_value}
+                        os.remove(os.path.join(self.w.base, "work", "lrclean.sqlite"))  # proves refusal precedes DB open
+                        opened = []
+
+                        def guarded_opener(path):
+                            opened.append(path)
+                            if paths.norm(path) != paths.norm(self.list_path):
+                                raise AssertionError(f"unexpected file read before refusal: {path}")
+                            return real_opener(path)
+
+                        before = self.tree()
+                        with mock.patch.object(self.w, "opener", guarded_opener):
+                            code, _out, err = self.stage(apply=apply)
+                        self.assertEqual((code, self.tree()), (2, before))
+                        self.assertEqual(opened, [self.list_path])
+                        self.assertIn(target_path, err)
+                        self.assertIn(fs_value or "could not be identified", err)
+                        self.assertFalse(os.path.exists(self.journal()))
+                        self.assertFalse(os.path.exists(os.path.join(self.w.base, "work", "staging")))
+        with self.subTest("non-NTFS archive roots stay allowed on NTFS source/staging"):
+            self.setUp()
+            self.w.filesystems = {root: "exFAT" for root in self.w.archive_roots}
+            self.assertEqual(self.stage(apply=False)[0], 0)
+            self.assertEqual(self.stage(apply=True)[0], 0)
+        for mode, aliased_fs, path_ok, expect_code in (
+            ("aliased_exFAT", "exFAT", True, 2),
+            ("aliased_FAT32", "FAT32", True, 2),
+            ("lookup_error", "NTFS", False, 2),
+            ("ordinary_NTFS", "NTFS", True, 0),
+        ):
+            for apply in (False, True):
+                with self.subTest(native=mode, apply=apply):
+                    self.setUp()
+                    real_opener = self.w.opener
+                    opened = []
+
+                    def guarded_opener(path):
+                        opened.append(path)
+                        if expect_code == 2 and paths.norm(path) != paths.norm(self.list_path):
+                            raise AssertionError(f"unexpected file read before refusal: {path}")
+                        return real_opener(path)
+
+                    def vpath(query, buf, _size):
+                        if not path_ok:
+                            return 0
+                        if paths.norm(query) in (paths.norm(self.w.photo_root), paths.norm(self.w.base)):
+                            buf.value = "P:\\" if aliased_fs != "NTFS" else "C:\\"
+                        else:
+                            buf.value = "C:\\"
+                        return 1
+
+                    def vinfo(root, _vn, _vs, _ser, _mc, _fl, buf, _sz):
+                        buf.value = aliased_fs if root.lower() == "p:\\" else "NTFS"
+                        return 1
+
+                    if expect_code == 2:
+                        os.remove(os.path.join(self.w.base, "work", "lrclean.sqlite"))
+                    before = self.tree()
+                    with (self.keywords(filesystem_of=mover_files.filesystem_of, opener=guarded_opener),
+                          mock.patch.object(mover_files.os, "name", "nt"),
+                          mock.patch.object(mover_files, "_volume_path_fn", return_value=vpath),
+                          mock.patch.object(mover_files, "_volume_info_fn", return_value=vinfo)):
+                        code, _out, err = self.stage(apply=apply)
+                    self.assertEqual(code, expect_code)
+                    if expect_code == 2:
+                        self.assertEqual(self.tree(), before)
+                        self.assertEqual(opened, [self.list_path])
+                        self.assertIn(aliased_fs if path_ok else "could not be identified", err)
+                        self.assertFalse(os.path.exists(self.journal()))
+                        self.assertFalse(os.path.exists(os.path.join(self.w.base, "work", "staging")))
+
+    def test_rule44_failed_rollback_reports_staged_path_or_uncertain_placement(self):
+        """GIVEN a failed forward rename followed by a clean rollback, a failed rollback in staging, or uncertain placement
+        WHEN stage --apply runs
+        THEN clean rollback keeps put-back text while failed rollback exits 6 naming the journal and staged path or uncertainty (B2-2, Rule 44)."""
+        for mode in ("verified_staged", "uncertain", "clean_rollback"):
+            with self.subTest(mode=mode):
+                self.setUp()
+                staged = self.staged(self.first[0])
+                sidecar = self.first[3][0]
+                self.assertNotEqual(os.path.normcase(staged), os.path.normcase(self.first[0]))
+                rollback_failed = [False]
+                real_rename, real_stat = self.w.rename, self.w.stat
+
+                def rename(src, dst):
+                    if os.path.normcase(src) == os.path.normcase(sidecar):
+                        raise PermissionError("injected forward failure")
+                    if mode != "clean_rollback" and os.path.normcase(src) == os.path.normcase(staged):
+                        rollback_failed[0] = True
+                        raise PermissionError("injected rollback failure")
+                    return real_rename(src, dst)
+
+                def stat(path):
+                    if mode == "uncertain" and rollback_failed[0] and os.path.normcase(path) == os.path.normcase(staged):
+                        raise PermissionError("cannot verify staged placement")
+                    return real_stat(path)
+
+                with self.keywords(rename=rename, stat=stat):
+                    code, out, err = self.stage()
+                self.assertEqual(code, 6)
+                self.assertEqual(self.rows_in(out, "held"), 1)
+                self.assertIn(self.journal(), out)
+                if mode == "clean_rollback":
+                    self.assertEqual(self.rows_in(out, "staged"), 1)
+                    self.assertIn("a rename failed and the row's files were put back", out)
+                    self.assertIn("their files stayed where they are", err)
+                else:
+                    self.assertEqual(self.rows_in(out, "staged"), 0)
+                    self.assertTrue(os.path.exists(self.second[0]))
+                    self.assertNotIn("were put back", out)
+                    self.assertNotIn("stayed where they are", err)
+                    self.assertNotIn("held rows stay where they are", err)
+                    self.assertIn(self.journal(), err)
+                    self.assertIn(f"out/stage-{BATCH}.csv", err)
+                    if mode == "verified_staged":
+                        self.assertIn(staged, out)
+                        self.assertIn(staged, err)
+                        self.assertIn("remain in staging", out)
+                    else:
+                        self.assertIn("uncertain", out)
+                        self.assertIn("uncertain", err)
+
+        with self.subTest(mode="clean_then_halted"):
+            self.setUp()
+            row2 = self.add_row(3, ("xmp",))
+            row3 = self.add_row(4, ())
+            self.list_path, self.sha = self.removal_list([self.first, row2, row3])
+            row0_bytes = Path(self.first[0]).read_bytes()
+            row2_bytes = Path(row2[0]).read_bytes()
+            row3_bytes = Path(row3[0]).read_bytes()
+            row2_staged = self.staged(row2[0])
+            self.assertNotEqual(os.path.normcase(self.first[0]), os.path.normcase(row2[0]))
+            self.assertNotEqual(os.path.normcase(row2[0]), os.path.normcase(row3[0]))
+            real_rename = self.w.rename
+
+            def rename_clean_then_halt(src, dst):
+                if os.path.normcase(src) in (os.path.normcase(self.first[3][0]), os.path.normcase(row2[3][0])):
+                    raise PermissionError("injected forward failure")
+                if os.path.normcase(src) == os.path.normcase(row2_staged):
+                    raise PermissionError("injected rollback failure")
+                return real_rename(src, dst)
+
+            with self.keywords(rename=rename_clean_then_halt):
+                code, out, err = self.stage()
+            self.assertEqual(code, 6)
+            self.assertEqual(self.rows_in(out, "held"), 2)
+            self.assertIn("0 held " + self.first[0] + " rename_failed", out)
+            self.assertIn("1 held " + row2[0] + " rollback_failed", out)
+            self.assertNotIn(row3[0], out)
+            self.assertIn("rename_failed: a rename failed and the row's files were put back", out)
+            self.assertIn("rollback_failed:", out)
+            self.assertIn(row2_staged, out)
+            self.assertIn(row2_staged, err)
+            self.assertIn(self.journal(), err)
+            self.assertNotIn("put back", err)
+            self.assertTrue(os.path.exists(self.first[0]))
+            self.assertEqual(Path(self.first[0]).read_bytes(), row0_bytes)
+            self.assertFalse(os.path.exists(self.staged(self.first[0])))
+            self.assertFalse(os.path.exists(row2[0]))
+            self.assertTrue(os.path.exists(row2_staged))
+            self.assertEqual(Path(row2_staged).read_bytes(), row2_bytes)
+            self.assertTrue(os.path.exists(row2[3][0]))
+            self.assertTrue(os.path.exists(row3[0]))
+            self.assertEqual(Path(row3[0]).read_bytes(), row3_bytes)
+            self.assertFalse(os.path.exists(self.staged(row3[0])))
+            self.assertTrue(os.path.exists(self.journal()))
+
+        with self.subTest(mode="csv_write_fail"):
+            self.setUp()
+            staged = self.staged(self.first[0])
+            sidecar = self.first[3][0]
+            real_rename, real_write = self.w.rename, self.w.write
+            csv_path = os.path.join(self.out, f"stage-{BATCH}.csv")
+            write_failed = [False]
+
+            def rename_halt(src, dst):
+                if os.path.normcase(src) == os.path.normcase(sidecar):
+                    raise PermissionError("injected forward failure")
+                if os.path.normcase(src) == os.path.normcase(staged):
+                    raise PermissionError("injected rollback failure")
+                return real_rename(src, dst)
+
+            def fail_csv_write(path, data):
+                if os.path.normcase(path) == os.path.normcase(csv_path):
+                    write_failed[0] = True
+                    raise PermissionError("injected csv write error")
+                return real_write(path, data)
+
+            with self.keywords(rename=rename_halt, write=fail_csv_write):
+                code, out, err = self.stage()
+            self.assertTrue(write_failed[0])
+            self.assertEqual(code, 6)
+            self.assertIn(staged, err)
+            self.assertIn(self.journal(), err)
+            self.assertNotIn(f"results {csv_path}", out)
+            self.assertNotIn(f"results written to out/stage-{BATCH}.csv", err)
+            self.assertFalse(os.path.exists(csv_path))
+            self.assertTrue(os.path.exists(self.journal()))
+
+        with self.subTest(mode="unreadable_journal"):
+            self.setUp()
+            staged = self.staged(self.first[0])
+            sidecar = self.first[3][0]
+            real_rename, real_opener = self.w.rename, self.w.opener
+            rollback_failed = [False]
+            journal_read_failed = [False]
+
+            def rename_halt(src, dst):
+                if os.path.normcase(src) == os.path.normcase(sidecar):
+                    raise PermissionError("injected forward failure")
+                if os.path.normcase(src) == os.path.normcase(staged):
+                    rollback_failed[0] = True
+                    raise PermissionError("injected rollback failure")
+                return real_rename(src, dst)
+
+            def fail_journal_read(path):
+                if rollback_failed[0] and os.path.normcase(path) == os.path.normcase(self.journal()):
+                    journal_read_failed[0] = True
+                    raise PermissionError("injected journal read error")
+                return real_opener(path)
+
+            with self.keywords(rename=rename_halt, opener=fail_journal_read):
+                code, out, err = self.stage()
+            self.assertTrue(journal_read_failed[0])
+            self.assertEqual(code, 6)
+            self.assertIn("uncertain", out)
+            self.assertIn("uncertain", err)
+            self.assertIn(self.journal(), out)
+            self.assertIn(self.journal(), err)
+            self.assertNotIn("results ", out)
+            self.assertNotIn("results written to", err)
+
 class UndoPurgeCommandTests(MoverCase):
     def setUp(self):
         super().setUp()
@@ -592,6 +838,60 @@ class UndoPurgeCommandTests(MoverCase):
         with self.keywords(processes=lambda: ["Lightroom.exe"]):
             self.assertEqual((invoke()[0], os.path.exists(db)), (3, False))
 
+    def _assert_no_drive_refuses_apply_before_effects(self, cmd, purge_sha=None):
+        """Use an approved list or journal and a simulated share to observe the Rule 33 refusal."""
+        share = r"\\fixture\share\photos"
+        journal = Path(self.journal())
+
+        def on_share(path):
+            return os.path.join(share, os.path.relpath(path, self.w.photo_root))
+
+        if cmd == "stage":
+            _, size, stamp, _, _, dests, _ = self.second
+            source = on_share(self.second[0])
+            self.list_path, self.sha = self.removal_list([(source, size, stamp, (), 0, dests, "")])
+            command = [cmd, self.list_path, "--apply", "--approved-sha256", self.sha]
+            evidence = self.list_path
+            self.assertFalse(journal.exists())
+        else:
+            lines = [json.loads(line) for line in journal.read_text(encoding="utf-8").splitlines()]
+            self.assertTrue(any(line.get("state") == "staged" for line in lines))
+            for line in lines:
+                if "original" in line:
+                    line["original"] = on_share(line["original"])
+            journal.write_text("".join(json.dumps(line) + "\n" for line in lines),
+                               encoding="utf-8", newline="\n")
+            command = [cmd, BATCH, "--apply", "--approved-sha256", purge_sha]
+            evidence = str(journal)
+
+        def stat(path):
+            if path == share:
+                return SimpleNamespace(st_mode=stat_module.S_IFDIR)
+            return self.w.stat(path)
+
+        config = Path(self.w.base, "work", "config.json")
+        parsed = json.loads(config.read_text(encoding="utf-8"))
+        parsed["photo_root"] = share
+        config.write_text(json.dumps(parsed), encoding="utf-8", newline="\n")
+        before = self.tree()
+        observed_stat = mock.Mock(side_effect=stat)
+        opener = mock.Mock(wraps=self.w.opener)
+        writes = {name: mock.Mock(side_effect=AssertionError(name))
+                  for name in ("append", "write", "rename", "remove", "rmdir", "makedirs")}
+        with self.keywords(stat=observed_stat, opener=opener, **writes), \
+                mock.patch.object(store, "connect", wraps=store.connect) as create, \
+                mock.patch.object(store, "open_existing", wraps=store.open_existing) as existing:
+            code, _out, err = self.w.main(*command)
+        self.assertEqual(code, 2, err)
+        self.assertIn(f"photo_root {share} needs a drive letter", err)
+        self.assertNotIn(mock.call(share), observed_stat.call_args_list)
+        create.assert_not_called()
+        existing.assert_not_called()
+        self.assertEqual(opener.call_args_list, [mock.call(evidence)])
+        for write in writes.values():
+            write.assert_not_called()
+        self.assertEqual(self.tree(), before)
+
     def _assert_older_db_before_lock(self, cmd):
         MoverCase.setUp(self) if cmd == "stage" else self.setUp()
         path = self._db_path()
@@ -608,7 +908,7 @@ class UndoPurgeCommandTests(MoverCase):
             self.assertEqual(handle.read(), before_db)
 
     def test_rule33_refusals_without_database_precede_open_and_older_db_precedes_lock(self):
-        """GIVEN a missing or older database alongside approval, config, Lightroom, and lock faults,
+        """GIVEN a missing or older database alongside approval, config (including no-drive), Lightroom, and lock faults,
         WHEN stage or purge runs,
         THEN phase-1 refusals precede exit 4 with no database created, and exit 4 precedes lock exit 3 (Rule 33)."""
         with self.subTest("stage missing db phase 1"):
@@ -618,6 +918,9 @@ class UndoPurgeCommandTests(MoverCase):
             self._assert_phase1_precedes_open(lambda: self.stage(apply=False))
             code, _out, err = self.stage(sha="ab" * 32, apply=False)
             self.assertEqual((code, self.sha in err, os.path.exists(db)), (2, True, False))
+
+        with self.subTest("stage apply no drive letter"):
+            self._assert_no_drive_refuses_apply_before_effects("stage")
 
         with self.subTest("purge missing db phase 1 and dry run"):
             self.setUp()
@@ -633,6 +936,9 @@ class UndoPurgeCommandTests(MoverCase):
                 self.assertEqual((code, purge_sha in err, os.path.exists(db)), (2, True, False))
             code, _out, err = self.w.main("purge", BATCH)
             self.assertEqual((code, "run catalogs first" in err, os.path.exists(db)), (4, True, False))
+
+        with self.subTest("purge apply no drive letter"):
+            self._assert_no_drive_refuses_apply_before_effects("purge", purge_sha)
 
         for cmd in ("stage", "purge"):
             with self.subTest(older_db_before_lock=cmd):
@@ -808,7 +1114,7 @@ class UndoPurgeCommandTests(MoverCase):
         source = self.second[0]
         staged = self.staged(source)
         self.assertNotEqual(staged, source)
-        advice = "an open stage or restore step remains in staging; undo places it"
+        advice = "an open stage or restore step remains in staging; run undo to check or restore it, or inspect the journal"
         for op in ("stage", "restore"):
             with self.subTest(op=op):
                 os.replace(source, staged)
@@ -856,6 +1162,33 @@ class UndoPurgeCommandTests(MoverCase):
                 code, out, _err = self.w.main(*argv)
                 self.assertEqual(code, 6)
                 self.assertIn(f"held {main} family_incomplete\n    {main}\n", out)
+
+        with self.subTest("open step with changed staged file_index refuses undo and purge preserves bytes (A3-3)"):
+            for op in ("stage", "restore"):
+                with self.subTest(op=op):
+                    self.setUp()
+                    self.assertEqual(self.w.main("undo", BATCH, "--apply")[0], 0)
+                    src = self.second[0]
+                    dst = self.staged(src)
+                    real_ino = os.stat(src).st_ino
+                    new_ino = real_ino + 1
+                    self.assertNotEqual(new_ino, real_ino)
+                    self.append_begin_of_second(op)
+                    os.replace(src, dst)
+                    self.w.ids[dst] = (None, new_ino)
+                    for argv in (["undo", BATCH], ["undo", BATCH, "--apply"]):
+                        code, out, _err = self.w.main(*argv)
+                        self.assertEqual(code, 6)
+                        self.assertIn("staged_changed", out)
+                        self.assertTrue(os.path.exists(dst) and not os.path.exists(src))
+                    for argv in (["purge", BATCH], ["purge", BATCH, "--apply", "--approved-sha256", self.purge_sha()]):
+                        code, out, _err = self.w.main(*argv)
+                        self.assertEqual(code, 6)
+                        self.assertIn("family_incomplete", out)
+                        self.assertIn(advice, out)
+                        self.assertNotIn("undo places", out)
+                        self.assertTrue(os.path.exists(dst))
+                        self.assertTrue(all(os.path.exists(d) for d in self.second[5]))
 
     def test_rule40_undo_of_a_stage_step_that_never_ran_skips_the_row_and_says_why(self):
         """GIVEN an open stage begin line whose file never left original

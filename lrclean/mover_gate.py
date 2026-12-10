@@ -1,14 +1,11 @@
 """The refusals of the whole run and the two approvals of the B2 mover (rules 32 to 34)."""
 
 import os
-import re
 import stat as stat_module
 from typing import NamedTuple
 
-from lrclean import backup_plan, catalogs, classify, mover_list, paths, store
+from lrclean import backup_plan, catalogs, classify, list_proof, mover_files, mover_list, paths, store
 
-_SCAN_LINE = re.compile(r"^- (\w+) scan (\d+) of ", re.MULTILINE)
-_LIST_LINE = re.compile(r"^## Removal list\r?\n\r?\n- SHA-256: ([0-9a-f]{64})\r?$", re.MULTILINE)
 _RERUN = "run catalogs and {command} again: the list is older than the latest scans and must not be acted on"
 
 
@@ -58,20 +55,34 @@ def _source_problem(sources, *, photo_root: str, keep_out: list[str]) -> str:
     return ""
 
 
-def _config_problem(cfg: dict, base: str, stat, sources) -> str:
-    """Validate mover archive/photo/excluded catalog config and source placement; return problem text or ''."""
+def _root_problem(roots: list[str], photo_root: str, stat) -> str:
+    """Return the first archive or photo-root problem before volume identification (rule 33)."""
+    if len(roots) < 2:
+        return "archive_roots names fewer than two roots"
+    for root in roots:
+        if not _is_dir(root, stat):
+            return f"the archive root {root} is not a connected folder"
+    if photo_root and not paths.volume(photo_root):
+        return f"photo_root {photo_root} needs a drive letter"
+    if not _is_dir(photo_root, stat):
+        return f"photo_root {photo_root} is missing"
+    return ""
+
+
+def _config_problem(cfg: dict, base: str, stat, sources, *, op: str, filesystem_of) -> str:
+    """Return the first configuration problem in rule 33 order, or ''."""
     roots, photo_root = cfg.get("archive_roots") or [], cfg.get("photo_root") or ""
-    live, excluded = cfg.get("live_catalog"), {paths.norm(p) for p in cfg.get("excluded_catalogs") or []}
-    gone = next((root for root in roots if not _is_dir(root, stat)), "")
-    checks = [
-        ("archive_roots names fewer than two roots", len(roots) < 2),
-        (f"the archive root {gone} is not a connected folder", bool(gone)),
-        (f"photo_root {photo_root} is missing", not _is_dir(photo_root, stat)),
-        ("the live catalog is named in excluded_catalogs", bool(live) and paths.norm(live) in excluded),
-    ]
-    found = next((text for text, bad in checks if bad), "")
-    return found or _source_problem(sources, photo_root=photo_root,
-                                    keep_out=[*roots, *(cfg.get("backup_roots") or []), base])
+    problem = _root_problem(roots, photo_root, stat)
+    if not problem and op == "stage":
+        problem = _stage_filesystem_problem(photo_root, base, filesystem_of)
+    if problem:
+        return problem
+    live = cfg.get("live_catalog")
+    excluded = {paths.norm(p) for p in cfg.get("excluded_catalogs") or []}
+    if live and paths.norm(live) in excluded:
+        return "the live catalog is named in excluded_catalogs"
+    return _source_problem(sources, photo_root=photo_root,
+                           keep_out=[*roots, *(cfg.get("backup_roots") or []), base])
 
 
 def _lightroom(processes) -> str:
@@ -187,9 +198,7 @@ def _unexplained_stale(cfg: dict, ctx, conn, active_stale: list[str], coverage) 
 
 def _freshness(cfg: dict, ctx, conn, cats, stale, list_sha256, listing, excluded, coverage) -> str:
     """Verify list summary freshness, SHA-256 match, catalog roles, and staleness (rule 34); return refusal text or ''."""
-    text = _summary_text(ctx, listing)
-    named = None if text is None else {(kind, int(number)) for kind, number in _SCAN_LINE.findall(text)}
-    listed = _LIST_LINE.search(text or "")
+    named, listed = list_proof.parse(_summary_text(ctx, listing))
     latest = {("catalogs", s["id"]) for s in store.latest_scans(conn, "catalogs")}
     live, old = cfg.get("live_catalog"), cfg.get("old_states") or []
     changed = next((c["source_path"] for c in cats
@@ -201,7 +210,7 @@ def _freshness(cfg: dict, ctx, conn, cats, stale, list_sha256, listing, excluded
         (f"out/{listing.summary} is missing or unreadable", named is None),
         ("the scans the summary names are not the latest catalogs scans", named != latest),
         (f"the summary does not name the SHA-256 of this list, so the list is not the one {listing.command} wrote",
-         not (list_sha256 and listed and listed.group(1) == list_sha256)),
+         not (list_sha256 and listed == list_sha256)),
         (f"a catalog changed since its snapshot: {stale_fresh[0] if stale_fresh else ''}", bool(stale_fresh)),
     ]
     found = next((text for text, bad in problems if bad), "")
@@ -215,9 +224,27 @@ def _freshness(cfg: dict, ctx, conn, cats, stale, list_sha256, listing, excluded
     return ""
 
 
-def gather_phase1(cfg: dict, base: str, stat, processes, sources) -> RunFacts:
+def _stage_filesystem_problem(photo_root: str, base: str, filesystem_of) -> str:
+    """Decide whether `stage` source and staging volumes are NTFS (rule 33, #19); return refusal text or ''."""
+    for label, path in (("photo_root", photo_root), ("staging folder", base)):
+        try:
+            fs = filesystem_of(path)
+        except OSError:
+            fs = None
+        name = fs.strip() if isinstance(fs, str) else ""
+        if not name:
+            return (f"{label} {path} sits on a volume whose filesystem could not be identified; "
+                    "stage requires an NTFS volume (#19)")
+        if name.upper() != "NTFS":
+            return f"{label} {path} sits on {name}; stage requires an NTFS volume (#19)"
+    return ""
+
+
+def gather_phase1(cfg: dict, base: str, stat, processes, sources, *,
+                  op: str = "stage", filesystem_of=mover_files.filesystem_of) -> RunFacts:
     """Read the phase 1 facts of rule 33 that need no work database: configuration and Lightroom."""
-    return RunFacts(_config_problem(cfg, base, stat, sources), _lightroom(processes), "", "", "")
+    config = _config_problem(cfg, base, stat, sources, op=op, filesystem_of=filesystem_of)
+    return RunFacts(config, _lightroom(processes), "", "", "")
 
 
 def gather_phase2(op: str, *, cfg: dict, ctx, conn, stale, coverage, list_sha256=None,
@@ -234,9 +261,9 @@ def gather_phase2(op: str, *, cfg: dict, ctx, conn, stale, coverage, list_sha256
 
 
 def gather(op: str, *, cfg: dict, ctx, conn, processes, stale, coverage, sources, list_sha256,
-           listing=mover_list.REJECTS) -> RunFacts:
+           listing=mover_list.REJECTS, filesystem_of=mover_files.filesystem_of) -> RunFacts:
     """Read the facts of rules 33 and 34; `purge` skips the freshness test (rule 34) and gets ''."""
-    phase1 = gather_phase1(cfg, ctx.base, ctx.seams.stat, processes, sources)
+    phase1 = gather_phase1(cfg, ctx.base, ctx.seams.stat, processes, sources, op=op, filesystem_of=filesystem_of)
     phase2 = gather_phase2(op, cfg=cfg, ctx=ctx, conn=conn, stale=stale, coverage=coverage,
                            list_sha256=list_sha256, listing=listing)
     return RunFacts(phase1.config, phase1.lightroom, phase2.lock, phase2.freshness, phase2.coverage)

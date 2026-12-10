@@ -143,6 +143,10 @@ from the per-shoot catalogs by id, each write proved by counts before and after.
 - `purge` cannot be undone: only the two archive copies remain.
 - A sync client deletes the cloud copy of a file that is moved out of a synced folder.
 - Windows only.
+- `stage` (dry-run and `--apply`) requires an NTFS volume only for the resolved `photo_root` source and
+  tool/staging volumes (exFAT, FAT32 and unidentified volumes are refused with exit 2 before opening the work
+  database, reading photo contents or writing; existing `archive_roots` availability, distinct-volume and
+  content-verification requirements still apply, #19).
 - Lightroom's catalog format is private; a future version could change the tables the tool reads.
 
 How long a pass takes depends on the drives and on how much is read again; the guide's

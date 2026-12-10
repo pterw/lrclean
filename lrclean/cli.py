@@ -9,7 +9,7 @@ import sys
 import time
 
 from lrclean import (backup, backup_plan, catalogs, cli_analysis, cli_backup, cli_common,
-                   cli_mover, copy_out, hashing, mover_gate, mover_seams, paths, store)
+                   cli_mover, copy_out, hashing, mover_files, mover_gate, mover_seams, paths, store)
 
 LIST_KEYS = ("library_roots", "backup_roots", "catalog_roots", "exclude", "old_states",
              "excluded_catalogs", "archive_roots")
@@ -102,19 +102,11 @@ _COMMANDS = {"catalogs": cli_analysis._catalogs, "inventory": cli_analysis._inve
              "backup-verify": cli_backup._backup_verify, "stage": cli_mover._mover(cli_mover._stage),
              "undo": cli_mover._mover(cli_mover._undo), "purge": cli_mover._mover(cli_mover._purge)}
 _OPEN_MODE = {
-    "catalogs": "create",
     "inventory": "write",
     "hash": "write",
     "verify": "write",
     "report": "read",
-    "rejects": "read",
-    "copies": "read",
     "backup-plan": "read",
-    "stage": "read",
-    "purge": "read",
-    "backup-run": "none",
-    "backup-verify": "none",
-    "undo": "none",
 }
 
 
@@ -181,7 +173,7 @@ def _check_root_links(cfg: dict, is_link) -> None:
 def _dispatch(run: cli_common._Run) -> int:
     """Run the command for `run.args.command`, opening the work database first when main owns it."""
     cmd = run.args.command
-    if cmd in ("inventory", "hash", "verify", "report", "backup-plan"):
+    if cmd in _OPEN_MODE:
         with cli_common.database(run, _OPEN_MODE[cmd]) as db_run:
             return _COMMANDS[cmd](db_run)
     return _COMMANDS[cmd](run)
@@ -219,7 +211,7 @@ def main(argv: list[str] | None = None, *, processes=catalogs.running_processes,
          opener=hashing.open_binary, writer=backup.open_part, rename=os.rename,
          abort=os._exit, scandir=os.scandir, is_link=mover_seams.REAL.is_link, remove=os.remove,
          rmdir=os.rmdir, makedirs=os.makedirs, listdir=os.listdir, append=mover_seams.append,
-         write=mover_seams.write) -> int:
+         write=mover_seams.write, filesystem_of=mover_files.filesystem_of) -> int:
     """Parse arguments, validate config and tool-folder containment, dispatch command, and return exit code."""
     for stream in (sys.stdout, sys.stderr):  # a path outside the code page must never stop the output
         if hasattr(stream, "reconfigure"):
@@ -235,7 +227,7 @@ def main(argv: list[str] | None = None, *, processes=catalogs.running_processes,
         run = cli_common._Run(args, cfg, None, base, processes, now, stat, attrs_of, exists, volume_of, free_bytes,
                    clock, opener, writer, rename, abort, scandir,
                    mover_seams.Seams(stat, attrs_of, is_link, opener, rename, remove, rmdir, makedirs, listdir,
-                                     append, write, clock, abort, now), [])
+                                     append, write, clock, abort, now), [], filesystem_of=filesystem_of)
         if args.command in ("stage", "undo", "purge"):
             cli_common._refuse(mover_gate.link_refusal(base, is_link, listdir))
         if args.command == "backup-plan":

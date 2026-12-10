@@ -1,3 +1,5 @@
+"""Exercise mover approvals, preflight refusals and list freshness."""
+
 import json
 import os
 import stat as stat_module
@@ -6,7 +8,7 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from lrclean import paths, store
+from lrclean import mover_files, paths, store
 from lrclean.classify import Coverage
 from lrclean.mover_gate import Refusal, RunFacts, first_refusal, gather, link_refusal, list_approved, purge_approved
 from lrclean.mover_list import LISTS, REJECTS
@@ -46,23 +48,24 @@ class Fixture:
         self.conn.commit()
         return scan_id
 
-    def write_summary(self, ids, listed=SHA, name="rejects-summary.md") -> None:
-        """The summary names `listed` as the list's SHA-256 (None: no `## Removal list` section)."""
+    def write_summary(self, ids, listed=SHA, name="rejects-summary.md", *, newline="\n", tail=()) -> None:
+        """Write the scan evidence and optional digest, followed by any supplied lines."""
         lines = ["# Summary", "", "## Scans", ""]
-        lines += [f"- catalogs scan {n} of {self.w.photo_root}: complete, finished t" for n in ids]
+        lines += [f"- catalogs scan {n} of {self.w.photo_root}: complete, finished t" for n in ids] or ["- none"]
         if listed:
             lines += ["", "## Removal list", "", f"- SHA-256: {listed}"]
-        with open(os.path.join(self.w.base, "out", name), "w", encoding="utf-8", newline="\n") as handle:
-            handle.write("\n".join(lines) + "\n")
+        with open(os.path.join(self.w.base, "out", name), "w", encoding="utf-8", newline=newline) as handle:
+            handle.write("\n".join([*lines, *tail]) + "\n")
 
     def facts(self, op, *, sources=None, stale=(), coverage=COMPLETE, stat=None, list_sha=SHA,
-              listing=REJECTS) -> RunFacts:
+              listing=REJECTS, filesystem_of=None) -> RunFacts:
         ctx = self.w.ctx()
         if stat:
             ctx = ctx._replace(seams=ctx.seams._replace(stat=stat))
         return gather(op, cfg=self.cfg, ctx=ctx, conn=self.conn, processes=self.processes,
                       stale=list(stale), coverage=coverage, sources=self.photos if sources is None else sources,
-                      list_sha256=None if op == "purge" else list_sha, listing=listing)
+                      list_sha256=None if op == "purge" else list_sha, listing=listing,
+                      filesystem_of=self.w.filesystem_of if filesystem_of is None else filesystem_of)
 
     def refusal(self, op, *, approval=None, **kwargs) -> Refusal | None:
         return first_refusal(op, self.facts(op, **kwargs), approval)
@@ -249,39 +252,167 @@ class WholeRunRefusalTest(unittest.TestCase):
         self.fx = Fixture(self)
 
     def test_rule33_a_clean_run_is_not_refused(self):
-        """GIVEN valid config, scans, summary, and no locks or Lightroom
+        """GIVEN valid config using an ordinary or extended drive path
         WHEN gathering refusals
-        THEN Rule 33 returns None."""
-        for op in ("stage", "purge"):
-            self.assertIsNone(self.fx.refusal(op))
+        THEN Rule 33 checks the directory and returns None."""
+        fx = self.fx
+        drive = fx.w.photo_root
+        extended = "\\\\?\\" + drive
+
+        def stat(path):
+            return fx.w.stat(drive if path == extended else path)
+
+        for root in (drive, extended):
+            for op in ("stage", "purge"):
+                with self.subTest(root=root, op=op), mock.patch.dict(fx.cfg, photo_root=root):
+                    observed = mock.Mock(side_effect=stat)
+                    self.assertIsNone(fx.refusal(op, stat=observed))
+                    self.assertIn(mock.call(root), observed.call_args_list)
 
     def test_rule33_configuration_faults_are_exit_2(self):
-        """GIVEN missing or invalid archive_roots, photo_root, or excluded live_catalog
+        """GIVEN an archive, photo-root or live-catalog configuration fault
         WHEN gathering refusals
-        THEN Rule 33 returns exit 2."""
+        THEN Rule 33 returns exit 2 in order and skips the directory stat for a no-drive root."""
         fx = self.fx
         missing = os.path.join(fx.w.tmp, "nowhere")
+        share = r"\\fixture\share\photos"
+        disconnected = [missing, fx.w.archive_roots[1]]
+
+        def stat(path):
+            if path == share:
+                return SimpleNamespace(st_mode=stat_module.S_IFDIR)
+            return fx.w.stat(path)
+
         cases = {
-            "one archive root": ("archive_roots", fx.w.archive_roots[:1], "fewer than two"),
-            "last root not connected": ("archive_roots", [fx.w.archive_roots[0], missing], missing),
-            "first root not connected": ("archive_roots", [missing, fx.w.archive_roots[1]], missing),
-            "a file in place of a root": ("archive_roots", [fx.cats[0], fx.w.archive_roots[1]], "not a connected"),
-            "photo_root missing": ("photo_root", missing, "photo_root"),
-            "a file in place of photo_root": ("photo_root", fx.cats[0], "photo_root"),
-            "live catalog excluded": ("excluded_catalogs", [fx.cats[0]], "excluded"),
+            "one archive root": ({"archive_roots": fx.w.archive_roots[:1]}, "fewer than two"),
+            "last root not connected": ({"archive_roots": [fx.w.archive_roots[0], missing]}, missing),
+            "first root not connected": ({"archive_roots": disconnected}, missing),
+            "a file in place of a root": (
+                {"archive_roots": [fx.cats[0], fx.w.archive_roots[1]]}, "not a connected"),
+            "photo_root missing": ({"photo_root": missing}, f"photo_root {missing} is missing"),
+            "a file in place of photo_root": (
+                {"photo_root": fx.cats[0]}, f"photo_root {fx.cats[0]} is missing"),
+            "photo_root without a drive letter": ({"photo_root": share}, f"photo_root {share} needs a drive letter"),
+            "disconnected archive before no-drive photo_root": (
+                {"archive_roots": disconnected, "photo_root": share}, f"the archive root {missing}"),
+            "live catalog excluded": (
+                {"live_catalog": fx.cats[0], "excluded_catalogs": [fx.cats[0]]}, "excluded"),
             "live catalog excluded in another spelling": (
-                "excluded_catalogs", [fx.cats[0].upper().replace("\\", "/")], "excluded"),
+                {"live_catalog": fx.cats[0],
+                 "excluded_catalogs": [fx.cats[0].upper().replace("\\", "/")]}, "excluded"),
         }
-        fx.cfg["live_catalog"] = fx.cats[0]
-        for name, (key, value, text) in cases.items():
+        for name, (updates, text) in cases.items():
             for op in ("stage", "purge"):
-                with self.subTest(name, op=op):
-                    cfg = dict(fx.cfg)
-                    fx.cfg[key] = value
-                    refusal = fx.refusal(op, sources=[])
-                    fx.cfg = cfg
+                with self.subTest(name, op=op), mock.patch.dict(fx.cfg, updates):
+                    observed = mock.Mock(side_effect=stat)
+                    refusal = fx.refusal(op, sources=[], stat=observed)
+                    self.assertIsNotNone(refusal, text)
                     self.assertEqual(refusal.code, 2)
                     self.assertIn(text, refusal.message)
+                    if fx.cfg["photo_root"] == share:
+                        self.assertNotIn(mock.call(share), observed.call_args_list)
+
+    def test_rule33_stage_refuses_non_ntfs_or_unknown_source_or_staging_volume(self):
+        """GIVEN non-NTFS or unidentified source or staging volumes vs non-NTFS archive volumes
+        WHEN gathering refusals for stage vs purge
+        THEN Rule 33 checks source/staging filesystems before later config faults, while purge skips that check."""
+        fx = self.fx
+        self.assertNotEqual(paths.norm(fx.w.photo_root), paths.norm(fx.w.base))
+        for target_name, target_path in (("photo_root", fx.w.photo_root), ("staging", fx.w.base)):
+            for fs_value, want_text in (("exFAT", "exFAT"), ("FAT32", "FAT32"), ("FAT", "FAT"),
+                                        ("", "could not be identified"), (None, "could not be identified")):
+                with self.subTest(target=target_name, fs=fs_value):
+                    fx.w.filesystems = {target_path: fs_value}
+                    refusal = fx.refusal("stage", sources=[])
+                    self.assertIsNotNone(refusal)
+                    self.assertEqual(refusal.code, 2)
+                    self.assertIn(target_path, refusal.message)
+                    self.assertIn(want_text, refusal.message)
+                    self.assertIsNone(fx.refusal("purge", sources=[]))
+            with self.subTest(target=target_name, fs="OSError"):
+                def fail_fs(path, bad=target_path):
+                    if paths.norm(os.path.abspath(path)) == paths.norm(bad):
+                        raise OSError("volume query failed")
+                    return "NTFS"
+                refusal = fx.refusal("stage", sources=[], filesystem_of=fail_fs)
+                self.assertIsNotNone(refusal)
+                self.assertEqual(refusal.code, 2)
+                self.assertIn("could not be identified", refusal.message)
+                self.assertIsNone(fx.refusal("purge", sources=[], filesystem_of=fail_fs))
+        for archive_fs in ("exFAT", "FAT32"):
+            with self.subTest(archive_fs=archive_fs):
+                fx.w.filesystems = {root: archive_fs for root in fx.w.archive_roots}
+                self.assertIsNone(fx.refusal("stage"))
+        fx.w.filesystems = {fx.w.photo_root: "ntfs", fx.w.base: "NTFS"}
+        self.assertIsNone(fx.refusal("stage"))
+
+        for label, updates, sources, later_text in (
+            ("excluded live catalog", {"live_catalog": fx.cats[0], "excluded_catalogs": [fx.cats[0]]},
+             [], "the live catalog is named in excluded_catalogs"),
+            ("outside source", {}, [os.path.join(fx.w.tmp, "outside.ARW")], "lies outside photo_root"),
+        ):
+            with self.subTest(later_config_fault=label), mock.patch.dict(fx.cfg, updates):
+                filesystem_of = mock.Mock(return_value="exFAT")
+                refusal = fx.refusal("stage", sources=sources, filesystem_of=filesystem_of)
+                self.assertIsNotNone(refusal)
+                self.assertEqual(refusal.code, 2)
+                self.assertIn("stage requires an NTFS volume", refusal.message)
+                filesystem_of.assert_called_once_with(fx.w.photo_root)
+
+                filesystem_of.reset_mock()
+                purge_refusal = fx.refusal("purge", sources=sources, filesystem_of=filesystem_of)
+                self.assertIsNotNone(purge_refusal)
+                self.assertEqual(purge_refusal.code, 2)
+                self.assertIn(later_text, purge_refusal.message)
+                filesystem_of.assert_not_called()
+
+        with self.subTest("missing photo root precedes filesystem identification"):
+            with mock.patch.dict(fx.cfg, photo_root=os.path.join(fx.w.tmp, "missing")):
+                filesystem_of = mock.Mock(return_value="exFAT")
+                refusal = fx.refusal("stage", sources=[], filesystem_of=filesystem_of)
+            self.assertIsNotNone(refusal)
+            self.assertEqual(refusal.code, 2)
+            self.assertIn("is missing", refusal.message)
+            filesystem_of.assert_not_called()
+        def native_win32(resolved_map, fs_map, *, path_ok=True):
+            def vpath(query, buf, _size):
+                if not path_ok:
+                    return 0
+                buf.value = resolved_map.get(paths.norm(query), "C:\\")
+                return 1
+
+            def vinfo(root, _vn, _vs, _ser, _mc, _fl, buf, _sz):
+                fs_name = fs_map.get(root.lower(), "")
+                if not fs_name:
+                    return 0
+                buf.value = fs_name
+                return 1
+
+            return vpath, vinfo
+
+        for mode, resolved, fs_map, path_ok, want_code, want_text in (
+            ("aliased_exfat", {paths.norm(fx.w.photo_root): "P:\\", paths.norm(fx.w.base): "P:\\"},
+             {"c:\\": "NTFS", "p:\\": "exFAT"}, True, 2, "exFAT"),
+            ("aliased_fat32", {paths.norm(fx.w.photo_root): "T:\\", paths.norm(fx.w.base): "T:\\"},
+             {"c:\\": "NTFS", "t:\\": "FAT32"}, True, 2, "FAT32"),
+            ("lookup_error", {}, {"c:\\": "NTFS"}, False, 2, "could not be identified"),
+            ("ordinary_ntfs", {paths.norm(fx.w.photo_root): "C:\\", paths.norm(fx.w.base): "C:\\"},
+             {"c:\\": "NTFS"}, True, None, ""),
+        ):
+            with self.subTest(native_adapter=mode):
+                vpath, vinfo = native_win32(resolved, fs_map, path_ok=path_ok)
+                with (mock.patch.object(mover_files.os, "name", "nt"),
+                      mock.patch.object(mover_files, "_volume_path_fn", return_value=vpath),
+                      mock.patch.object(mover_files, "_volume_info_fn", return_value=vinfo)):
+                    refusal = fx.refusal("stage", sources=[], filesystem_of=mover_files.filesystem_of)
+                    purge_refusal = fx.refusal("purge", sources=[], filesystem_of=mover_files.filesystem_of)
+                if want_code is None:
+                    self.assertIsNone(refusal)
+                else:
+                    self.assertIsNotNone(refusal)
+                    self.assertEqual(refusal.code, want_code)
+                    self.assertIn(want_text, refusal.message)
+                self.assertIsNone(purge_refusal)
 
     def test_rule33_a_source_that_may_not_be_touched_is_exit_2_wherever_it_stands(self):
         """GIVEN an off-limits source at any position in sources
@@ -475,29 +606,52 @@ class FreshnessTest(unittest.TestCase):
         WHEN checking stage vs purge
         THEN Rule 34 returns exit 4 for stage and passes purge."""
         os.remove(os.path.join(self.fx.w.base, "out", "rejects-summary.md"))
-        self.assert_stale(self.fx.refusal("stage"), "summary")
+        self.assert_stale(self.fx.refusal("stage"), "out/rejects-summary.md is missing or unreadable")
         self.purge_passes()
         self.assertEqual(self.fx.facts("purge").freshness, "")
 
-    def test_rule32_a_list_the_summary_does_not_name_is_exit_4_and_purge_does_not_read_it(self):
-        """GIVEN a summary SHA-256 mismatching or missing the asked SHA
-        WHEN checking stage vs purge
-        THEN Rule 32 refuses stage only."""
-        fx = self.fx
-        cases = {
-            "another list's SHA-256": (SHA, OTHER),
-            "no Removal list section": (None, SHA),
-            "no SHA-256 asked for": (SHA, ""),
-            "the SHA-256 in capitals": (SHA.upper(), SHA),
-            "a truncated SHA-256 in the summary": (SHA[:63], SHA),
-        }
-        for name, (listed, asked) in cases.items():
-            with self.subTest(name):
-                fx.write_summary([1, 2], listed=listed)
-                self.assert_stale(fx.refusal("stage", list_sha=asked), "SHA-256")
-                self.purge_passes()
-        fx.write_summary([1, 2])
-        self.assertIsNone(fx.refusal("stage"))
+    def test_rule34_stage_checks_the_final_list_digest_and_purge_skips_it(self):
+        """GIVEN a current summary for either list kind with independently chosen digest evidence
+        WHEN the mover checks an approved list
+        THEN stage requires the matching proof in the final section and purge skips freshness (rule 34)."""
+        self.assertEqual((len(SHA), len(OTHER)), (64, 64))
+        self.assertNotEqual(SHA, OTHER)
+        proof = ("## Removal list", "", f"- SHA-256: {SHA}")
+        wrong = ("## Removal list", "", f"- SHA-256: {OTHER}")
+        cases = [
+            ("matching LF", proof, SHA, "\n", True),
+            ("matching CRLF", proof, SHA, "\r\n", True),
+            ("another list's digest", wrong, SHA, "\n", False),
+            ("no section", (), SHA, "\n", False),
+            ("no digest asked for", proof, "", "\n", False),
+            ("uppercase digest", (*proof[:2], f"- SHA-256: {SHA.upper()}"), SHA, "\n", False),
+            ("truncated digest", (*proof[:2], f"- SHA-256: {SHA[:63]}"), SHA, "\n", False),
+            ("correct earlier, wrong final", (*proof, "", *wrong), SHA, "\n", False),
+            ("wrong earlier, correct final", (*wrong, "", *proof), SHA, "\r\n", True),
+            ("different final heading", (*proof, "", "## Other notes"), SHA, "\n", False),
+            ("final section without a digest", (*proof, "", "## Removal list"), SHA, "\n", False),
+            ("duplicate final proof", (*proof, proof[-1]), SHA, "\n", False),
+            ("prose after final proof", (*proof, "Extra notes"), SHA, "\n", False),
+            ("extra blank lines", (proof[0], "", "", proof[-1], ""), SHA, "\r\n", True),
+        ]
+        for listing in LISTS:
+            for name, lines, asked, newline, accepted in cases:
+                with self.subTest(listing=listing.kind, case=name):
+                    fx = Fixture(self)
+                    fx.write_summary([1, 2], listed=None, name=listing.summary, newline=newline, tail=lines)
+                    approval = list_approved(asked, asked)
+                    refusal = fx.refusal("stage", approval=approval, list_sha=asked, listing=listing)
+                    if accepted:
+                        self.assertIsNone(refusal)
+                    else:
+                        self.assertIsNotNone(refusal)
+                        self.assertEqual(refusal.code, 4)
+                        self.assertIn(f"run catalogs and {listing.command} again", refusal.message)
+                        self.assertIn(
+                            f"the summary does not name the SHA-256 of this list, so the list is not the one "
+                            f"{listing.command} wrote", refusal.message,
+                        )
+                    self.assertIsNone(fx.refusal("purge", listing=listing))
 
     def test_rule53_each_list_is_paired_with_its_own_summary_and_names_its_own_command(self):
         """GIVEN rejects vs copies listings and summaries
@@ -518,8 +672,6 @@ class FreshnessTest(unittest.TestCase):
                 self.assertIn(f"out/{listing.summary} is missing", refusal.message)
                 fx.write_summary([1, 2], name=listing.summary)
                 self.assertIsNone(fx.refusal("stage", listing=listing))
-                fx.write_summary([1, 2], listed=OTHER, name=listing.summary)
-                self.assertIn(f"not the one {listing.command} wrote", fx.refusal("stage", listing=listing).message)
 
     def test_rule34_a_summary_naming_another_scan_kind_is_exit_4(self):
         """GIVEN a summary listing a files scan instead of catalogs scan
@@ -550,6 +702,7 @@ class FreshnessTest(unittest.TestCase):
         THEN Rule 34 refuses stage only."""
         fx = self.fx
         cases = {
+            "a readable summary names no scans": ([], None),
             "a latest scan the summary lacks": ([1], None),
             "a root rescanned after the summary": ([1, 2], fx.cats[0]),
             "a scan that is not the latest named": ([1, 2, 9], None),
