@@ -9,8 +9,13 @@
 - Fixed: stage requires the matching removal-list digest in the final summary section (#99).
 - Internal: the open mode, the removal-list proof and stored-hash validity are each decided in one place (#93,
   #95, #96).
-- Known limit: a cross-directory rename on an exFAT or FAT32 source volume can change the file index.
-  Stage's post-rename identity check rejects that change (#19).
+- Fixed: when `stage --apply` halts on a failed rollback, the output reports either the verified staged path(s)
+  or uncertain placement and names the journal; `purge` no longer promises that `undo` will place an open
+  step (#19).
+- Known limit (#19 remains open): cross-directory renames on exFAT and FAT32 change the Windows file index.
+  `stage` (dry-run and `--apply`) now refuses non-NTFS or unidentified `photo_root` or staging volumes with
+  exit 2 before opening the work database, reading photo contents, or writing staging/journal files;
+  `archive_roots` remain unrestricted.
 
 ## 0.1.5 - 2026-12-09
 
