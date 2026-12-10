@@ -102,19 +102,11 @@ _COMMANDS = {"catalogs": cli_analysis._catalogs, "inventory": cli_analysis._inve
              "backup-verify": cli_backup._backup_verify, "stage": cli_mover._mover(cli_mover._stage),
              "undo": cli_mover._mover(cli_mover._undo), "purge": cli_mover._mover(cli_mover._purge)}
 _OPEN_MODE = {
-    "catalogs": "create",
     "inventory": "write",
     "hash": "write",
     "verify": "write",
     "report": "read",
-    "rejects": "read",
-    "copies": "read",
     "backup-plan": "read",
-    "stage": "read",
-    "purge": "read",
-    "backup-run": "none",
-    "backup-verify": "none",
-    "undo": "none",
 }
 
 
@@ -181,7 +173,7 @@ def _check_root_links(cfg: dict, is_link) -> None:
 def _dispatch(run: cli_common._Run) -> int:
     """Run the command for `run.args.command`, opening the work database first when main owns it."""
     cmd = run.args.command
-    if cmd in ("inventory", "hash", "verify", "report", "backup-plan"):
+    if cmd in _OPEN_MODE:
         with cli_common.database(run, _OPEN_MODE[cmd]) as db_run:
             return _COMMANDS[cmd](db_run)
     return _COMMANDS[cmd](run)
