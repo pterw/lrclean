@@ -80,14 +80,15 @@ _REASONS = {
 }
 
 
-def _reasons(results: list) -> None:
+def _reasons(results: list, overrides: dict | None = None) -> None:
     """One sentence per reason code that held, refused or skipped a row, once, in the order first seen."""
+    reasons = {**_REASONS, **(overrides or {})}
     codes = dict.fromkeys(r.reason for r in results if r.state in ("held", "refused", "skipped") and r.reason)
     for code in codes:
-        print(f"{code}: {_REASONS.get(code, 'see the journal')}")
+        print(f"{code}: {reasons.get(code, 'see the journal')}")
 
 
-def _show(results: list, renames: dict | None = None) -> None:
+def _show(results: list, renames: dict | None = None, overrides: dict | None = None) -> None:
     """One line per row; the files of a row where it was (or would be) staged or restored, or is held on them.
     `renames` (an undo dry run): the staged path of each (row, original), shown as `<staged> -> <original>`."""
     for result in results:
@@ -98,7 +99,7 @@ def _show(results: list, renames: dict | None = None) -> None:
                       else f"    {path}")
     tally = Counter(result.state for result in results)
     print(", ".join(f"{state}={count}" for state, count in sorted(tally.items())) or "no rows")
-    _reasons(results)
+    _reasons(results, overrides)
 
 
 def _held(results: list, results_name: str | None = None) -> int:
@@ -199,6 +200,43 @@ def _prepare_stage_selection(run: cli_common._Run) -> tuple[mover_list.ListKind,
     return listing, computed, roots, shared, chosen
 
 
+def _stopped_placement(row_index: int, lines: list[dict], ctx) -> tuple[list[str], list[str]]:
+    """Inspect endpoint files for a rollback-halted row; return `(verified_staged, uncertain)`."""
+    verified_staged, uncertain = [], []
+    for entry in mover_journal.entries(lines):
+        if entry.row != row_index or entry.state not in ("open_restore", "open_stage", "staged"):
+            continue
+        orig = mover_journal._exists(ctx, entry.original)
+        staged = mover_journal._exists(ctx, entry.staged)
+        if (orig, staged) == (False, True):
+            verified_staged.append(entry.staged)
+        elif (orig, staged) != (True, False):
+            uncertain.append(entry.staged)
+    return verified_staged, uncertain
+
+
+def _show_stopped_stage(run: cli_common._Run, outcome, batch: str, ctx, journal) -> int:
+    """Report a rollback-halted stage run truthfully with verified staged paths or uncertainty, and return HELD."""
+    lines = mover_journal.read_journal(journal.path, ctx)
+    halted = outcome.results[-1]
+    verified_staged, uncertain = _stopped_placement(halted.index, lines, ctx)
+    confirmed_staged = bool(verified_staged and not uncertain)
+    display = [*outcome.results[:-1],
+               halted._replace(files=tuple(verified_staged) if confirmed_staged else ())]
+    detail = ("a rename failed and rolling back the row failed; file(s) remain in staging (see the journal)"
+              if confirmed_staged else
+              "a rename failed and rolling back the row failed; placement is uncertain (see the journal)")
+    _show(display, overrides={"rename_failed": detail})
+    _write_results(run, "stage", batch, ctx, journal)
+    if confirmed_staged:
+        print(f"stage stopped: rollback failed; file(s) remain in staging: {', '.join(verified_staged)}; "
+              f"read {journal.path} and out/stage-{batch}.csv", file=sys.stderr)
+    else:
+        print(f"stage stopped: rollback failed; file placement is uncertain; "
+              f"read {journal.path} and out/stage-{batch}.csv", file=sys.stderr)
+    return cli_common.HELD
+
+
 def _stage(run: cli_common._Run) -> int:
     """Execute or dry-run the stage subcommand for an approved removal list and return an exit code."""
     args = run.args
@@ -220,9 +258,12 @@ def _stage(run: cli_common._Run) -> int:
         outcome = mover_stage.run_stage(chosen, evidence=evidence, ctx=ctx, journal=journal, start=start,
                                         stall_seconds=args.stall_seconds, apply=args.apply, shared_paths=shared)
         print(f"SHA-256 of the list: {computed}")
-        _show(outcome.results)
         if outcome.stalled:
+            _show(outcome.results)
             return cli_common.STALLED
+        if outcome.stopped and args.apply:
+            return _show_stopped_stage(run, outcome, batch, ctx, journal)
+        _show(outcome.results)
         if args.apply:
             _write_results(run, "stage", batch, ctx, journal)
         else:
@@ -290,7 +331,8 @@ def _purge(run: cli_common._Run) -> int:
         print(f"SHA-256 of the purge set: {computed}")
         _show(_held_at_staged(results, looked))
         if any((entry.state, look) in mover_purge.OPEN_IN_STAGING for entry, look in looked):
-            print("an open stage or restore step remains in staging; undo places it")
+            print("an open stage or restore step remains in staging; run undo to check or restore it, "
+                  "or inspect the journal")
         if ctx.stop.is_set():
             return cli_common.STALLED
         if not results:

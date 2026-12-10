@@ -504,6 +504,57 @@ class StageCommandTests(MoverCase):
             self.assertEqual(self.stage(apply=False)[0], 0)
             self.assertEqual(self.stage(apply=True)[0], 0)
 
+    def test_rule44_failed_rollback_reports_staged_path_or_uncertain_placement(self):
+        """GIVEN a failed forward rename followed by a clean rollback, a failed rollback in staging, or uncertain placement
+        WHEN stage --apply runs
+        THEN clean rollback keeps put-back text while failed rollback exits 6 naming the journal and staged path or uncertainty (B2-2, Rule 44)."""
+        for mode in ("verified_staged", "uncertain", "clean_rollback"):
+            with self.subTest(mode=mode):
+                self.setUp()
+                staged = self.staged(self.first[0])
+                sidecar = self.first[3][0]
+                self.assertNotEqual(os.path.normcase(staged), os.path.normcase(self.first[0]))
+                rollback_failed = [False]
+                real_rename, real_stat = self.w.rename, self.w.stat
+
+                def rename(src, dst):
+                    if os.path.normcase(src) == os.path.normcase(sidecar):
+                        raise PermissionError("injected forward failure")
+                    if mode != "clean_rollback" and os.path.normcase(src) == os.path.normcase(staged):
+                        rollback_failed[0] = True
+                        raise PermissionError("injected rollback failure")
+                    return real_rename(src, dst)
+
+                def stat(path):
+                    if mode == "uncertain" and rollback_failed[0] and os.path.normcase(path) == os.path.normcase(staged):
+                        raise PermissionError("cannot verify staged placement")
+                    return real_stat(path)
+
+                with self.keywords(rename=rename, stat=stat):
+                    code, out, err = self.stage()
+                self.assertEqual(code, 6)
+                self.assertEqual(self.rows_in(out, "held"), 1)
+                self.assertIn(self.journal(), out)
+                if mode == "clean_rollback":
+                    self.assertEqual(self.rows_in(out, "staged"), 1)
+                    self.assertIn("a rename failed and the row's files were put back", out)
+                    self.assertIn("their files stayed where they are", err)
+                else:
+                    self.assertEqual(self.rows_in(out, "staged"), 0)
+                    self.assertTrue(os.path.exists(self.second[0]))
+                    self.assertNotIn("were put back", out)
+                    self.assertNotIn("stayed where they are", err)
+                    self.assertNotIn("held rows stay where they are", err)
+                    self.assertIn(self.journal(), err)
+                    self.assertIn(f"out/stage-{BATCH}.csv", err)
+                    if mode == "verified_staged":
+                        self.assertIn(staged, out)
+                        self.assertIn(staged, err)
+                        self.assertIn("remain in staging", out)
+                    else:
+                        self.assertIn("uncertain", out)
+                        self.assertIn("uncertain", err)
+
 class UndoPurgeCommandTests(MoverCase):
     def setUp(self):
         super().setUp()
@@ -907,7 +958,7 @@ class UndoPurgeCommandTests(MoverCase):
         source = self.second[0]
         staged = self.staged(source)
         self.assertNotEqual(staged, source)
-        advice = "an open stage or restore step remains in staging; undo places it"
+        advice = "an open stage or restore step remains in staging; run undo to check or restore it, or inspect the journal"
         for op in ("stage", "restore"):
             with self.subTest(op=op):
                 os.replace(source, staged)
@@ -955,6 +1006,33 @@ class UndoPurgeCommandTests(MoverCase):
                 code, out, _err = self.w.main(*argv)
                 self.assertEqual(code, 6)
                 self.assertIn(f"held {main} family_incomplete\n    {main}\n", out)
+
+        with self.subTest("open step with changed staged file_index refuses undo and purge preserves bytes (A3-3)"):
+            for op in ("stage", "restore"):
+                with self.subTest(op=op):
+                    self.setUp()
+                    self.assertEqual(self.w.main("undo", BATCH, "--apply")[0], 0)
+                    src = self.second[0]
+                    dst = self.staged(src)
+                    real_ino = os.stat(src).st_ino
+                    new_ino = real_ino + 1
+                    self.assertNotEqual(new_ino, real_ino)
+                    self.append_begin_of_second(op)
+                    os.replace(src, dst)
+                    self.w.ids[dst] = (None, new_ino)
+                    for argv in (["undo", BATCH], ["undo", BATCH, "--apply"]):
+                        code, out, _err = self.w.main(*argv)
+                        self.assertEqual(code, 6)
+                        self.assertIn("staged_changed", out)
+                        self.assertTrue(os.path.exists(dst) and not os.path.exists(src))
+                    for argv in (["purge", BATCH], ["purge", BATCH, "--apply", "--approved-sha256", self.purge_sha()]):
+                        code, out, _err = self.w.main(*argv)
+                        self.assertEqual(code, 6)
+                        self.assertIn("family_incomplete", out)
+                        self.assertIn(advice, out)
+                        self.assertNotIn("undo places", out)
+                        self.assertTrue(os.path.exists(dst))
+                        self.assertTrue(all(os.path.exists(d) for d in self.second[5]))
 
     def test_rule40_undo_of_a_stage_step_that_never_ran_skips_the_row_and_says_why(self):
         """GIVEN an open stage begin line whose file never left original
