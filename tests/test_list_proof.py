@@ -41,3 +41,15 @@ class ListProofTest(unittest.TestCase):
                                      ["", *expected_lines, ""])
                     self.assertTrue(text.endswith(f"\n## Removal list\n\n- SHA-256: {digest}\n"))
                     self.assertEqual(list_proof.parse(text), (expected_scans, digest))
+
+    def test_rule34_parse_requires_an_exact_final_proof_line_without_trailing_text(self):
+        """GIVEN a summary whose final proof line has an exact digest or the same digest with a same-line suffix
+        WHEN list_proof.parse reads the summary
+        THEN the exact proof returns the digest while trailing text on that line returns None (rule 34)."""
+        digest = hashlib.sha256(b"removal-list").hexdigest()
+        self.assertEqual(len(digest), 64)
+        header = "# Summary\n\n## Scans\n\n- catalogs scan 7 of C:/shoot-a: complete, finished t1\n\n## Removal list\n\n"
+        for suffix, expected in (("", digest), (" trailing", None)):
+            with self.subTest(suffix=suffix):
+                text = f"{header}- SHA-256: {digest}{suffix}\n"
+                self.assertEqual(list_proof.parse(text), ({("catalogs", 7)}, expected))

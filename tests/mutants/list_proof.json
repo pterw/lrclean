@@ -1,0 +1,7 @@
+{
+  "tests": "tests",
+  "pattern": "test_list_proof.py",
+  "mutants": [
+    {"name": "final proof line accepts trailing text", "edits": [{"file": "lrclean/list_proof.py", "old": "    listed = _LIST_LINE.fullmatch(lines[-1])", "new": "    listed = _LIST_LINE.match(lines[-1])"}]}
+  ]
+}
