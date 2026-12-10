@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.6 - 2026-12-10
 
 - Fixed: if the work database vanishes during an existing-database open, the command reports it missing
   and leaves it absent (#94).
