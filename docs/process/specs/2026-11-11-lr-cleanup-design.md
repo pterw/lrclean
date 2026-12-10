@@ -739,8 +739,9 @@ to 27, 29 and 30) are not repeated here; B2 checks their result again but does n
     SHA-256 is not the approved one (2, rule 32, before any other read; the message prints the SHA-256 computed, so
     the owner can compare it); `archive_roots` names fewer than two roots or a root is not a connected folder;
     `photo_root` has no drive letter or is missing (check the letter before testing the directory);
-    for `stage`, `photo_root` or the staging/tool folder lies on a non-NTFS volume or a volume whose filesystem cannot
-    be identified (archive volumes are not restricted here, #19);
+    for `stage`, the resolved volume of `photo_root` or the staging/tool folder is non-NTFS or cannot be
+    identified (the NTFS requirement applies only to source and staging volumes; existing archive availability,
+    distinct-volume and content verification requirements still apply, #19);
     `live_catalog` is named in `excluded_catalogs`, or a source lies outside `photo_root`
     or inside an archive root, a backup root or the tool's folder (all 2); a Lightroom process is running (3); the work
     database is missing or made by an older lrclean (4, checked here because the lock, freshness and coverage checks
@@ -819,9 +820,12 @@ to 27, 29 and 30) are not repeated here; B2 checks their result again but does n
     not replace; the reject first, then its sidecars. After each rename the staged file's size, time and file index
     must equal what the source had just before; if a rename fails or this differs, the files of the family already
     renamed are renamed back, each one journaled, the row is held (`rename_failed`) and the run goes on with the
-    next row; if a rename back fails too, the run stops at once, exit 6, inspects the journaled endpoints, reports the
-    verified staged path(s) or that placement is uncertain, names the journal and results file, and leaves `undo` and
-    the journal to resolve the row. The source's folder is left as it is, empty or not.
+    next row; if a rename back fails too, the run stops at once, exit 6, inspects the journaled endpoints (using
+    `place` for open steps), keeps earlier clean-rollback rows on `rename_failed`, gives the halted row
+    `rollback_failed`, prints the observed staged path(s) (presence only) or uncertain placement and the journal path
+    on stderr before attempting the optional results CSV write (announcing the results file only when created, or
+    treating placement as uncertain if the journal cannot be read), and leaves `undo` and the journal to resolve the
+    row. The source's folder is left as it is, empty or not.
 38. **Where B2 may write.** Only: the staging folder, the journal and `out/` inside the tool's folder; and, for a
     rename out of a source or back into it by `undo`, the folder of a path that lies under `photo_root` on the
     volume of the staging folder (R1). It never writes to an archive root, a backup root or the unreliable drive
@@ -929,8 +933,10 @@ to 27, 29 and 30) are not repeated here; B2 checks their result again but does n
     journal or its `start` line missing; `3` Lightroom is running or a catalog is locked; `4` the evidence is not
     fresh or coverage is incomplete ("run catalogs and rejects again"); `5` stalled; `6` the run finished with at
     least one held or refused row (an `unplaced` one included, rule 40), or stopped on a failed rename back (the
-    output names the row, the journal and results file, and either the verified staged path(s) or uncertain
-    placement), or stopped on a file-system error during `--apply` (a rename, a removal or a journal
+    output gives the halted row `rollback_failed` while keeping earlier clean-rollback rows on `rename_failed`, names
+    the journal, emits observed staged path(s) or uncertain placement on stderr before attempting the optional results
+    CSV write, and announces the results file only when created), or stopped on a file-system error during `--apply`
+    (a rename, a removal or a journal
     line that fails: the output names the journal that holds the state, or says that none was written and nothing
     moved; the next `undo` or `purge` places an open step by looking, rule 40). A held row is expected and is not
     a fault of the tool: the owner reads it before the next step.

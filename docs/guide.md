@@ -268,10 +268,11 @@ the full text.
   real path, purge or undo every staged batch, then run `backup-plan` and `backup-verify` again. Earlier manifests
   and journals keep the spelling they were made with, and a purge of an older batch holds `archive_mismatch`
   (exit 6) and moves nothing.
-- **NTFS required for `stage` source and staging folders (#19).** `stage` (dry-run and `--apply`) refuses with
-  exit 2 before opening the work database, reading photo contents, or creating staging or journal files when
-  `photo_root` or the tool/staging folder lies on a non-NTFS volume (such as exFAT or FAT32) or a volume whose
-  filesystem cannot be identified. `archive_roots` remain unrestricted.
+- **NTFS required only for `stage` source and staging volumes (#19).** `stage` (dry-run and `--apply`) refuses
+  with exit 2 before opening the work database, reading photo contents, or creating staging or journal files
+  when the resolved volume of `photo_root` or the tool/staging folder is non-NTFS (such as exFAT or FAT32) or
+  cannot be identified. This NTFS requirement applies only to source and staging volumes; existing archive
+  availability, distinct-volume, and content-verification requirements still apply.
 - **Windows only.** See [Requirements](#requirements).
 - **Lightroom's catalog format is private.** A future version could change the tables the tool reads. What the
   tool cannot read it reports as unreadable or unknown, and an unknown develop state keeps the photo.
