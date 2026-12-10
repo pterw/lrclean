@@ -1,9 +1,15 @@
 # Changelog
 
-## Unreleased
+## 0.1.5 - 2026-12-09
+
+Safer first runs and real roots. Only `catalogs` creates or updates the work database, a command that only reads it
+no longer changes it, and a configured root that is itself a link is refused.
 
 - Fixed: a configured root that is itself a junction, symbolic link or mount point is refused with exit 2, naming the key, the link and its target; `undo` checks none, so a batch can always go back (#56).
 - Fixed: a command that reads the work database no longer creates, migrates or checkpoints it; a missing or older database is refused with exit 4 before anything is written, and `catalogs` refuses a linked tool folder or a running Lightroom before it creates the database (#57).
+- Internal: the rule 43 stall test runs on the test's own clock, so CPU load no longer makes it fail (#39).
+- Internal: `cli.main` maps the errors it handles through one table, and `stage` and the freshness check decide in
+  smaller functions, with no behaviour change.
 
 ## 0.1.4 - 2026-12-07
 
