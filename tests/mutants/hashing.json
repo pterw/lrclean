@@ -2,6 +2,8 @@
   "tests": "tests",
   "pattern": "test_hashing.py",
   "mutants": [
-    {"name": "placeholder keeps its stored hash", "edits": [{"file": "lrclean/hashing.py", "old": "if placeholder or (st.st_size, st.st_mtime_ns, paths.signed64(st.st_ino)) != (", "new": "if (st.st_size, st.st_mtime_ns, paths.signed64(st.st_ino)) != ("}]}
+    {"name": "placeholder keeps its stored hash", "edits": [{"file": "lrclean/hashing.py", "old": "if placeholder or not stat_matches_file(st, file_facts):", "new": "if not stat_matches_file(st, file_facts):"}]},
+    {"name": "stored hash ignores file index", "edits": [{"file": "lrclean/hashing.py", "old": "return stored == file_facts", "new": "return stored[:2] == file_facts[:2]"}]},
+    {"name": "stat ignores file index", "edits": [{"file": "lrclean/hashing.py", "old": "return (st.st_size, st.st_mtime_ns, paths.signed64(st.st_ino)) == file_facts", "new": "return (st.st_size, st.st_mtime_ns) == file_facts[:2]"}]}
   ]
 }

@@ -204,41 +204,70 @@ class HashOneTest(Fixture):
             handle.write(b"b" * 500)
         os.utime(other, ns=(self.row_a["mtime_ns"], self.row_a["mtime_ns"]))
         os.replace(other, path)
-        self.assertEqual(os.stat(path).st_mtime_ns, self.row_a["mtime_ns"])
+        replacement = os.stat(path)
+        self.assertEqual(replacement.st_size, self.row_a["size"])
+        self.assertEqual(replacement.st_mtime_ns, self.row_a["mtime_ns"])
+        self.assertNotEqual(paths.signed64(replacement.st_ino), self.row_a["file_index"])
         self.assertIsNotNone(self.hash_row(self.row_a))
         self.assertEqual(self.one(self.row_a, want_full=True), "changed")
         self.assertFalse(self.conn.in_transaction)
         self.assertIsNone(self.hash_row(self.row_a))
 
     def test_hash_row_stale_in_any_column_is_not_trusted_rule_9(self):
-        """GIVEN a stored hash row altered in size, mtime_ns, or file_index
-        WHEN hash_one runs
-        THEN the stale hash is not reused and is recomputed (Rule 9)."""
-        for column in ("size", "mtime_ns", "file_index"):
+        """GIVEN a stored hash row with one changed size, mtime_ns, or file_index
+        WHEN hash_one requests both hashes
+        THEN it recomputes both digests from the file (Rule 9)."""
+        columns = ("size", "mtime_ns", "file_index")
+        data = b"a" * 500
+        for column in columns:
             with self.subTest(column=column):
-                self.one(self.row_a)
-                self.conn.execute(f'UPDATE "hash" SET {column} = {column} + 1')
-                self.assertEqual(self.one(self.row_a), "hashed")
-                self.assertEqual(self.hash_row(self.row_a)[column], self.row_a[column])
+                _, (row,) = self.root(column, {"IMG_0001.ARW": data})
+                self.assertEqual(len({row[key] for key in columns}), len(columns))
+                self.assertEqual(self.one(row, want_full=True), "hashed")
+                self.conn.execute(f'UPDATE "hash" SET {column} = {column} + 1 WHERE file_id = ?',
+                                  (row["id"],))
+                stale = self.hash_row(row)
+                self.assertEqual([key for key in columns if stale[key] != row[key]], [column])
+                self.opened.clear()
+
+                self.assertEqual(self.one(row, want_full=True), "hashed")
+                self.assertEqual(self.opened, ["IMG_0001.ARW", "IMG_0001.ARW"])
+                fresh = self.hash_row(row)
+                self.assertEqual(tuple(fresh[key] for key in columns), tuple(row[key] for key in columns))
+                self.assertEqual(fresh["sample"], hashlib.sha256(b"500:" + data).hexdigest())
+                self.assertEqual(fresh["full"], hashlib.sha256(data).hexdigest())
 
     def test_file_row_differing_in_any_column_from_stat_is_changed_rule_9(self):
-        """GIVEN a file row differing from stat in size, mtime_ns, or file_index (except unsigned >2**63 matching signed64)
-        WHEN hash_one runs
-        THEN differing rows return changed and >=2**63 inodes succeed (Rule 9 / Rule 10)."""
-        for column in ("size", "mtime_ns", "file_index"):
+        """GIVEN a cached hash and a file row with one fact differing from disk
+        WHEN hash_one checks the file again
+        THEN it reports changed and drops the cached hash without reading the file (Rule 9)."""
+        columns = ("size", "mtime_ns", "file_index")
+        for column in columns:
             with self.subTest(column=column):
+                _, (before,) = self.root(column, {"IMG_0001.ARW": b"a" * 500})
+                self.assertEqual(len({before[key] for key in columns}), len(columns))
+                self.assertEqual(self.one(before), "hashed")
+                self.assertIsNotNone(self.hash_row(before))
                 self.conn.execute(f'UPDATE "file" SET {column} = {column} + 1 WHERE id = ?',
-                                  (self.row_a["id"],))
-                row = self.row(self.row_a["id"])
-                self.assertEqual(self.one(row), "changed")
-                self.conn.execute(f'UPDATE "file" SET {column} = {column} - 1 WHERE id = ?',
-                                  (self.row_a["id"],))
-        self.assertIsNone(self.hash_row(self.row_a))
+                                  (before["id"],))
+                self.conn.commit()
+                row = self.row(before["id"])
+                self.assertEqual([key for key in columns if row[key] != before[key]], [column])
+                self.opened.clear()
 
-        # C-51: an inode above 2**63 is stored signed and must not read as changed.
+                self.assertEqual(self.one(row), "changed")
+                self.assertEqual(self.opened, [])
+                self.assertFalse(self.conn.in_transaction)
+                self.assertIsNone(self.hash_row(row))
+
+    def test_unsigned_stat_inode_matches_signed_file_index_rule_9(self):
+        """GIVEN stat reports an inode above 2**63 whose signed value is in the file row
+        WHEN hash_one checks the row against stat
+        THEN it hashes the file and retains the signed index in SQLite (Rules 9 and 10)."""
         big = 2**63 + 5
+        signed = -(2**63) + 5
         self.conn.execute('UPDATE "file" SET file_index = ? WHERE id = ?',
-                          (paths.signed64(big), self.row_a["id"]))
+                          (signed, self.row_a["id"]))
         row = self.row(self.row_a["id"])
 
         def stat(path):
@@ -247,7 +276,7 @@ class HashOneTest(Fixture):
                                   "st_mtime_ns": real.st_mtime_ns, "st_ino": big})()
 
         self.assertEqual(self.one(row, stat=stat), "hashed")
-        self.assertEqual(self.hash_row(row)["file_index"], paths.signed64(big))
+        self.assertEqual(self.hash_row(row)["file_index"], signed)
 
     def test_oserror_is_unreadable_and_writes_nothing(self):
         """GIVEN an opener raising PermissionError
