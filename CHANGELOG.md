@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: if the work database vanishes during an existing-database open, the command reports it missing
+  and leaves it absent (#94).
+- Fixed: stage and purge refuse a photo root without a drive letter before opening the work database,
+  reading photo content or writing (#31).
+- Fixed: stage requires the matching removal-list digest in the final summary section (#99).
+- Internal: the open mode, the removal-list proof and stored-hash validity are each decided in one place (#93,
+  #95, #96).
+
 ## 0.1.5 - 2026-12-09
 
 Safer first runs and real roots. Only `catalogs` creates or updates the work database, a command that only reads it
