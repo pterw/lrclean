@@ -55,9 +55,8 @@ def _source_problem(sources, *, photo_root: str, keep_out: list[str]) -> str:
     return ""
 
 
-def _config_problem(cfg: dict, base: str, stat, sources) -> str:
-    """Return the first configuration problem in rule 33 order, or ''."""
-    roots, photo_root = cfg.get("archive_roots") or [], cfg.get("photo_root") or ""
+def _root_problem(roots: list[str], photo_root: str, stat) -> str:
+    """Return the first archive or photo-root problem before volume identification (rule 33)."""
     if len(roots) < 2:
         return "archive_roots names fewer than two roots"
     for root in roots:
@@ -67,6 +66,17 @@ def _config_problem(cfg: dict, base: str, stat, sources) -> str:
         return f"photo_root {photo_root} needs a drive letter"
     if not _is_dir(photo_root, stat):
         return f"photo_root {photo_root} is missing"
+    return ""
+
+
+def _config_problem(cfg: dict, base: str, stat, sources, *, op: str, filesystem_of) -> str:
+    """Return the first configuration problem in rule 33 order, or ''."""
+    roots, photo_root = cfg.get("archive_roots") or [], cfg.get("photo_root") or ""
+    problem = _root_problem(roots, photo_root, stat)
+    if not problem and op == "stage":
+        problem = _stage_filesystem_problem(photo_root, base, filesystem_of)
+    if problem:
+        return problem
     live = cfg.get("live_catalog")
     excluded = {paths.norm(p) for p in cfg.get("excluded_catalogs") or []}
     if live and paths.norm(live) in excluded:
@@ -233,9 +243,7 @@ def _stage_filesystem_problem(photo_root: str, base: str, filesystem_of) -> str:
 def gather_phase1(cfg: dict, base: str, stat, processes, sources, *,
                   op: str = "stage", filesystem_of=mover_files.filesystem_of) -> RunFacts:
     """Read the phase 1 facts of rule 33 that need no work database: configuration and Lightroom."""
-    config = _config_problem(cfg, base, stat, sources)
-    if not config and op == "stage":
-        config = _stage_filesystem_problem(cfg.get("photo_root") or "", base, filesystem_of)
+    config = _config_problem(cfg, base, stat, sources, op=op, filesystem_of=filesystem_of)
     return RunFacts(config, _lightroom(processes), "", "", "")
 
 

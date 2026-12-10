@@ -315,7 +315,7 @@ class WholeRunRefusalTest(unittest.TestCase):
     def test_rule33_stage_refuses_non_ntfs_or_unknown_source_or_staging_volume(self):
         """GIVEN non-NTFS or unidentified source or staging volumes vs non-NTFS archive volumes
         WHEN gathering refusals for stage vs purge
-        THEN stage refuses non-NTFS/unknown source or staging with exit 2 while purge and archive volumes pass (Rule 33)."""
+        THEN Rule 33 checks source/staging filesystems before later config faults, while purge skips that check."""
         fx = self.fx
         self.assertNotEqual(paths.norm(fx.w.photo_root), paths.norm(fx.w.base))
         for target_name, target_path in (("photo_root", fx.w.photo_root), ("staging", fx.w.base)):
@@ -346,6 +346,34 @@ class WholeRunRefusalTest(unittest.TestCase):
         fx.w.filesystems = {fx.w.photo_root: "ntfs", fx.w.base: "NTFS"}
         self.assertIsNone(fx.refusal("stage"))
 
+        for label, updates, sources, later_text in (
+            ("excluded live catalog", {"live_catalog": fx.cats[0], "excluded_catalogs": [fx.cats[0]]},
+             [], "the live catalog is named in excluded_catalogs"),
+            ("outside source", {}, [os.path.join(fx.w.tmp, "outside.ARW")], "lies outside photo_root"),
+        ):
+            with self.subTest(later_config_fault=label), mock.patch.dict(fx.cfg, updates):
+                filesystem_of = mock.Mock(return_value="exFAT")
+                refusal = fx.refusal("stage", sources=sources, filesystem_of=filesystem_of)
+                self.assertIsNotNone(refusal)
+                self.assertEqual(refusal.code, 2)
+                self.assertIn("stage requires an NTFS volume", refusal.message)
+                filesystem_of.assert_called_once_with(fx.w.photo_root)
+
+                filesystem_of.reset_mock()
+                purge_refusal = fx.refusal("purge", sources=sources, filesystem_of=filesystem_of)
+                self.assertIsNotNone(purge_refusal)
+                self.assertEqual(purge_refusal.code, 2)
+                self.assertIn(later_text, purge_refusal.message)
+                filesystem_of.assert_not_called()
+
+        with self.subTest("missing photo root precedes filesystem identification"):
+            with mock.patch.dict(fx.cfg, photo_root=os.path.join(fx.w.tmp, "missing")):
+                filesystem_of = mock.Mock(return_value="exFAT")
+                refusal = fx.refusal("stage", sources=[], filesystem_of=filesystem_of)
+            self.assertIsNotNone(refusal)
+            self.assertEqual(refusal.code, 2)
+            self.assertIn("is missing", refusal.message)
+            filesystem_of.assert_not_called()
         def native_win32(resolved_map, fs_map, *, path_ok=True):
             def vpath(query, buf, _size):
                 if not path_ok:
