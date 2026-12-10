@@ -1,3 +1,6 @@
+"""Verify the frozen work schema and how the store opens and updates it."""
+
+from contextlib import chdir, closing
 import hashlib
 import os
 import sqlite3
@@ -281,17 +284,31 @@ class OpenExistingTests(unittest.TestCase):
         return path
 
     def test_open_existing_missing_raises_not_ready_without_creating_file(self):
-        """GIVEN a path where no file exists,
-        WHEN store.open_existing is called in read or write mode,
-        THEN NotReady('missing') is raised and no file is created."""
-        path = os.path.join(self.top, "missing", "work.db")
+        """GIVEN a missing database or one removed just after its existence check,
+        WHEN either existing-database mode opens it,
+        THEN the store reports it missing and leaves both the path and its parent as found."""
+        exists = os.path.exists
         for read_only in (True, False):
-            with self.subTest(read_only=read_only):
-                with self.assertRaises(store.NotReady) as caught:
-                    store.open_existing(path, read_only=read_only)
-                self.assertEqual(caught.exception.reason, "missing")
-                self.assertFalse(os.path.exists(path))
-                self.assertFalse(os.path.exists(os.path.dirname(path)))
+            for vanished in (False, True):
+                with self.subTest(read_only=read_only, vanished=vanished):
+                    path = (self.make_db(f"vanish-{read_only}.db") if vanished
+                            else os.path.join(self.top, "missing", "work.db"))
+                    removed = []
+
+                    def first_check(candidate):
+                        present = exists(candidate)
+                        if candidate == path and vanished and not removed:
+                            self.assertTrue(present)
+                            os.remove(path)
+                            removed.append(path)
+                        return present
+
+                    with mock.patch.object(os.path, "exists", side_effect=first_check):
+                        with self.assertRaises(store.NotReady) as caught:
+                            store.open_existing(path, read_only=read_only)
+                    self.assertEqual(removed, [path] if vanished else [])
+                    self.assertEqual((caught.exception.reason, exists(path)), ("missing", False))
+                    self.assertEqual(exists(os.path.dirname(path)), vanished)
 
     def test_open_existing_older_or_zero_byte_raises_not_ready_and_keeps_bytes(self):
         """GIVEN an older database missing a frozen column or a zero-byte file,
@@ -311,15 +328,26 @@ class OpenExistingTests(unittest.TestCase):
                     self.assertEqual(self.db_bytes(path), before)
 
     def test_open_existing_accepts_extra_columns(self):
-        """GIVEN a valid database with an extra column on a frozen table,
-        WHEN store.open_existing opens it,
-        THEN it succeeds in both read-only and writable modes."""
-        path = self.make_db("extra.db", extra_column=True)
-        for read_only in (True, False):
-            with self.subTest(read_only=read_only):
-                conn = store.open_existing(path, read_only=read_only)
-                self.addCleanup(conn.close)
-                self.assertEqual(conn.execute('SELECT COUNT(*) FROM "scan"').fetchone()[0], 0)
+        """GIVEN databases with extra columns and a distinct marker at each path,
+        WHEN both existing-database modes open their legal path spellings,
+        THEN each reads its own marker, even with URI punctuation or a long extended path."""
+        names = ["plain.db", "a space.db", "a#b%c&d=e+f;g.db", "café-📷.db"]
+        if os.name == "nt":
+            extended = "\\\\?\\" + self.top
+            names.extend([os.path.join(extended, "short.db"),
+                          os.path.join(extended, *["long-part" * 4] * 8, "long.db")])
+            self.assertGreater(len(names[-1]), 260)
+        with chdir(self.top):
+            for marker, name in enumerate(names, 1):
+                path = self.make_db(name, extra_column=True)
+                with closing(sqlite3.connect(path)) as setup:
+                    setup.execute('INSERT INTO "scan" (id) VALUES (?)', (marker,))
+                    setup.commit()
+                for read_only in (True, False):
+                    with self.subTest(name=name, read_only=read_only):
+                        spelling = name if marker == 1 else path
+                        with closing(store.open_existing(spelling, read_only=read_only)) as conn:
+                            self.assertEqual(conn.execute('SELECT id FROM "scan"').fetchone()[0], marker)
 
     def test_open_existing_read_only_leaves_crash_left_wal_and_db_byte_identical_and_refuses_writes(self):
         """GIVEN a WAL database with a committed row left uncheckpointed in -wal (with and without -shm),
@@ -381,11 +409,25 @@ class OpenExistingTests(unittest.TestCase):
                     self.assertNotIsInstance(caught.exception, store.NotReady)
         self.assertEqual(self.db_bytes(garbage), b"not a sqlite database")
 
+        for code, stat_error in ((sqlite3.SQLITE_BUSY, FileNotFoundError()),
+                                 (sqlite3.SQLITE_CANTOPEN, PermissionError())):
+            with self.subTest(connect_error=code):
+                error = sqlite3.OperationalError("synthetic connect failure")
+                error.sqlite_errorcode = code
+                with (
+                    mock.patch.object(os.path, "exists", return_value=True),
+                    mock.patch.object(sqlite3, "connect", side_effect=error),
+                    mock.patch.object(os, "stat", side_effect=stat_error),
+                ):
+                    with self.assertRaises(sqlite3.OperationalError) as caught:
+                        store.open_existing(garbage, read_only=True)
+                self.assertIs(caught.exception, error)
+
         older = self.make_db("close-check.db", drop_column=("image", "settings"))
         closed = []
         real_connect = sqlite3.connect
         with mock.patch("lrclean.store.sqlite3.connect",
-                        side_effect=lambda p: _SpyConn(real_connect(p), closed)):
+                        side_effect=lambda *a, **kw: _SpyConn(real_connect(*a, **kw), closed)):
             with self.assertRaises(store.NotReady):
                 store.open_existing(older, read_only=True)
         self.assertEqual(closed, [True])

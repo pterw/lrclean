@@ -3,6 +3,7 @@
 import os
 import sqlite3
 from datetime import datetime, timezone
+from urllib.parse import quote
 
 from lrclean import paths
 
@@ -51,6 +52,24 @@ class NotReady(Exception):
         self.reason = reason
 
 
+def _connect_existing(db_path: str) -> sqlite3.Connection:
+    """Open the given path without creation, reporting missing only for confirmed disappearance."""
+    path = db_path.replace(os.sep, "/")
+    # A UNC or extended path keeps both leading slashes after an empty URI authority.
+    prefix = "file://" if path.startswith("//") else "file:"
+    try:
+        return sqlite3.connect(f"{prefix}{quote(path)}?mode=rw", uri=True)
+    except sqlite3.OperationalError as exc:
+        if getattr(exc, "sqlite_errorcode", 0) & 0xff == sqlite3.SQLITE_CANTOPEN:
+            try:
+                os.stat(db_path)
+            except FileNotFoundError:
+                raise NotReady("missing") from exc
+            except OSError:
+                pass  # Absence is unconfirmed. Preserve the SQLite failure below.
+        raise
+
+
 def open_existing(db_path: str, *, read_only: bool) -> sqlite3.Connection:
     """Open an existing work database at `db_path`, verify frozen columns, and return the connection.
 
@@ -60,7 +79,7 @@ def open_existing(db_path: str, *, read_only: bool) -> sqlite3.Connection:
     if not os.path.exists(db_path):
         raise NotReady("missing")
     has_wal = os.path.exists(db_path + "-wal")
-    conn = sqlite3.connect(db_path)
+    conn = _connect_existing(db_path)
     try:
         if read_only and has_wal:
             conn.setconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, True)
