@@ -1,3 +1,5 @@
+"""Check CLI configuration, refusal order, and command routing on synthetic trees."""
+
 import contextlib
 import csv
 import hashlib
@@ -751,10 +753,9 @@ class OpenModeTests(CliCase):
         return code, err, calls
 
     def test_command_open_mode_map_routes_every_command_correctly(self):
-        """GIVEN every command in the CLI open-mode map,
-        WHEN run against an older database and against a current database,
-        THEN create migrates, write/read exit 4 on older keeping bytes, read opens read-only, and none opens nothing."""
-        self.prepare()
+        """GIVEN all commands and the five whose database opens at dispatch,
+        WHEN each runs against an older database and a current database,
+        THEN each uses its intended mode and only catalogs upgrades the older database."""
         expected_modes = {
             "catalogs": "create",
             "inventory": "write",
@@ -770,7 +771,8 @@ class OpenModeTests(CliCase):
             "backup-verify": "none",
             "undo": "none",
         }
-        self.assertEqual(set(expected_modes), set(cli._OPEN_MODE))
+        dispatch_commands = ("inventory", "hash", "verify", "report", "backup-plan")
+        self.assertEqual(cli._OPEN_MODE, {cmd: expected_modes[cmd] for cmd in dispatch_commands})
 
         def volumes(path):
             return path
