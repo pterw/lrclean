@@ -1,20 +1,19 @@
+"""Verify the removal list and summary written by the copies pass."""
+
 import csv
 import hashlib
 import os
-import re
 import tempfile
 import unittest
 from typing import NamedTuple
 
 from lrclean.copy_out import LIST, SUMMARY, write_outputs
-from lrclean.mover_gate import _SCAN_LINE
 from lrclean.reject_out import SummaryInput
 from lrclean.rejects import CatalogView
 
 REASONS = ("outside_photo_root", "placeholder", "recorded", "work", "sidecar",
            "twin_rejected", "changed", "no_archive_copy", "no_keeper")
 SHOOT = "C:/cat/shoot-a.lrcat"
-SCAN_LINE = re.compile(r"^- \w+ scan \d+ of ", re.MULTILINE)
 
 
 # Stand-ins with the frozen field names of lrclean.copies (AX); AZ's end-to-end test joins the real types.
@@ -123,8 +122,10 @@ class CopyOutTests(unittest.TestCase):
             digest = hashlib.sha256(handle.read()).hexdigest()
         self.assertEqual(text.split("\n")[-4:], ["## Removal list", "", f"- SHA-256: {digest}", ""])
         self.assertTrue(text.startswith("# Unrecorded copies\nGenerated: 2026-11-23T10:00:00\n"))
-        self.assertEqual(SCAN_LINE.findall(text), ["- catalogs scan 3 of ", "- catalogs scan 4 of "])
-        self.assertEqual(_SCAN_LINE.findall(text), [("catalogs", "3"), ("catalogs", "4")])  # the mover's reader
+        self.assertEqual(self.section("Scans"), [
+            "- catalogs scan 3 of C:/cat3: complete, finished t1",
+            "- catalogs scan 4 of C:/cat4: complete, finished t1",
+        ])
 
     def test_classes_apart_with_totals_and_per_folder_counts(self):
         """GIVEN class (a) and class (b) copy rows out of folder order

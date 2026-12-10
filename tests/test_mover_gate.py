@@ -1,3 +1,5 @@
+"""Exercise mover approvals, preflight refusals and list freshness."""
+
 import json
 import os
 import stat as stat_module
@@ -46,13 +48,13 @@ class Fixture:
         self.conn.commit()
         return scan_id
 
-    def write_summary(self, ids, listed=SHA, name="rejects-summary.md") -> None:
+    def write_summary(self, ids, listed=SHA, name="rejects-summary.md", *, newline="\n") -> None:
         """The summary names `listed` as the list's SHA-256 (None: no `## Removal list` section)."""
         lines = ["# Summary", "", "## Scans", ""]
-        lines += [f"- catalogs scan {n} of {self.w.photo_root}: complete, finished t" for n in ids]
+        lines += [f"- catalogs scan {n} of {self.w.photo_root}: complete, finished t" for n in ids] or ["- none"]
         if listed:
             lines += ["", "## Removal list", "", f"- SHA-256: {listed}"]
-        with open(os.path.join(self.w.base, "out", name), "w", encoding="utf-8", newline="\n") as handle:
+        with open(os.path.join(self.w.base, "out", name), "w", encoding="utf-8", newline=newline) as handle:
             handle.write("\n".join(lines) + "\n")
 
     def facts(self, op, *, sources=None, stale=(), coverage=COMPLETE, stat=None, list_sha=SHA,
@@ -475,7 +477,7 @@ class FreshnessTest(unittest.TestCase):
         WHEN checking stage vs purge
         THEN Rule 34 returns exit 4 for stage and passes purge."""
         os.remove(os.path.join(self.fx.w.base, "out", "rejects-summary.md"))
-        self.assert_stale(self.fx.refusal("stage"), "summary")
+        self.assert_stale(self.fx.refusal("stage"), "out/rejects-summary.md is missing or unreadable")
         self.purge_passes()
         self.assertEqual(self.fx.facts("purge").freshness, "")
 
@@ -496,8 +498,10 @@ class FreshnessTest(unittest.TestCase):
                 fx.write_summary([1, 2], listed=listed)
                 self.assert_stale(fx.refusal("stage", list_sha=asked), "SHA-256")
                 self.purge_passes()
-        fx.write_summary([1, 2])
-        self.assertIsNone(fx.refusal("stage"))
+        for newline in ("\n", "\r\n"):
+            with self.subTest(newline=newline):
+                fx.write_summary([1, 2], newline=newline)
+                self.assertIsNone(fx.refusal("stage"))
 
     def test_rule53_each_list_is_paired_with_its_own_summary_and_names_its_own_command(self):
         """GIVEN rejects vs copies listings and summaries
@@ -550,6 +554,7 @@ class FreshnessTest(unittest.TestCase):
         THEN Rule 34 refuses stage only."""
         fx = self.fx
         cases = {
+            "a readable summary names no scans": ([], None),
             "a latest scan the summary lacks": ([1], None),
             "a root rescanned after the summary": ([1, 2], fx.cats[0]),
             "a scan that is not the latest named": ([1, 2, 9], None),
