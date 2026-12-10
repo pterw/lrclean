@@ -16,7 +16,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 import synth
-from lrclean import cli, cli_mover, mover_files, mover_journal, mover_purge, mover_seams, store
+from lrclean import cli, cli_mover, mover_files, mover_journal, mover_purge, mover_seams, paths, store
 from mover_world import BATCH, World
 
 MTIME = 1_700_000_000_000_000_000
@@ -467,6 +467,42 @@ class StageCommandTests(MoverCase):
                 self.assertIn(link, err)
         self.w.links = set()  # work/staging does not exist yet, and that is no refusal
         self.assertEqual(self.stage()[0], 0)
+
+    def test_rule33_stage_refuses_non_ntfs_or_unknown_source_or_staging_before_db_or_reads(self):
+        """GIVEN a non-NTFS or unidentified source or staging volume (and non-NTFS archive volumes)
+        WHEN stage dry-run or --apply runs
+        THEN non-NTFS/unknown source or staging exits 2 before DB open, photo reads, staging, or journal writes (Rule 33)."""
+        for target_label, target_path_fn in (("photo_root", lambda: self.w.photo_root), ("staging", lambda: self.w.base)):
+            for fs_value in ("exFAT", "FAT32", None):
+                for apply in (False, True):
+                    with self.subTest(target=target_label, fs=fs_value, apply=apply):
+                        self.setUp()
+                        real_opener = self.w.opener
+                        target_path = target_path_fn()
+                        self.w.filesystems = {target_path: fs_value}
+                        os.remove(os.path.join(self.w.base, "work", "lrclean.sqlite"))  # proves refusal precedes DB open
+                        opened = []
+
+                        def guarded_opener(path):
+                            opened.append(path)
+                            if paths.norm(path) != paths.norm(self.list_path):
+                                raise AssertionError(f"unexpected file read before refusal: {path}")
+                            return real_opener(path)
+
+                        before = self.tree()
+                        with mock.patch.object(self.w, "opener", guarded_opener):
+                            code, _out, err = self.stage(apply=apply)
+                        self.assertEqual((code, self.tree()), (2, before))
+                        self.assertEqual(opened, [self.list_path])
+                        self.assertIn(target_path, err)
+                        self.assertIn(fs_value or "could not be identified", err)
+                        self.assertFalse(os.path.exists(self.journal()))
+                        self.assertFalse(os.path.exists(os.path.join(self.w.base, "work", "staging")))
+        with self.subTest("non-NTFS archive roots stay allowed on NTFS source/staging"):
+            self.setUp()
+            self.w.filesystems = {root: "exFAT" for root in self.w.archive_roots}
+            self.assertEqual(self.stage(apply=False)[0], 0)
+            self.assertEqual(self.stage(apply=True)[0], 0)
 
 class UndoPurgeCommandTests(MoverCase):
     def setUp(self):

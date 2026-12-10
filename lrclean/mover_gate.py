@@ -4,7 +4,7 @@ import os
 import stat as stat_module
 from typing import NamedTuple
 
-from lrclean import backup_plan, catalogs, classify, list_proof, mover_list, paths, store
+from lrclean import backup_plan, catalogs, classify, list_proof, mover_files, mover_list, paths, store
 
 _RERUN = "run catalogs and {command} again: the list is older than the latest scans and must not be acted on"
 
@@ -214,9 +214,29 @@ def _freshness(cfg: dict, ctx, conn, cats, stale, list_sha256, listing, excluded
     return ""
 
 
-def gather_phase1(cfg: dict, base: str, stat, processes, sources) -> RunFacts:
+def _stage_filesystem_problem(photo_root: str, base: str, filesystem_of) -> str:
+    """Decide whether `stage` source and staging volumes are NTFS (rule 33, #19); return refusal text or ''."""
+    for label, path in (("photo_root", photo_root), ("staging folder", base)):
+        try:
+            fs = filesystem_of(path)
+        except OSError:
+            fs = None
+        name = fs.strip() if isinstance(fs, str) else ""
+        if not name:
+            return (f"{label} {path} sits on a volume whose filesystem could not be identified; "
+                    "stage requires an NTFS volume (#19)")
+        if name.upper() != "NTFS":
+            return f"{label} {path} sits on {name}; stage requires an NTFS volume (#19)"
+    return ""
+
+
+def gather_phase1(cfg: dict, base: str, stat, processes, sources, *,
+                  op: str = "stage", filesystem_of=mover_files.filesystem_of) -> RunFacts:
     """Read the phase 1 facts of rule 33 that need no work database: configuration and Lightroom."""
-    return RunFacts(_config_problem(cfg, base, stat, sources), _lightroom(processes), "", "", "")
+    config = _config_problem(cfg, base, stat, sources)
+    if not config and op == "stage":
+        config = _stage_filesystem_problem(cfg.get("photo_root") or "", base, filesystem_of)
+    return RunFacts(config, _lightroom(processes), "", "", "")
 
 
 def gather_phase2(op: str, *, cfg: dict, ctx, conn, stale, coverage, list_sha256=None,
@@ -233,9 +253,9 @@ def gather_phase2(op: str, *, cfg: dict, ctx, conn, stale, coverage, list_sha256
 
 
 def gather(op: str, *, cfg: dict, ctx, conn, processes, stale, coverage, sources, list_sha256,
-           listing=mover_list.REJECTS) -> RunFacts:
+           listing=mover_list.REJECTS, filesystem_of=mover_files.filesystem_of) -> RunFacts:
     """Read the facts of rules 33 and 34; `purge` skips the freshness test (rule 34) and gets ''."""
-    phase1 = gather_phase1(cfg, ctx.base, ctx.seams.stat, processes, sources)
+    phase1 = gather_phase1(cfg, ctx.base, ctx.seams.stat, processes, sources, op=op, filesystem_of=filesystem_of)
     phase2 = gather_phase2(op, cfg=cfg, ctx=ctx, conn=conn, stale=stale, coverage=coverage,
                            list_sha256=list_sha256, listing=listing)
     return RunFacts(phase1.config, phase1.lightroom, phase2.lock, phase2.freshness, phase2.coverage)

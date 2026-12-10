@@ -43,6 +43,7 @@ class _Run(NamedTuple):
     scandir: Any
     seams: Any = None  # the B2 mover's `Seams`, built by `main`
     journals: Any = None  # the paths of the mover journals a command opened (the wrapper names them)
+    filesystem_of: Any = None
 
 
 def _exclude(run: _Run) -> list[str]:

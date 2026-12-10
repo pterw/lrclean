@@ -58,13 +58,14 @@ class Fixture:
             handle.write("\n".join([*lines, *tail]) + "\n")
 
     def facts(self, op, *, sources=None, stale=(), coverage=COMPLETE, stat=None, list_sha=SHA,
-              listing=REJECTS) -> RunFacts:
+              listing=REJECTS, filesystem_of=None) -> RunFacts:
         ctx = self.w.ctx()
         if stat:
             ctx = ctx._replace(seams=ctx.seams._replace(stat=stat))
         return gather(op, cfg=self.cfg, ctx=ctx, conn=self.conn, processes=self.processes,
                       stale=list(stale), coverage=coverage, sources=self.photos if sources is None else sources,
-                      list_sha256=None if op == "purge" else list_sha, listing=listing)
+                      list_sha256=None if op == "purge" else list_sha, listing=listing,
+                      filesystem_of=self.w.filesystem_of if filesystem_of is None else filesystem_of)
 
     def refusal(self, op, *, approval=None, **kwargs) -> Refusal | None:
         return first_refusal(op, self.facts(op, **kwargs), approval)
@@ -310,6 +311,40 @@ class WholeRunRefusalTest(unittest.TestCase):
                     self.assertIn(text, refusal.message)
                     if fx.cfg["photo_root"] == share:
                         self.assertNotIn(mock.call(share), observed.call_args_list)
+
+    def test_rule33_stage_refuses_non_ntfs_or_unknown_source_or_staging_volume(self):
+        """GIVEN non-NTFS or unidentified source or staging volumes vs non-NTFS archive volumes
+        WHEN gathering refusals for stage vs purge
+        THEN stage refuses non-NTFS/unknown source or staging with exit 2 while purge and archive volumes pass (Rule 33)."""
+        fx = self.fx
+        self.assertNotEqual(paths.norm(fx.w.photo_root), paths.norm(fx.w.base))
+        for target_name, target_path in (("photo_root", fx.w.photo_root), ("staging", fx.w.base)):
+            for fs_value, want_text in (("exFAT", "exFAT"), ("FAT32", "FAT32"), ("FAT", "FAT"),
+                                        ("", "could not be identified"), (None, "could not be identified")):
+                with self.subTest(target=target_name, fs=fs_value):
+                    fx.w.filesystems = {target_path: fs_value}
+                    refusal = fx.refusal("stage", sources=[])
+                    self.assertIsNotNone(refusal)
+                    self.assertEqual(refusal.code, 2)
+                    self.assertIn(target_path, refusal.message)
+                    self.assertIn(want_text, refusal.message)
+                    self.assertIsNone(fx.refusal("purge", sources=[]))
+            with self.subTest(target=target_name, fs="OSError"):
+                def fail_fs(path, bad=target_path):
+                    if paths.norm(os.path.abspath(path)) == paths.norm(bad):
+                        raise OSError("volume query failed")
+                    return "NTFS"
+                refusal = fx.refusal("stage", sources=[], filesystem_of=fail_fs)
+                self.assertIsNotNone(refusal)
+                self.assertEqual(refusal.code, 2)
+                self.assertIn("could not be identified", refusal.message)
+                self.assertIsNone(fx.refusal("purge", sources=[], filesystem_of=fail_fs))
+        for archive_fs in ("exFAT", "FAT32"):
+            with self.subTest(archive_fs=archive_fs):
+                fx.w.filesystems = {root: archive_fs for root in fx.w.archive_roots}
+                self.assertIsNone(fx.refusal("stage"))
+        fx.w.filesystems = {fx.w.photo_root: "ntfs", fx.w.base: "NTFS"}
+        self.assertIsNone(fx.refusal("stage"))
 
     def test_rule33_a_source_that_may_not_be_touched_is_exit_2_wherever_it_stands(self):
         """GIVEN an off-limits source at any position in sources

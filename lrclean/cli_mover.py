@@ -156,7 +156,10 @@ def _load_journal(run: cli_common._Run):
 
 def _refusals_phase1(run: cli_common._Run, op: str, sources: list, approval) -> None:
     """Gather phase 1 mover gate facts (requiring no database) and raise the first Refusal, if any."""
-    facts = mover_gate.gather_phase1(run.cfg, run.base, run.stat, run.processes, sources)
+    facts = mover_gate.gather_phase1(
+        run.cfg, run.base, run.stat, run.processes, sources,
+        op=op, filesystem_of=run.filesystem_of or mover_files.filesystem_of,
+    )
     cli_common._refuse(mover_gate.first_refusal(op, facts, approval))
 
 

@@ -1,10 +1,42 @@
 """Batch names, staged paths and file identity for the B2 mover (rules 35, 37, 40)."""
 
+import ctypes
+from ctypes import wintypes
 import os
 import re
 
 from lrclean import paths
 from lrclean.mover_seams import Ctx
+
+_GET_VOLUME_INFORMATION = None
+
+
+def _volume_info_fn():
+    """Return the bound Win32 `GetVolumeInformationW` callable."""
+    global _GET_VOLUME_INFORMATION
+    if _GET_VOLUME_INFORMATION is None:
+        fn = ctypes.WinDLL("kernel32", use_last_error=True).GetVolumeInformationW
+        fn.argtypes = [
+            wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD,
+            ctypes.POINTER(wintypes.DWORD), ctypes.POINTER(wintypes.DWORD),
+            ctypes.POINTER(wintypes.DWORD), wintypes.LPWSTR, wintypes.DWORD,
+        ]
+        fn.restype = wintypes.BOOL
+        _GET_VOLUME_INFORMATION = fn
+    return _GET_VOLUME_INFORMATION
+
+
+def filesystem_of(path: str) -> str | None:
+    """Return the filesystem name (e.g. 'NTFS', 'exFAT', 'FAT32') for `path`'s drive without writing, or None."""
+    if os.name != "nt":
+        return None
+    vol = paths.volume(path)
+    if not vol:
+        return None
+    buf = ctypes.create_unicode_buffer(261)
+    if not _volume_info_fn()(f"{vol.upper()}\\", None, 0, None, None, None, buf, len(buf)):
+        return None
+    return buf.value or None
 
 
 def batch_name(started: str) -> str:

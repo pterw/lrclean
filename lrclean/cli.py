@@ -9,7 +9,7 @@ import sys
 import time
 
 from lrclean import (backup, backup_plan, catalogs, cli_analysis, cli_backup, cli_common,
-                   cli_mover, copy_out, hashing, mover_gate, mover_seams, paths, store)
+                   cli_mover, copy_out, hashing, mover_files, mover_gate, mover_seams, paths, store)
 
 LIST_KEYS = ("library_roots", "backup_roots", "catalog_roots", "exclude", "old_states",
              "excluded_catalogs", "archive_roots")
@@ -211,7 +211,7 @@ def main(argv: list[str] | None = None, *, processes=catalogs.running_processes,
          opener=hashing.open_binary, writer=backup.open_part, rename=os.rename,
          abort=os._exit, scandir=os.scandir, is_link=mover_seams.REAL.is_link, remove=os.remove,
          rmdir=os.rmdir, makedirs=os.makedirs, listdir=os.listdir, append=mover_seams.append,
-         write=mover_seams.write) -> int:
+         write=mover_seams.write, filesystem_of=mover_files.filesystem_of) -> int:
     """Parse arguments, validate config and tool-folder containment, dispatch command, and return exit code."""
     for stream in (sys.stdout, sys.stderr):  # a path outside the code page must never stop the output
         if hasattr(stream, "reconfigure"):
@@ -227,7 +227,7 @@ def main(argv: list[str] | None = None, *, processes=catalogs.running_processes,
         run = cli_common._Run(args, cfg, None, base, processes, now, stat, attrs_of, exists, volume_of, free_bytes,
                    clock, opener, writer, rename, abort, scandir,
                    mover_seams.Seams(stat, attrs_of, is_link, opener, rename, remove, rmdir, makedirs, listdir,
-                                     append, write, clock, abort, now), [])
+                                     append, write, clock, abort, now), [], filesystem_of=filesystem_of)
         if args.command in ("stage", "undo", "purge"):
             cli_common._refuse(mover_gate.link_refusal(base, is_link, listdir))
         if args.command == "backup-plan":
