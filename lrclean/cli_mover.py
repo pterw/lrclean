@@ -201,39 +201,63 @@ def _prepare_stage_selection(run: cli_common._Run) -> tuple[mover_list.ListKind,
 
 
 def _stopped_placement(row_index: int, lines: list[dict], ctx) -> tuple[list[str], list[str]]:
-    """Inspect endpoint files for a rollback-halted row; return `(verified_staged, uncertain)`."""
-    verified_staged, uncertain = [], []
+    """Inspect endpoint files for a rollback-halted row; return `(observed_staged, uncertain)`."""
+    observed_staged, uncertain = [], []
     for entry in mover_journal.entries(lines):
         if entry.row != row_index or entry.state not in ("open_restore", "open_stage", "staged"):
             continue
-        orig = mover_journal._exists(ctx, entry.original)
-        staged = mover_journal._exists(ctx, entry.staged)
-        if (orig, staged) == (False, True):
-            verified_staged.append(entry.staged)
-        elif (orig, staged) != (True, False):
-            uncertain.append(entry.staged)
-    return verified_staged, uncertain
+        if entry.state in ("open_restore", "open_stage"):
+            where = mover_journal.place(entry, ctx)
+            if (entry.state, where) in (("open_restore", "not_done"), ("open_stage", "done")):
+                observed_staged.append(entry.staged)
+            elif (entry.state, where) not in (("open_restore", "done"), ("open_stage", "not_done")):
+                uncertain.append(entry.staged)
+        else:
+            orig = mover_journal._exists(ctx, entry.original)
+            staged = mover_journal._exists(ctx, entry.staged)
+            if (orig, staged) == (False, True):
+                observed_staged.append(entry.staged)
+            elif (orig, staged) != (True, False):
+                uncertain.append(entry.staged)
+    return observed_staged, uncertain
 
 
 def _show_stopped_stage(run: cli_common._Run, outcome, batch: str, ctx, journal) -> int:
-    """Report a rollback-halted stage run truthfully with verified staged paths or uncertainty, and return HELD."""
-    lines = mover_journal.read_journal(journal.path, ctx)
+    """Report a rollback-halted stage run truthfully with observed staged paths or uncertainty, and return HELD."""
+    try:
+        lines = mover_journal.read_journal(journal.path, ctx)
+    except (OSError, ValueError):
+        lines = None
     halted = outcome.results[-1]
-    verified_staged, uncertain = _stopped_placement(halted.index, lines, ctx)
-    confirmed_staged = bool(verified_staged and not uncertain)
+    if lines is None:
+        observed_staged, confirmed_staged = [], False
+    else:
+        observed_staged, uncertain = _stopped_placement(halted.index, lines, ctx)
+        confirmed_staged = bool(observed_staged and not uncertain)
     display = [*outcome.results[:-1],
-               halted._replace(files=tuple(verified_staged) if confirmed_staged else ())]
-    detail = ("a rename failed and rolling back the row failed; file(s) remain in staging (see the journal)"
+               halted._replace(reason="rollback_failed",
+                               files=tuple(observed_staged) if confirmed_staged else ())]
+    detail = ("a rename failed and rolling back the row failed; file(s) remain in staging "
+              "(observed path presence only, see the journal)"
               if confirmed_staged else
               "a rename failed and rolling back the row failed; placement is uncertain (see the journal)")
-    _show(display, overrides={"rename_failed": detail})
-    _write_results(run, "stage", batch, ctx, journal)
+    _show(display, overrides={"rollback_failed": detail})
     if confirmed_staged:
-        print(f"stage stopped: rollback failed; file(s) remain in staging: {', '.join(verified_staged)}; "
-              f"read {journal.path} and out/stage-{batch}.csv", file=sys.stderr)
+        print(f"stage stopped: rollback failed; file(s) observed in staging (presence only): "
+              f"{', '.join(observed_staged)}; read {journal.path}", file=sys.stderr)
     else:
-        print(f"stage stopped: rollback failed; file placement is uncertain; "
-              f"read {journal.path} and out/stage-{batch}.csv", file=sys.stderr)
+        print(f"stage stopped: rollback failed; file placement is uncertain; read {journal.path}", file=sys.stderr)
+    results_path = os.path.join(run.base, "out", f"stage-{batch}.csv")
+    wrote_results = False
+    if lines is not None:
+        try:
+            mover_journal.write_results(results_path, "stage", lines, ctx)
+            wrote_results = True
+        except OSError as exc:
+            print(f"stage stopped: results file could not be written ({exc}); read {journal.path}", file=sys.stderr)
+    _finished(batch, journal, results_path if wrote_results else None)
+    if wrote_results:
+        print(f"results written to out/stage-{batch}.csv", file=sys.stderr)
     return cli_common.HELD
 
 

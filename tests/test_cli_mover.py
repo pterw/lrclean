@@ -601,6 +601,116 @@ class StageCommandTests(MoverCase):
                         self.assertIn("uncertain", out)
                         self.assertIn("uncertain", err)
 
+        with self.subTest(mode="clean_then_halted"):
+            self.setUp()
+            row2 = self.add_row(3, ("xmp",))
+            row3 = self.add_row(4, ())
+            self.list_path, self.sha = self.removal_list([self.first, row2, row3])
+            row0_bytes = Path(self.first[0]).read_bytes()
+            row2_bytes = Path(row2[0]).read_bytes()
+            row3_bytes = Path(row3[0]).read_bytes()
+            row2_staged = self.staged(row2[0])
+            self.assertNotEqual(os.path.normcase(self.first[0]), os.path.normcase(row2[0]))
+            self.assertNotEqual(os.path.normcase(row2[0]), os.path.normcase(row3[0]))
+            real_rename = self.w.rename
+
+            def rename_clean_then_halt(src, dst):
+                if os.path.normcase(src) in (os.path.normcase(self.first[3][0]), os.path.normcase(row2[3][0])):
+                    raise PermissionError("injected forward failure")
+                if os.path.normcase(src) == os.path.normcase(row2_staged):
+                    raise PermissionError("injected rollback failure")
+                return real_rename(src, dst)
+
+            with self.keywords(rename=rename_clean_then_halt):
+                code, out, err = self.stage()
+            self.assertEqual(code, 6)
+            self.assertEqual(self.rows_in(out, "held"), 2)
+            self.assertIn("0 held " + self.first[0] + " rename_failed", out)
+            self.assertIn("1 held " + row2[0] + " rollback_failed", out)
+            self.assertNotIn(row3[0], out)
+            self.assertIn("rename_failed: a rename failed and the row's files were put back", out)
+            self.assertIn("rollback_failed:", out)
+            self.assertIn(row2_staged, out)
+            self.assertIn(row2_staged, err)
+            self.assertIn(self.journal(), err)
+            self.assertNotIn("put back", err)
+            self.assertTrue(os.path.exists(self.first[0]))
+            self.assertEqual(Path(self.first[0]).read_bytes(), row0_bytes)
+            self.assertFalse(os.path.exists(self.staged(self.first[0])))
+            self.assertFalse(os.path.exists(row2[0]))
+            self.assertTrue(os.path.exists(row2_staged))
+            self.assertEqual(Path(row2_staged).read_bytes(), row2_bytes)
+            self.assertTrue(os.path.exists(row2[3][0]))
+            self.assertTrue(os.path.exists(row3[0]))
+            self.assertEqual(Path(row3[0]).read_bytes(), row3_bytes)
+            self.assertFalse(os.path.exists(self.staged(row3[0])))
+            self.assertTrue(os.path.exists(self.journal()))
+
+        with self.subTest(mode="csv_write_fail"):
+            self.setUp()
+            staged = self.staged(self.first[0])
+            sidecar = self.first[3][0]
+            real_rename, real_write = self.w.rename, self.w.write
+            csv_path = os.path.join(self.out, f"stage-{BATCH}.csv")
+            write_failed = [False]
+
+            def rename_halt(src, dst):
+                if os.path.normcase(src) == os.path.normcase(sidecar):
+                    raise PermissionError("injected forward failure")
+                if os.path.normcase(src) == os.path.normcase(staged):
+                    raise PermissionError("injected rollback failure")
+                return real_rename(src, dst)
+
+            def fail_csv_write(path, data):
+                if os.path.normcase(path) == os.path.normcase(csv_path):
+                    write_failed[0] = True
+                    raise PermissionError("injected csv write error")
+                return real_write(path, data)
+
+            with self.keywords(rename=rename_halt, write=fail_csv_write):
+                code, out, err = self.stage()
+            self.assertTrue(write_failed[0])
+            self.assertEqual(code, 6)
+            self.assertIn(staged, err)
+            self.assertIn(self.journal(), err)
+            self.assertNotIn(f"results {csv_path}", out)
+            self.assertNotIn(f"results written to out/stage-{BATCH}.csv", err)
+            self.assertFalse(os.path.exists(csv_path))
+            self.assertTrue(os.path.exists(self.journal()))
+
+        with self.subTest(mode="unreadable_journal"):
+            self.setUp()
+            staged = self.staged(self.first[0])
+            sidecar = self.first[3][0]
+            real_rename, real_opener = self.w.rename, self.w.opener
+            rollback_failed = [False]
+            journal_read_failed = [False]
+
+            def rename_halt(src, dst):
+                if os.path.normcase(src) == os.path.normcase(sidecar):
+                    raise PermissionError("injected forward failure")
+                if os.path.normcase(src) == os.path.normcase(staged):
+                    rollback_failed[0] = True
+                    raise PermissionError("injected rollback failure")
+                return real_rename(src, dst)
+
+            def fail_journal_read(path):
+                if rollback_failed[0] and os.path.normcase(path) == os.path.normcase(self.journal()):
+                    journal_read_failed[0] = True
+                    raise PermissionError("injected journal read error")
+                return real_opener(path)
+
+            with self.keywords(rename=rename_halt, opener=fail_journal_read):
+                code, out, err = self.stage()
+            self.assertTrue(journal_read_failed[0])
+            self.assertEqual(code, 6)
+            self.assertIn("uncertain", out)
+            self.assertIn("uncertain", err)
+            self.assertIn(self.journal(), out)
+            self.assertIn(self.journal(), err)
+            self.assertNotIn("results ", out)
+            self.assertNotIn("results written to", err)
+
 class UndoPurgeCommandTests(MoverCase):
     def setUp(self):
         super().setUp()
