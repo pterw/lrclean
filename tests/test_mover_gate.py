@@ -8,7 +8,7 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from lrclean import paths, store
+from lrclean import mover_files, paths, store
 from lrclean.classify import Coverage
 from lrclean.mover_gate import Refusal, RunFacts, first_refusal, gather, link_refusal, list_approved, purge_approved
 from lrclean.mover_list import LISTS, REJECTS
@@ -345,6 +345,46 @@ class WholeRunRefusalTest(unittest.TestCase):
                 self.assertIsNone(fx.refusal("stage"))
         fx.w.filesystems = {fx.w.photo_root: "ntfs", fx.w.base: "NTFS"}
         self.assertIsNone(fx.refusal("stage"))
+
+        def native_win32(resolved_map, fs_map, *, path_ok=True):
+            def vpath(query, buf, _size):
+                if not path_ok:
+                    return 0
+                buf.value = resolved_map.get(paths.norm(query), "C:\\")
+                return 1
+
+            def vinfo(root, _vn, _vs, _ser, _mc, _fl, buf, _sz):
+                fs_name = fs_map.get(root.lower(), "")
+                if not fs_name:
+                    return 0
+                buf.value = fs_name
+                return 1
+
+            return vpath, vinfo
+
+        for mode, resolved, fs_map, path_ok, want_code, want_text in (
+            ("aliased_exfat", {paths.norm(fx.w.photo_root): "P:\\", paths.norm(fx.w.base): "P:\\"},
+             {"c:\\": "NTFS", "p:\\": "exFAT"}, True, 2, "exFAT"),
+            ("aliased_fat32", {paths.norm(fx.w.photo_root): "T:\\", paths.norm(fx.w.base): "T:\\"},
+             {"c:\\": "NTFS", "t:\\": "FAT32"}, True, 2, "FAT32"),
+            ("lookup_error", {}, {"c:\\": "NTFS"}, False, 2, "could not be identified"),
+            ("ordinary_ntfs", {paths.norm(fx.w.photo_root): "C:\\", paths.norm(fx.w.base): "C:\\"},
+             {"c:\\": "NTFS"}, True, None, ""),
+        ):
+            with self.subTest(native_adapter=mode):
+                vpath, vinfo = native_win32(resolved, fs_map, path_ok=path_ok)
+                with (mock.patch.object(mover_files.os, "name", "nt"),
+                      mock.patch.object(mover_files, "_volume_path_fn", return_value=vpath),
+                      mock.patch.object(mover_files, "_volume_info_fn", return_value=vinfo)):
+                    refusal = fx.refusal("stage", sources=[], filesystem_of=mover_files.filesystem_of)
+                    purge_refusal = fx.refusal("purge", sources=[], filesystem_of=mover_files.filesystem_of)
+                if want_code is None:
+                    self.assertIsNone(refusal)
+                else:
+                    self.assertIsNotNone(refusal)
+                    self.assertEqual(refusal.code, want_code)
+                    self.assertIn(want_text, refusal.message)
+                self.assertIsNone(purge_refusal)
 
     def test_rule33_a_source_that_may_not_be_touched_is_exit_2_wherever_it_stands(self):
         """GIVEN an off-limits source at any position in sources

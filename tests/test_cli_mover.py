@@ -503,6 +503,52 @@ class StageCommandTests(MoverCase):
             self.w.filesystems = {root: "exFAT" for root in self.w.archive_roots}
             self.assertEqual(self.stage(apply=False)[0], 0)
             self.assertEqual(self.stage(apply=True)[0], 0)
+        for mode, aliased_fs, path_ok, expect_code in (
+            ("aliased_exFAT", "exFAT", True, 2),
+            ("aliased_FAT32", "FAT32", True, 2),
+            ("lookup_error", "NTFS", False, 2),
+            ("ordinary_NTFS", "NTFS", True, 0),
+        ):
+            for apply in (False, True):
+                with self.subTest(native=mode, apply=apply):
+                    self.setUp()
+                    real_opener = self.w.opener
+                    opened = []
+
+                    def guarded_opener(path):
+                        opened.append(path)
+                        if expect_code == 2 and paths.norm(path) != paths.norm(self.list_path):
+                            raise AssertionError(f"unexpected file read before refusal: {path}")
+                        return real_opener(path)
+
+                    def vpath(query, buf, _size):
+                        if not path_ok:
+                            return 0
+                        if paths.norm(query) in (paths.norm(self.w.photo_root), paths.norm(self.w.base)):
+                            buf.value = "P:\\" if aliased_fs != "NTFS" else "C:\\"
+                        else:
+                            buf.value = "C:\\"
+                        return 1
+
+                    def vinfo(root, _vn, _vs, _ser, _mc, _fl, buf, _sz):
+                        buf.value = aliased_fs if root.lower() == "p:\\" else "NTFS"
+                        return 1
+
+                    if expect_code == 2:
+                        os.remove(os.path.join(self.w.base, "work", "lrclean.sqlite"))
+                    before = self.tree()
+                    with (self.keywords(filesystem_of=mover_files.filesystem_of, opener=guarded_opener),
+                          mock.patch.object(mover_files.os, "name", "nt"),
+                          mock.patch.object(mover_files, "_volume_path_fn", return_value=vpath),
+                          mock.patch.object(mover_files, "_volume_info_fn", return_value=vinfo)):
+                        code, _out, err = self.stage(apply=apply)
+                    self.assertEqual(code, expect_code)
+                    if expect_code == 2:
+                        self.assertEqual(self.tree(), before)
+                        self.assertEqual(opened, [self.list_path])
+                        self.assertIn(aliased_fs if path_ok else "could not be identified", err)
+                        self.assertFalse(os.path.exists(self.journal()))
+                        self.assertFalse(os.path.exists(os.path.join(self.w.base, "work", "staging")))
 
     def test_rule44_failed_rollback_reports_staged_path_or_uncertain_placement(self):
         """GIVEN a failed forward rename followed by a clean rollback, a failed rollback in staging, or uncertain placement

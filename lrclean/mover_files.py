@@ -9,6 +9,18 @@ from lrclean import paths
 from lrclean.mover_seams import Ctx
 
 _GET_VOLUME_INFORMATION = None
+_GET_VOLUME_PATH_NAME = None
+
+
+def _volume_path_fn():
+    """Return the bound Win32 `GetVolumePathNameW` callable."""
+    global _GET_VOLUME_PATH_NAME
+    if _GET_VOLUME_PATH_NAME is None:
+        fn = ctypes.WinDLL("kernel32", use_last_error=True).GetVolumePathNameW
+        fn.argtypes = [wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD]
+        fn.restype = wintypes.BOOL
+        _GET_VOLUME_PATH_NAME = fn
+    return _GET_VOLUME_PATH_NAME
 
 
 def _volume_info_fn():
@@ -27,14 +39,20 @@ def _volume_info_fn():
 
 
 def filesystem_of(path: str) -> str | None:
-    """Return the filesystem name (e.g. 'NTFS', 'exFAT', 'FAT32') for `path`'s drive without writing, or None."""
-    if os.name != "nt":
+    """Return the filesystem name (e.g. 'NTFS', 'exFAT', 'FAT32') for `path`'s resolved volume without writing, or None."""
+    if os.name != "nt" or not paths.volume(path):
         return None
-    vol = paths.volume(path)
-    if not vol:
+    query = paths.fs_path(path)
+    vol_buf = ctypes.create_unicode_buffer(max(261, len(query) + 2))
+    if not _volume_path_fn()(query, vol_buf, len(vol_buf)):
         return None
+    root = vol_buf.value
+    if not root:
+        return None
+    if not root.endswith("\\"):
+        root += "\\"
     buf = ctypes.create_unicode_buffer(261)
-    if not _volume_info_fn()(f"{vol.upper()}\\", None, 0, None, None, None, buf, len(buf)):
+    if not _volume_info_fn()(paths.fs_path(root), None, 0, None, None, None, buf, len(buf)):
         return None
     return buf.value or None
 

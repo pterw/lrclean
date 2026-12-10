@@ -2,6 +2,7 @@ import os
 import tempfile
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
 from lrclean import mover_files, paths
 from mover_world import World
@@ -216,6 +217,105 @@ class LinkInPathTests(WorldCase):
         self.assertEqual(mover_files.link_in_path(self.root, target, self.ctx), "")
         self.world.links.add(self.root)
         self.assertEqual(mover_files.link_in_path(self.root, target, self.ctx), self.root)
+
+
+class FilesystemOfTests(unittest.TestCase):
+    def test_rule33_filesystem_of_resolves_through_ancestor_junction_and_fails_closed(self):
+        """GIVEN an NTFS drive with an ancestor junction to a non-NTFS volume, plus extended, failure, and invalid paths
+        WHEN filesystem_of queries the Windows lookup boundary
+        THEN it resolves the effective volume root instead of the spelled drive letter and fails closed (Rule 33)."""
+        def fake_lookup(vol_map, fs_map, *, path_ok=True, info_ok=True):
+            info_calls = []
+            path_calls = []
+
+            def volume_path(query, buf, size):
+                path_calls.append(query)
+                if not path_ok:
+                    return 0
+                norm_q = paths.norm(query)
+                for prefix, target_root in vol_map.items():
+                    if norm_q == prefix or norm_q.startswith(prefix.rstrip("/") + "/"):
+                        buf.value = target_root
+                        return 1
+                buf.value = ""
+                return 1
+
+            def volume_info(root, _vol_name, _vol_size, _serial, _max_comp, _flags, fs_buf, _fs_size):
+                info_calls.append(root)
+                if not info_ok:
+                    return 0
+                fs_name = fs_map.get(root.lower())
+                if not fs_name:
+                    return 0
+                fs_buf.value = fs_name
+                return 1
+
+            return path_calls, info_calls, volume_path, volume_info
+
+        for fs_name in ("exFAT", "FAT32"):
+            with self.subTest(aliased=fs_name):
+                path_calls, info_calls, vpath, vinfo = fake_lookup(
+                    {"c:/alias": "P:\\", "c:": "C:\\"},
+                    {"c:\\": "NTFS", "p:\\": fs_name},
+                )
+                with (mock.patch.object(mover_files.os, "name", "nt"),
+                      mock.patch.object(mover_files, "_volume_path_fn", return_value=vpath),
+                      mock.patch.object(mover_files, "_volume_info_fn", return_value=vinfo)):
+                    self.assertEqual(mover_files.filesystem_of("C:\\alias\\photos"), fs_name)
+                    self.assertEqual(mover_files.filesystem_of("C:\\alias\\tool"), fs_name)
+                    self.assertEqual(mover_files.filesystem_of("\\\\?\\C:\\alias\\photos"), fs_name)
+                    self.assertEqual(mover_files.filesystem_of("C:\\ordinary\\photos"), "NTFS")
+                self.assertEqual(len(path_calls), 4)
+                self.assertIn("p:\\", [c.lower() for c in info_calls])
+
+        with self.subTest("extended_length_over_247"):
+            long_path = "C:\\alias\\" + ("a" * 245)
+            self.assertGreater(len(long_path), paths.LONG_LIMIT)
+            path_calls, _info_calls, vpath, vinfo = fake_lookup(
+                {"c:/alias": "\\\\?\\P:\\"},
+                {"\\\\?\\p:\\": "exFAT"},
+            )
+            with (mock.patch.object(mover_files.os, "name", "nt"),
+                  mock.patch.object(mover_files, "_volume_path_fn", return_value=vpath),
+                  mock.patch.object(mover_files, "_volume_info_fn", return_value=vinfo)):
+                self.assertEqual(mover_files.filesystem_of(long_path), "exFAT")
+            self.assertTrue(path_calls[0].startswith("\\\\?\\"))
+
+        with self.subTest("resolution_failure_never_falls_back_to_spelled_drive"):
+            _p, info_calls, vpath, vinfo = fake_lookup(
+                {"c:": "C:\\"}, {"c:\\": "NTFS"}, path_ok=False)
+            with (mock.patch.object(mover_files.os, "name", "nt"),
+                  mock.patch.object(mover_files, "_volume_path_fn", return_value=vpath),
+                  mock.patch.object(mover_files, "_volume_info_fn", return_value=vinfo)):
+                self.assertIsNone(mover_files.filesystem_of("C:\\alias\\photos"))
+            self.assertEqual(info_calls, [])
+
+        with self.subTest("empty_resolved_root_fails_closed"):
+            _p, info_calls, vpath, vinfo = fake_lookup({}, {"c:\\": "NTFS"})
+            with (mock.patch.object(mover_files.os, "name", "nt"),
+                  mock.patch.object(mover_files, "_volume_path_fn", return_value=vpath),
+                  mock.patch.object(mover_files, "_volume_info_fn", return_value=vinfo)):
+                self.assertIsNone(mover_files.filesystem_of("C:\\alias\\photos"))
+            self.assertEqual(info_calls, [])
+
+        with self.subTest("volume_info_failure_returns_none"):
+            _p, info_calls, vpath, vinfo = fake_lookup(
+                {"c:": "C:\\"}, {"c:\\": "NTFS"}, info_ok=False)
+            with (mock.patch.object(mover_files.os, "name", "nt"),
+                  mock.patch.object(mover_files, "_volume_path_fn", return_value=vpath),
+                  mock.patch.object(mover_files, "_volume_info_fn", return_value=vinfo)):
+                self.assertIsNone(mover_files.filesystem_of("C:\\photos"))
+            self.assertEqual(info_calls, ["C:\\"])
+
+        with self.subTest("ineligible_paths_short_circuit_before_win32"):
+            path_calls, info_calls, vpath, vinfo = fake_lookup({}, {})
+            with (mock.patch.object(mover_files.os, "name", "nt"),
+                  mock.patch.object(mover_files, "_volume_path_fn", return_value=vpath),
+                  mock.patch.object(mover_files, "_volume_info_fn", return_value=vinfo)):
+                for bad in ("", "\\\\server\\share", "relative\\dir"):
+                    self.assertIsNone(mover_files.filesystem_of(bad))
+            self.assertEqual(path_calls, [])
+            self.assertEqual(info_calls, [])
 
 
 if __name__ == "__main__":
