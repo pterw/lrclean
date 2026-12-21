@@ -42,15 +42,13 @@ def scan_without_device(conn, roots: list[str]) -> str:
     A root without a files scan, or whose scan holds no rows, does not count. The value 0 is not empty:
     a marker has it and a share can report it, so a new `inventory` could not cure it.
     """
+    if not roots:
+        return ""
     latest = {paths.norm(s["root"]): s["id"] for s in store.latest_scans(conn, "files")}
+    null_scans = {row["scan_id"] for row in conn.execute('SELECT scan_id FROM "file" WHERE device IS NULL')}
     for root in roots:
         scan_id = latest.get(paths.norm(root))
-        if scan_id is None:
-            continue
-        row = conn.execute(
-            'SELECT 1 FROM "file" WHERE scan_id = ? AND device IS NULL LIMIT 1', (scan_id,)
-        ).fetchone()
-        if row:
+        if scan_id is not None and scan_id in null_scans:
             return root
     return ""
 
