@@ -4,6 +4,8 @@
 
 - Changed: the work database gains columns. After the upgrade, run `catalogs`, `inventory` and `hash` before
   `report` or `verify`; until `catalogs` has run, a command that opens the database stops with exit 4.
+- Fixed: the report lists a missing photo also when another folder of the same name holds a photo with the same
+  file name and capture time (#26).
 
 ## 0.1.6 - 2026-12-10
 

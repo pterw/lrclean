@@ -201,9 +201,11 @@ Each rule gets one test that names it.
 1. **Catalog inventory.** Every `.lrcat`: role, status, version, records, pending write-ahead bytes, stale lock.
 2. **Shoot catalogs.** Per catalog: records present; missing records split into "same photo (file name and
    capture time) now at a path another catalog records", "only a same-named file exists", "nothing of that name
-   on a library root"; each recorded root folder and whether it exists. Both leftover classes are also looked up
-   on the backup roots by file name and date, and set beside the uncatalogued files of the same folder tree. The
-   date test (file time equals capture time, whole-hour offsets allowed) is a lower bound and is labelled so.
+   on a library root"; each recorded root folder and whether it exists. A photo is one file of the catalog,
+   known by the catalog's own file id; a record stored before 0.1.7 has no id and stands alone. Both leftover
+   classes are also looked up on the backup roots by file name and date, and set beside the uncatalogued files of
+   the same folder tree. The date test (file time equals capture time, whole-hour offsets allowed) is a lower
+   bound and is labelled so.
    Only photo and sidecar file types are checked here and in section 8; a record of another type (video, TIFF,
    PNG) is never called missing, and the section says those types were not checked.
 3. **Safe candidates.** An unrecorded file with an identical twin that is recorded and present. This file holds
@@ -223,7 +225,8 @@ Each rule gets one test that names it.
    sidecar", "catalogued as its own photo" and "uncatalogued". While catalog coverage is incomplete (rule 5),
    every row says that a catalog that could not be read, or that changed, may record these files.
 7. **Large and unreferenced.** Folders of files that no catalog records and that duplicate nothing, largest first.
-8. **Missing.** Records of the live catalog with no file; "drive not connected" kept apart from "missing".
+8. **Missing.** Files of the live catalog, each known by its own file id (section 2), with no file at any path the
+   catalog records for them; "drive not connected" kept apart from "missing".
 9. **Containers.** Each `.lrdata` container: type, size, state of the catalog beside it. Only preview caches
    count toward reclaimable space.
 10. **Loose photos.** Raw and camera JPEG files on a library root outside the photo root. Application, program

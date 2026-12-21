@@ -7,6 +7,7 @@ are the injected `exists` and `drive_exists` functions.
 import os
 from collections import defaultdict
 from datetime import datetime, timezone
+from typing import NamedTuple
 
 from lrclean import classify, paths, store
 
@@ -15,8 +16,8 @@ CHECKED_EXTS = paths.PHOTO_EXTS | paths.SIDECAR_EXTS
 INVENTORY_HOW = "stored row of the latest catalogs scan; records counts every recorded file type"
 SHOOT_HOW = (
     "photo and sidecar records only; other recorded types (video, TIFF, PNG and the like) "
-    "were not checked, so none is reported missing; a photo is one file name with one "
-    "capture time in one folder; records_present and records_not_read count records (one per via, "
+    "were not checked, so none is reported missing; a photo is one file of the catalog, "
+    "known by the catalog's own file id; records_present and records_not_read count records (one per via, "
     "so a file usually has two), the missing columns count photos; records_not_read counts "
     "every record of a photo that is not present and has a record under a root that is not "
     "complete or under no scanned root, which is neither present nor missing; missing_moved needs a "
@@ -99,17 +100,35 @@ def _status_of(path_norm: str, lookup: list[tuple[str, str]]) -> str | None:
     return None
 
 
-def _photo_records(conn, catalog_ids: list[int]) -> dict[int, dict[tuple, list]]:
-    """catalog id -> (file name, capture_time, parent folder name) -> its photo and sidecar records."""
-    out: dict[int, dict[tuple, list]] = defaultdict(lambda: defaultdict(list))
+class _Photo(NamedTuple):
+    """One file of one catalog: its file name, its capture time and its records."""
+    name: str
+    taken: str
+    records: list
+
+
+def _photo_records(conn, catalog_ids: list[int]) -> dict[int, list[_Photo]]:
+    """Return catalog id -> photos in first-record order, grouped by (catalog_file_id, ext) (Section 2).
+
+    A record stored before 0.1.7 has no catalog_file_id and is grouped by (None, path_norm) instead:
+    it stands alone, so it can list a photo as missing and can never hide one.
+    """
+    out: dict[int, list[_Photo]] = defaultdict(list)
     if not catalog_ids:
         return out
     exts = sorted(CHECKED_EXTS)
     sql = ('SELECT * FROM "record" WHERE catalog_id IN ({}) AND ext IN ({}) ORDER BY rowid'
            .format(",".join("?" * len(catalog_ids)), ",".join("?" * len(exts))))
+    grouped: dict[int, dict[tuple, _Photo]] = defaultdict(dict)
     for r in conn.execute(sql, [*catalog_ids, *exts]):
-        folder, name = paths.split_path(r["path_norm"])
-        out[r["catalog_id"]][(name, r["capture_time"], paths.norm(_name(folder)))].append(r)
+        _, name = paths.split_path(r["path_norm"])
+        key = (None, r["path_norm"]) if r["catalog_file_id"] is None else (r["catalog_file_id"], r["ext"])
+        photo = grouped[r["catalog_id"]].get(key)
+        if photo is None:
+            photo = _Photo(name, r["capture_time"], [])
+            grouped[r["catalog_id"]][key] = photo
+            out[r["catalog_id"]].append(photo)
+        photo.records.append(r)
     return out
 
 
@@ -171,9 +190,9 @@ def shoot_catalog_rows(conn, *, library_roots: list[str], backup_roots: list[str
                for f in classify.inventoried_files(conn, [*library_roots, *backup_roots])}
     moved_to: dict[tuple, set[int]] = defaultdict(set)
     for cid in readable:
-        for key, recs in records[cid].items():
-            if key[1] and any(r["path_norm"] in present for r in recs):
-                moved_to[key[:2]].add(cid)
+        for name, taken, recs in records[cid]:
+            if taken and any(r["path_norm"] in present for r in recs):
+                moved_to[(name, taken)].add(cid)
     backup = _backup_index(conn, backup_roots)
     lookup = _lookup(classify.root_states(conn, [*library_roots, *backup_roots]))
     uncat = _uncatalogued(conn, [c["id"] for c in shoots], library_roots, excluded_catalogs)
@@ -184,24 +203,23 @@ def shoot_catalog_rows(conn, *, library_roots: list[str], backup_roots: list[str
                              "missing_same_name_only", "missing_nothing",
                              "backup_same_name_only_lower_bound",
                              "backup_nothing_lower_bound"), 0)
-        for key, recs in records[cid].items():
+        for name, taken, recs in records[cid]:
             if any(r["path_norm"] in present for r in recs):
                 row["records_present"] += len(recs)
             elif any(_status_of(r["path_norm"], lookup) != "complete" for r in recs):
                 row["records_not_read"] += len(recs)
-            elif key[1] and moved_to[key[:2]] - {cid}:
+            elif taken and moved_to[(name, taken)] - {cid}:
                 row["missing_moved"] += 1
             else:
-                _count_leftover(row, key, names, backup)
+                _count_leftover(row, name, taken, names, backup)
         out.append({"catalog": cat["source_path"], **row,
                     "root_folders": _root_folders(conn, cid, exists),
                     "uncatalogued_in_tree": uncat.get(cid, 0), "how_decided": SHOOT_HOW})
     return sorted(out, key=lambda r: r["catalog"])
 
 
-def _count_leftover(row: dict, key: tuple, names: set[str], backup: dict) -> None:
+def _count_leftover(row: dict, name: str, taken: str, names: set[str], backup: dict) -> None:
     """Increment missing and backup lower-bound counters on `row` for an unmoved missing photo; return None."""
-    name, taken, _ = key
     same_name = name in names
     row["missing_same_name_only" if same_name else "missing_nothing"] += 1
     if any(date_matches(m, taken) for m in backup.get(name, ())):
@@ -237,7 +255,7 @@ def missing_rows(conn, *, live_catalog: str | None, library_roots: list[str],
     drives: dict[str, bool] = {}
     out = []
     for photos in _photo_records(conn, ids).values():
-        for (_, taken, _), recs in photos.items():
+        for _, taken, recs in photos:
             if any(r["path_norm"] in present for r in recs):
                 continue
             states = {_record_state(r, lookup, drive_exists, drives) for r in recs}
