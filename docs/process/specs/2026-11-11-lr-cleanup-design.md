@@ -37,7 +37,7 @@ to the catalogs and to the backups, so the owner can choose what leaves the driv
 | Reject check | The owner's rejects in the live and shoot catalogs, with the evidence for each and a removal list | none | shape approved 2026-11-18 (R14); built; rule 26a (R22) built 2026-11-19 (2208da1); the symmetric hold of a shared sidecar (rule 29) 2026-11-20 (a26ed91) |
 | B2 | Stage the reject check's approved removal list, verify against both archive copies, purge from the system drive | from approved lists | design and plan 2026-11-19; built 2026-11-20 on the owner's word (4acace8); run on the library 2026-11-20: a ten-row pilot staged, undone, staged and purged, then the whole approved list staged and purged |
 | C | Catalog tidy, pilot first | yes | the owner's word |
-| D1 | Unrecorded copies: byte-identical copies that no live or shoot catalog records, removed by B2's mover | yes | shape approved 2026-11-23 (R24 to R28); design and plan first; nothing built or run |
+| D1 | Unrecorded copies: byte-identical copies that no live or shoot catalog records, removed by B2's mover | yes | shape approved 2026-11-23 (R24 to R28); `copies` and mover support (rules 52 and 53) implemented; real runs remain gated on review, pilot and approval |
 | D | Loose photos and the larger levers the report sizes | yes | the owner's word |
 
 Only a move off the system drive frees space. Staging on the same drive, the catalog tidy and the consolidation
@@ -46,20 +46,26 @@ detailed when their gate opens.
 
 ## Phase A: the report tool
 
-Python 3.13, standard library only, `unittest`. Package `lrdup`, run as `python -m lrdup <subcommand>`.
+Python 3.13, standard library only, `unittest`. Package `lrclean`, run as `python -m lrclean <subcommand>`.
 
 ### Modules
 
+The initial phase A layout below has since grown dedicated modules under `lrclean/` for backups (`backup.py`,
+`backup_plan.py`, `backup_verify.py`, `backups.py`), report views and orchestration (`catalog_views.py`,
+`file_views.py`, `verdict_views.py`, `report_build.py`, `scan_state.py`), rejects and copies (`rejects.py`,
+`reject_archive.py`, `reject_out.py`, `reject_twin.py`, `copies.py`, `copy_out.py`, `list_proof.py`), the B2
+mover (`mover_*.py`), and split CLI handlers (`cli_analysis.py`, `cli_backup.py`, `cli_common.py`, `cli_mover.py`).
+
 | File | Does | Depends on |
 |---|---|---|
-| `lrdup/store.py` | The work database `work/lrdup.sqlite` and its schema | none |
+| `lrclean/store.py` | The work database `work/lrclean.sqlite` and its schema | none |
 | `tests/synth.py` | Builds a synthetic photo tree and synthetic `.lrcat` files | none |
-| `lrdup/catalogs.py` | Finds `.lrcat` files, snapshots each, reads the snapshot, stores status and records | store |
-| `lrdup/inventory.py` | Walks roots under a scan record and stores one row per file of interest | store |
-| `lrdup/hashing.py` | Sample and full hashes, resumable, never opens a placeholder | store |
-| `lrdup/classify.py` | Joins records, files and hashes into the report's classes | store |
-| `lrdup/report.py` | One CSV per section and `summary.md`; every row carries `how_decided` | classify |
-| `lrdup/cli.py`, `lrdup/__main__.py` | Subcommands: `catalogs`, `inventory`, `hash`, `report`, `verify` (phase A); `backup-plan`, `backup-run`, `backup-verify` (phase B1); `rejects` (the reject check) | all |
+| `lrclean/catalogs.py` | Finds `.lrcat` files, snapshots each, reads the snapshot, stores status and records | store |
+| `lrclean/inventory.py` | Walks roots under a scan record and stores one row per file of interest | store |
+| `lrclean/hashing.py` | Sample and full hashes, resumable, never opens a placeholder | store |
+| `lrclean/classify.py` | Joins records, files and hashes into the report's classes | store |
+| `lrclean/report.py` | One CSV per section and `summary.md`; every row carries `how_decided` | classify |
+| `lrclean/cli.py`, `lrclean/__main__.py` | Entry point and dispatch for all subcommands: `catalogs`, `inventory`, `hash`, `report`, `verify` (phase A); `backup-plan`, `backup-run`, `backup-verify` (phase B1); `rejects` (reject check); `copies` (phase D1); `stage`, `undo`, `purge` (phase B2) | all |
 
 ### Run configuration
 
@@ -123,7 +129,7 @@ Each rule gets one test that names it.
 3. **Recorded** means equality of normalised paths (case folded, one slash direction, Unicode NFC) with a record
    of any catalog that is `ok` or `partial` and not excluded by the owner, older states included. Never by a
    folder or file name.
-4. **Long paths.** A path over 260 characters is read with the `\\?\` prefix, never skipped silently. Every
+4. **Long paths.** A path over 247 characters is read with the `\\?\` prefix, never skipped silently. Every
    `stat`, open and listing of a stored path goes through that one helper.
 5. **Catalog coverage.** Reference status is unknown, not "unreferenced", while any of these holds: a catalog is
    `unreadable` or `partial` and the owner has not excluded it by path; a configured catalog root was never
@@ -180,9 +186,9 @@ Each rule gets one test that names it.
     `os.DirEntry.stat` returns zero for them on Windows. A files scan stored before 0.1.7 has no device numbers:
     `verify` and `report` refuse it with exit 4, naming the root, until `inventory` runs again.
 11. **`.lrdata` containers** are entered like any folder and typed by evidence. `Mobile Downloads.lrdata`, and any
-    container in which a catalog records a file, is photo storage: its photos are inventoried. A folder named
-    `<catalog> Previews.lrdata` or `<catalog> Smart Previews.lrdata` in which no catalog records a file is a
-    preview cache: its size is summed and its contents are not photos. Anything else is an unknown container:
+    container in which a catalog records a file, is photo storage: its photos are inventoried. A folder whose name
+    ends in `previews.lrdata` (ignoring case) in which no catalog records a file is a preview cache: its size is
+    summed and its contents are not photos. Anything else is an unknown container:
     sized, its photos inventoried, never called cache.
 12. **RAW+JPEG pair.** A JPEG in the same folder as a raw with the same base name. Lightroom's own sidecar record
     is shown when present. A pair whose two files were written within two seconds of each other is counted as
@@ -440,7 +446,7 @@ Found by an outside read of the copy engine on 2026-11-17, each reproduced by ru
 
 The owner culls in Lightroom: rejects are flagged there, by hand, with Lightroom's own tools or through the model's
 plug-in. The tool never uses the plug-in. After culling the owner closes Lightroom, `catalogs` runs again, and the
-new subcommand `rejects` (module `lrdup/rejects.py`) reads the flags from the fresh snapshots of the live catalog
+new subcommand `rejects` (module `lrclean/rejects.py`) reads the flags from the fresh snapshots of the live catalog
 and of every shoot catalog (R17). It writes evidence and a removal list and changes nothing anywhere. Removing a
 file from the disk is a later phase with its own plan and the owner's word.
 
@@ -672,7 +678,8 @@ role. No configuration key is added.
 
 Removing, staging or moving any file; removing photos from a catalog (done in Lightroom after the files leave
 the disk, R17); any use of the plug-in by the tool. Two known limits of rule 26a: a drive letter reassigned
-between `hash` and `rejects` is not detected (the tool stores no device identity; phase B2 hashes both copies
+between `hash` and `rejects` is not detected (rule 26a does not compare `file.device`, and `hash` rows store no
+device column; phase B2 hashes both copies
 again, and the controller identifies the drives by label and serial before the real run); and the tool reads no
 Lightroom stack, so a raw stacked with its JPEG export is tied only through byte identity, which an export never
 has.
@@ -1004,7 +1011,7 @@ to 27, 29 and 30) are not repeated here; B2 checks their result again but does n
   test that builds a path outside its temporary tree fails. The temporary tree lies on one volume, so the tests
   give the injected `stat` its own `st_dev` to each archive root, and another to the source (rule 35's volume
   test would otherwise hold every row); the reviewer's end-to-end run does the same.
-- The mover (`lrdup/mover_*.py`, split by the plan) decides what leaves the disk, so it ships a planted-defect
+- The mover (`lrclean/mover_*.py`, split by the plan) decides what leaves the disk, so it ships a planted-defect
   gate (`tests/mutants/mover.json`, run by `C:/ssw/tools/mutate.py`). It covers at the least these decisions:
   hash equality (source against each archive copy, and `purge`'s hash tests), the same-file test, the list
   approval, the purge-set approval, journal-before-step, and `undo`'s refusal of an existing original. The plan
@@ -1088,10 +1095,10 @@ and opened in Lightroom first; the live catalog moves last, and the owner re-ope
 Phase D1 is the first of the larger levers (R24 to R28). An *unrecorded copy* is a raw or camera JPEG file under
 `photo_root` that no live or shoot catalog records and that is byte-identical to another file. The owner keeps the
 copy the live catalog records, so no path a catalog records ever changes, and a copy of a reject leaves as the
-reject does. A new read-only subcommand `copies` (module `lrdup/copies.py`) writes a removal list in the reject
+reject does. A new read-only subcommand `copies` (module `lrclean/copies.py`) writes a removal list in the reject
 list's format, `out/copy-removal-list.csv`, and its summary, `out/copies-summary.md`. B2's `stage`, `undo` and
 `purge` move that list as they move the reject list (rules 52 and 53), with the same pilot and the same two owner
-approvals. Nothing is built or run until the plan is reviewed, read from outside and the owner says so (H5, R28).
+approvals. `copies` and its mover support are implemented; real runs wait for review, the pilot and approval (H5, R28).
 The design is the controller's, from the rulings of 2026-11-23. An unrecorded copy lies under `photo_root`; a file
 outside it is another matter (report section 10, phase D).
 
@@ -1170,8 +1177,9 @@ rule it could not reuse.
     `## Removal list` and the one line `- SHA-256: <hex>` of the list as written (rule 34). Between them it
     gives, apart for class (a) and class (b), the files and bytes on the list per folder of the copy (the folder,
     then the class totals); the examined files per reason of rule 47 with their bytes; the purge results read and
-    the number of purged rejects they hold; and every catalog and root not checked, or `- none`, as rule 30
-    does. The summary is written last and removed first (rule 34), so a run that stopped half way leaves none.
+    the number of purged rejects they hold; and every catalog and root not checked (plus any photos under
+    `photo_root` not covered by `hash`, reported as `- <n> files not covered by hash: run hash`), or `- none`, as
+    rule 30 does. The summary is written last and removed first (rule 34), so a run that stopped half way leaves none.
     `copies` writes `.tmp` files and replaces them as `write_outputs` does. Not rule 30: the reject check's
     `rejects.csv`, verdicts and sidecar columns have no counterpart here.
 50. **Refusals and exit codes of `copies`.** Exit 4 (naming a cure that can work for the cause, rule 5), with nothing in `out/` changed and the

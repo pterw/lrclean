@@ -85,7 +85,7 @@ Every command that changes something is a dry run unless given `--apply`.
 | Report | `hash` | Files that need a sample or full hash (resumable) | Rows in the work database |
 | Report | `report` | The work database | `out/01_catalogs.csv` to `out/11_not_read.csv` and `out/summary.md` |
 | Report | `verify <folder>` | The raw files of one folder (any spelling of it) and their copies on the backup roots, in full | Rows in the work database |
-| Backup | `backup-plan` | The tree under `photo_root` | `out/backup-manifest-<n>.csv` per archive root and a summary |
+| Backup | `backup-plan` | The tree under `photo_root` and the work database | `out/backup-manifest-<n>.csv` per archive root and `out/backup-summary.md` |
 | Backup | `backup-run <manifest> [--apply]` | The manifest you approved | Copies on the archive drive, a journal |
 | Backup | `backup-verify <manifest>` | Every source and copy, in full | `out/backup-verified-<n>.csv` |
 | Reject check | `rejects` | Fresh catalog snapshots, the verified backup lists | `out/rejects.csv`, `out/reject-removal-list.csv`, `out/rejects-summary.md` |
@@ -146,13 +146,15 @@ again; see [Limits](#limits) for one example.
    `purge <batch> --approved-sha256 <hex> --apply`. After this, the two archive copies are the only copies.
 9. **Unrecorded copies.** `catalogs`, `inventory` and `hash` (a fresh `inventory` makes `hash` read every file
    again, which takes hours on a large library), then `copies`. Read `out/copies-summary.md`: the files examined
-   and held per reason, the copies per folder, and, as its last line, the SHA-256 of `out/copy-removal-list.csv`.
+   and held per reason, the copies per folder, any photos under `photo_root` not covered by `hash`, and, as its
+   last line, the SHA-256 of `out/copy-removal-list.csv`.
    Then steps 5 to 8 with that list. Do not edit `work/config.json` between `copies` and the last `stage` of its
    list; after an edit, run `copies` again.
 
 If a run is interrupted, run the same command again: the journal records every step before it happens, and
 `undo` and `purge` place an unfinished step by looking at the disk. `purge` never deletes a file whose `stage` or
-`restore` step did not finish and that is still in staging: it holds the row (exit 6) and says that `undo` places it.
+`restore` step did not finish and that is still in staging: it holds the row (exit 6) and directs you to run
+`undo` to check or restore it, or inspect the journal.
 
 ## Reject check verdicts
 
