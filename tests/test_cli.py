@@ -15,7 +15,7 @@ import unittest
 from unittest import mock
 
 import synth
-from lrclean import cli, cli_common, classify, mover_list, paths, store
+from lrclean import catalogs, cli, cli_common, classify, mover_gate, mover_list, paths, store
 from mover_world import BATCH
 
 NOW = "2026-01-01T00:00:00Z"
@@ -361,6 +361,29 @@ class OrderTests(CliCase):
         code, _ = self.run_cli("report")
         self.assertEqual(code, 4)
         self.assertFalse(os.path.exists(self.out_dir()))
+
+class ExitCodeTests(CliCase):
+    def test_each_handled_error_ends_the_command_with_its_own_exit_code_and_cause(self):
+        """GIVEN a command that raises one of the errors main handles,
+        WHEN main runs it,
+        THEN the exit code is the one the guide gives that error and stderr holds its cause."""
+        cases = (
+            (sqlite3.DatabaseError("cause-a"), 6, "database error"),
+            (PermissionError("cause-b"), 6, "stopped on an error"),
+            (cli_common.ConfigError("key-c", "cause-c"), 2, "configuration error: key-c: cause-c"),
+            (mover_gate.Refusal(3, "cause-d"), 3, "cause-d"),
+            (mover_gate.Refusal(4, "cause-e"), 4, "cause-e"),
+            (catalogs.LightroomRunning("cause-f"), 3, "cause-f"),
+            (cli_common.StepMissing("cause-g"), 4, "cause-g"),
+        )
+        for error, expected, text in cases:
+            with self.subTest(error=repr(error)), \
+                    mock.patch.dict(cli._COMMANDS, {"backup-run": mock.Mock(side_effect=error)}):
+                code, err = self.run_cli("backup-run", "unread.csv")
+                self.assertEqual(code, expected)
+                self.assertIn(text, err)
+                self.assertIn(str(error), err)
+
 
 class WiringTests(CliCase):
     def run_all(self, **injected):
@@ -929,6 +952,38 @@ class RootLinkTests(CliCase):
                 for expected in (key, link, target):
                     self.assertIn(expected, err)
                 self.assertFalse(os.path.exists(os.path.join(self.base, "work", "lrclean.sqlite")))
+
+    def test_rule33_undo_runs_with_a_linked_required_root_that_every_other_command_refuses(self):
+        """GIVEN a junction configured as catalog_roots and a batch journal with a start line,
+        WHEN undo and then inventory run,
+        THEN undo exits 0, so a batch can always go back, and inventory exits 2 naming the link (Rules 15, 33)."""
+        link = os.path.join(self.top, "cats-link")
+        synth.make_junction(self, link, self.cats)
+        self.write_config({**self.config, "catalog_roots": [link]})
+        journal = os.path.join(self.base, "work", "journal", f"mover-{BATCH}.jsonl")
+        os.makedirs(os.path.dirname(journal))
+        with open(journal, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(json.dumps({"event": "start", "op": "stage", "batch": BATCH}) + "\n")
+        self.assertEqual(self.run_cli("undo", BATCH), (0, ""))
+        code, err = self.run_cli("inventory")
+        self.assertEqual((code, "catalog_roots" in err, link in err), (2, True, True))
+
+    def test_rule33_a_linked_required_root_is_refused_before_a_linked_tool_folder(self):
+        """GIVEN a junction configured as catalog_roots and another at the tool folder's out,
+        WHEN stage or purge runs,
+        THEN exit 2 names the configured root, and the tool folder once the root is real (Rules 33, 38)."""
+        root_link, tool_link = os.path.join(self.top, "cats-link"), self.out_dir()
+        self.assertNotEqual(root_link, tool_link)
+        elsewhere = os.path.join(self.top, "elsewhere")
+        os.makedirs(elsewhere)
+        synth.make_junction(self, root_link, self.cats)
+        synth.make_junction(self, tool_link, elsewhere)
+        for argv in (("stage", os.path.join(self.top, "absent.csv"), "--approved-sha256", "0" * 64), ("purge", BATCH)):
+            for roots, named, unnamed in (([root_link], root_link, tool_link), ([self.cats], tool_link, root_link)):
+                with self.subTest(argv[0], roots=roots):
+                    self.write_config({**self.config, "catalog_roots": roots})
+                    code, err = self.run_cli(*argv)
+                    self.assertEqual((code, named in err, unnamed in err), (2, True, False), err)
 
     def test_commands_that_do_not_read_archive_roots_run_with_linked_archive_root(self):
         """GIVEN a junction configured in archive_roots,
