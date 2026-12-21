@@ -26,19 +26,19 @@ jobs:
         with:
           python-version: "3.13"
 
-      # Three test groups create paths over 260 characters without the
-      # extended prefix, so the runner needs long paths switched on.
-      - name: Enable long paths
+      # Probe of #21: run with long paths switched off so calls that do not go
+      # through paths.fs_path fail in a tool folder whose files pass 259 characters.
+      - name: "Disable long paths (probe of #21)"
         shell: pwsh
         run: |
           $key = 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem'
           Get-ItemProperty -Path $key -Name LongPathsEnabled -ErrorAction SilentlyContinue | Select-Object LongPathsEnabled
-          Set-ItemProperty -Path $key -Name LongPathsEnabled -Value 1
+          Set-ItemProperty -Path $key -Name LongPathsEnabled -Value 0
           Get-ItemProperty -Path $key -Name LongPathsEnabled | Select-Object LongPathsEnabled
 
       - name: Run the unit suite
         shell: pwsh
-        run: python -m unittest discover -s tests -v
+        run: python -m unittest discover -s tests -p "test_issue21_probe.py" -v
 
       # Reads the first dated heading of the changelog and the project
       # version; on a tag, the tag without its leading v is the third value.
