@@ -836,8 +836,9 @@ class UndoPurgeCommandTests(MoverCase):
 
     def test_rule33_stage_refusals_without_database_precede_open(self):
         """GIVEN a fresh batch with its work database removed
-        WHEN stage dry-run meets a config fault, Lightroom running, a wrong approval, or a no-drive photo root
-        THEN phase-1 refusals precede the database open and create no database (Rule 33)."""
+        WHEN stage dry-run meets a config fault, Lightroom running or a wrong approval, and an approved
+        --apply meets a no-drive photo root
+        THEN all refuse before the missing database is opened and create no database (Rule 33)."""
         with fresh_batch() as fx:
             db = _db_path(fx)
             os.remove(db)
@@ -850,8 +851,10 @@ class UndoPurgeCommandTests(MoverCase):
 
     def test_rule33_purge_refusals_without_database_precede_open(self):
         """GIVEN the class's staged tree with purge_sha taken and its work database removed
-        WHEN purge meets a config fault, Lightroom running, a bad approval, a dry run, or a no-drive photo root
-        THEN phase-1 refusals precede the database open and create no database (Rule 33)."""
+        WHEN purge --apply meets a config fault, Lightroom running, a bad approval or a no-drive photo root,
+        and purge dry-run passes those checks
+        THEN the apply preconditions refuse first (2 or 3), the dry run reaches the missing database and exits 4,
+        and none creates a database (Rule 33)."""
         purge_sha = self.purge_sha()
         db = _db_path(self)
         os.remove(db)
