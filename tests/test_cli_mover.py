@@ -26,6 +26,9 @@ class MoverCase(unittest.TestCase):
     """A World with a catalog scan, a summary naming it, and a list of two archived rows (the second has no sidecar)."""
 
     def setUp(self):
+        self._build_tree()
+
+    def _build_tree(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.w = World(tmp.name)
