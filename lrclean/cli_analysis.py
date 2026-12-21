@@ -3,7 +3,7 @@
 import os
 from typing import Any, NamedTuple
 
-from lrclean import (backup_plan, backups, catalogs, classify, cli_common, copies, copy_out,
+from lrclean import (backup_plan, backups, catalogs, classify, cli_common, config, copies, copy_out,
                      hashing, inventory, mover_gate, mover_list, paths, reject_archive, reject_out,
                      reject_twin, rejects, report, report_build, scan_state)
 
@@ -45,7 +45,7 @@ def _inventory(run: cli_common._Run) -> int:
     except inventory.NoCatalogScan as exc:
         raise cli_common.StepMissing(f"run catalogs first: {exc}") from exc
     except ValueError as exc:
-        raise cli_common.ConfigError("library_roots, backup_roots", str(exc)) from exc
+        raise config.ConfigError("library_roots, backup_roots", str(exc)) from exc
     print(f"files scans stored: {len(ids)}")
     for line in cli_common._partial_lines(run, _scan_roots(run)):
         print(line)
@@ -152,10 +152,10 @@ def _prologue_config(run: cli_common._Run) -> list[str]:
     cfg = run.cfg
     roots = cli_common._require_archive_roots(run)
     if len(roots) < 2:
-        raise cli_common.ConfigError("archive_roots", "archive_roots must name at least two roots")
+        raise config.ConfigError("archive_roots", "archive_roots must name at least two roots")
     live = cfg["live_catalog"]
     if live is not None and paths.norm(live) in {paths.norm(p) for p in cfg["excluded_catalogs"]}:
-        raise cli_common.ConfigError("excluded_catalogs", "the live catalog is excluded and could keep nothing")
+        raise config.ConfigError("excluded_catalogs", "the live catalog is excluded and could keep nothing")
     return roots
 
 
@@ -194,7 +194,7 @@ def _prologue(run: cli_common._Run, roots: list[str]) -> _Prologue:
     try:
         evidence = reject_archive.load_evidence(out_dir, roots, exists=run.exists, stat=run.stat)
     except backup_plan.ManifestError as exc:
-        raise cli_common.ConfigError("out", str(exc)) from exc
+        raise config.ConfigError("out", str(exc)) from exc
     return _Prologue(roots, views, cov, evidence, out_dir,
                      reject_out.SummaryInput(run.now(), scans, views, cov.limiting))
 
@@ -245,7 +245,7 @@ def _copies_run(run: cli_common._Run) -> int:
         try:
             purged = copies.read_purged(pro.out_dir)
         except copies.PurgeResultError as exc:
-            raise cli_common.ConfigError("out", str(exc)) from exc
+            raise config.ConfigError("out", str(exc)) from exc
         files = classify.inventoried_files(run.conn, cfg["library_roots"])
         hashes = reject_twin.load_hashes(run.conn, cfg["library_roots"])
         try:

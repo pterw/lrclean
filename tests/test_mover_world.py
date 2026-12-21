@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from lrclean import backup_plan, backup_verify, cli, cli_common, reject_archive, store
+from lrclean import backup_plan, backup_verify, cli, cli_common, config, reject_archive, store
 from lrclean.mover_list import ListRow
 from mover_world import Outside, World, fresh_batch, staged_batch
 
@@ -257,7 +257,7 @@ class ArchiveTests(WorldCase):
 class MainTests(WorldCase):
     def run_values(self):
         w = self.world
-        return cli_common._Run(args=None, cfg=cli.load_config(os.path.join(w.base, "work", "config.json")),
+        return cli_common._Run(args=None, cfg=config.load_config(os.path.join(w.base, "work", "config.json")),
                         conn=None, base=w.base, processes=None, now=w.now, stat=w.stat,
                         attrs_of=w.attrs_of, exists=os.path.exists, volume_of=w.volume_of,
                         free_bytes=w.free_bytes, clock=w.clock, opener=w.opener, writer=None,

@@ -16,7 +16,7 @@ from contextlib import contextmanager
 from unittest import mock
 
 import synth
-from lrclean import catalogs, cli, cli_common, classify, mover_gate, mover_list, paths, store
+from lrclean import catalogs, cli, cli_common, classify, config, mover_gate, mover_list, paths, store
 from mover_world import BATCH
 
 NOW = "2026-01-01T00:00:00Z"
@@ -129,9 +129,9 @@ class ConfigTests(CliCase):
         controls = ("tab", "newline", "unit separator")
         for name in controls:
             self.assertTrue(os.path.isabs(spellings[f"{name} inside an absolute path"]))
-        for key in (*cli.LIST_KEYS, "photo_root", "live_catalog"):
+        for key in (*config.LIST_KEYS, "photo_root", "live_catalog"):
             for name, item in spellings.items():
-                change = {key: [item] if key in cli.LIST_KEYS else item}
+                change = {key: [item] if key in config.LIST_KEYS else item}
                 fix = ["forward slashes"] if name.startswith(controls) else []
                 self.refused(f"{key}: {name}", key, change, [repr(item), *fix])
 
@@ -201,8 +201,8 @@ class ConfigTests(CliCase):
             with self.subTest(name):
                 self.write_config({**self.config, **change})
                 try:
-                    cli.load_config(path)
-                except cli_common.ConfigError as exc:
+                    config.load_config(path)
+                except config.ConfigError as exc:
                     self.fail(f"refused: {exc}")
 
     def test_every_key_is_required_and_named(self):
@@ -384,7 +384,7 @@ class ExitCodeTests(CliCase):
         cases = (
             (sqlite3.DatabaseError("cause-a"), 6, "database error"),
             (PermissionError("cause-b"), 6, "stopped on an error"),
-            (cli_common.ConfigError("key-c", "cause-c"), 2, "configuration error: key-c: cause-c"),
+            (config.ConfigError("key-c", "cause-c"), 2, "configuration error: key-c: cause-c"),
             (mover_gate.Refusal(3, "cause-d"), 3, "cause-d"),
             (mover_gate.Refusal(4, "cause-e"), 4, "cause-e"),
             (catalogs.LightroomRunning("cause-f"), 3, "cause-f"),

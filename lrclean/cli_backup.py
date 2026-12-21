@@ -3,13 +3,13 @@
 import os
 from collections import Counter
 
-from lrclean import backup, backup_plan, backup_verify, cli_common, paths
+from lrclean import backup, backup_plan, backup_verify, cli_common, config, paths
 
 def _require_connected_drive(run: cli_common._Run, root: str) -> None:
     """Raise `ConfigError` if the drive anchor of `root` does not exist; return None."""
     anchor = os.path.splitdrive(os.path.abspath(root))[0]
     if anchor and not run.exists(anchor + "\\"):
-        raise cli_common.ConfigError("archive_roots", f"the drive of {root} is not connected")
+        raise config.ConfigError("archive_roots", f"the drive of {root} is not connected")
 
 
 def _require_connected(run: cli_common._Run) -> list[str]:
@@ -45,7 +45,7 @@ def _manifest_rows(run: cli_common._Run, check) -> tuple[list, int]:
         rows = backup_plan.read_manifest(run.args.manifest)
         return rows, check(rows)
     except backup_plan.ManifestError as exc:
-        raise cli_common.ConfigError("manifest", str(exc)) from exc
+        raise config.ConfigError("manifest", str(exc)) from exc
 
 
 def _backup_run(run: cli_common._Run) -> int:
@@ -85,7 +85,7 @@ def _backup_verify(run: cli_common._Run) -> int:
     rows, n = _manifest_rows(run, lambda rows: backup_plan.archive_index(rows, roots))
     path = os.path.join(run.base, "out", f"backup-verified-{n}.csv")
     if any(paths.norm(path) in (paths.norm(row.source), paths.norm(row.dest)) for row in rows):
-        raise cli_common.ConfigError("manifest", f"the verified list would replace a manifest file: {path}")
+        raise config.ConfigError("manifest", f"the verified list would replace a manifest file: {path}")
     items = backup_verify.verify_manifest(rows, stat=run.stat, attrs_of=run.attrs_of,
                                           opener=run.opener)
     backup_verify.write_verified(path, items)

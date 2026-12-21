@@ -4,7 +4,7 @@ import os
 import sys
 from collections import Counter
 
-from lrclean import (backup_plan, cli_common, mover_files, mover_gate, mover_journal, mover_list,
+from lrclean import (backup_plan, cli_common, config, mover_files, mover_gate, mover_journal, mover_list,
                    mover_purge, mover_seams, mover_stage, mover_undo, paths, reject_archive,
                    scan_state, store)
 
@@ -16,7 +16,7 @@ def _mover(command):
         try:
             return command(run)
         except ValueError as exc:
-            raise cli_common.ConfigError(run.args.command, str(exc)) from exc
+            raise config.ConfigError(run.args.command, str(exc)) from exc
         except OSError as exc:
             return cli_common._fail(cli_common.HELD, _io_stop(run, exc))
     return guarded
@@ -49,7 +49,7 @@ def _read_bytes(run: cli_common._Run, path: str) -> bytes:
         with run.opener(path) as handle:
             return handle.read()
     except OSError as exc:
-        raise cli_common.ConfigError(path, f"cannot be read ({exc})") from exc
+        raise config.ConfigError(path, f"cannot be read ({exc})") from exc
 
 
 _REASONS = {
@@ -143,15 +143,15 @@ def _load_journal(run: cli_common._Run):
     """Validate the batch name, read its journal with a start line, and return (ctx, journal, entries)."""
     batch = run.args.batch
     if not mover_files.valid_batch(batch):
-        raise cli_common.ConfigError("batch", f"not a batch name (YYYYMMDDTHHMMSSZ): {batch}")
+        raise config.ConfigError("batch", f"not a batch name (YYYYMMDDTHHMMSSZ): {batch}")
     ctx = _mover_ctx(run, batch)
     journal = _open_journal(run, ctx, batch)
     try:
         lines = mover_journal.read_journal(journal.path, ctx)
     except OSError as exc:
-        raise cli_common.ConfigError(journal.path, f"the journal cannot be read ({exc})") from exc
+        raise config.ConfigError(journal.path, f"the journal cannot be read ({exc})") from exc
     if not any(line["event"] == "start" for line in lines):
-        raise cli_common.ConfigError(journal.path, "the journal has no start line")
+        raise config.ConfigError(journal.path, "the journal has no start line")
     return ctx, journal, mover_journal.entries(lines)
 
 
@@ -274,7 +274,7 @@ def _stage(run: cli_common._Run) -> int:
             evidence = reject_archive.load_evidence(os.path.join(run.base, "out"), roots, exists=run.exists,
                                                     stat=run.stat)
         except backup_plan.ManifestError as exc:
-            raise cli_common.ConfigError("out", str(exc)) from exc
+            raise config.ConfigError("out", str(exc)) from exc
         start = {"list_sha256": computed, "approved_sha256": mover_list.approved_sha(args.approved_sha256),
                  "scans": [["catalogs", s["id"]] for s in store.latest_scans(run.conn, "catalogs")]}
         journal = _open_journal(run, ctx, batch)
