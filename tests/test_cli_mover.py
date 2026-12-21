@@ -523,7 +523,8 @@ class StageCommandTests(MoverCase):
                 row = fx.add_row(3, ("xmp", "dop"))
                 fx.list_path, fx.sha = fx.removal_list([row])
                 in_staging = [fx.staged(path) for path in (row.source, row.sidecars[0])]
-                self.assertEqual(len({os.path.normcase(path) for path in in_staging}), 2)
+                dop_staged = fx.staged(row.sidecars[1])
+                self.assertEqual(len({os.path.normcase(path) for path in (*in_staging, dop_staged)}), 3)
                 halted = [False]
                 real_rename, real_stat = fx.w.rename, fx.w.stat
 
@@ -543,9 +544,12 @@ class StageCommandTests(MoverCase):
                 with fx.keywords(rename=rename_back_fails, stat=stat_one_blind):
                     code, out, err = fx.stage()
                 self.assertTrue(halted[0] and all(os.path.exists(path) for path in in_staging))
+                self.assertTrue(os.path.exists(row.sidecars[1]))
+                self.assertFalse(os.path.exists(dop_staged))
                 self.assertEqual(code, 6)
                 for text in (out, err):
                     self.assertEqual("uncertain" in text, blind)
+                    self.assertNotIn(dop_staged, text)
                     for path in in_staging:
                         self.assertEqual(path in text, not blind)
 
@@ -832,8 +836,9 @@ class UndoPurgeCommandTests(MoverCase):
 
     def test_rule33_stage_refusals_without_database_precede_open(self):
         """GIVEN a fresh batch with its work database removed
-        WHEN stage dry-run meets a config fault, Lightroom running, a wrong approval, or a no-drive photo root
-        THEN phase-1 refusals precede the database open and create no database (Rule 33)."""
+        WHEN stage dry-run meets a config fault, Lightroom running or a wrong approval, and an approved
+        --apply meets a no-drive photo root
+        THEN all refuse before the missing database is opened and create no database (Rule 33)."""
         with fresh_batch() as fx:
             db = _db_path(fx)
             os.remove(db)
@@ -846,8 +851,10 @@ class UndoPurgeCommandTests(MoverCase):
 
     def test_rule33_purge_refusals_without_database_precede_open(self):
         """GIVEN the class's staged tree with purge_sha taken and its work database removed
-        WHEN purge meets a config fault, Lightroom running, a bad approval, a dry run, or a no-drive photo root
-        THEN phase-1 refusals precede the database open and create no database (Rule 33)."""
+        WHEN purge --apply meets a config fault, Lightroom running, a bad approval or a no-drive photo root,
+        and purge dry-run passes those checks
+        THEN the apply preconditions refuse first (2 or 3), the dry run reaches the missing database and exits 4,
+        and none creates a database (Rule 33)."""
         purge_sha = self.purge_sha()
         db = _db_path(self)
         os.remove(db)
@@ -1075,10 +1082,16 @@ class UndoPurgeCommandTests(MoverCase):
         begin = next(line for line in lines if line["event"] == "begin" and line["original"] == sidecar)
         write_journal(self, lines + [{**{k: v for k, v in begin.items() if k != "family"}, "op": "stage"}])
         os.replace(sidecar, self.staged(sidecar))
+        self.assertNotEqual(main, self.staged(sidecar))
+        self.assertTrue(os.path.isfile(main))
+        self.assertTrue(os.path.isfile(self.staged(sidecar)))
         for argv in (["purge", BATCH], ["purge", BATCH, "--apply", "--approved-sha256", self.purge_sha()]):
-            code, out, _err = self.w.main(*argv)
-            self.assertEqual(code, 6)
-            self.assertIn(f"held {main} family_incomplete\n    {main}\n", out)
+            with self.subTest(apply="--apply" in argv):
+                code, out, _err = self.w.main(*argv)
+                self.assertEqual(code, 6)
+                self.assertIn(f"held {main} family_incomplete\n    {main}\n", out)
+                self.assertTrue(os.path.isfile(main))
+                self.assertTrue(os.path.isfile(self.staged(sidecar)))
 
     def test_rule41_an_open_step_with_a_changed_staged_file_refuses_undo_and_purge_keeps_its_bytes(self):
         """GIVEN a staged batch with an open stage or restore step and a changed inode on the second row's staged file
