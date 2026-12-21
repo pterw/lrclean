@@ -1,10 +1,11 @@
 # How lrclean was built
 
-These documents were written during the build. They are kept unedited, so that they still say what was reviewed.
-
-- `specs/` holds the designs: what the tool must do, the rules its code holds, and how it is released.
-- `plans/` holds the implementation plans and phase reports, one file per piece of work.
+- `specs/` holds the designs: what the tool must do, the rules its code holds, and how it is released. They are
+  living documents: a change to a rule or to the roadmap edits them.
+- `plans/` holds the implementation plans and phase reports, one file per piece of work. They are kept as they
+  were reviewed.
 - `outside-reads/` holds the prompts given to an independent reader for a second opinion on a design or a plan.
+  They are kept as they were reviewed.
 
 Four things to know when you read them:
 
