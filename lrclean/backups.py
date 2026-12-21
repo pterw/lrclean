@@ -166,6 +166,17 @@ def external_copy_rows(conn, *, photo_root: str, group_depth: int, library_roots
     return sorted(rows, key=lambda r: (r["kind"], r["folder"], r["backup_roots"]))
 
 
+def _sample_backups(conn, back, sizes, hashes, *, opener, stat, now) -> bool:
+    """Sample size-matching backup raws lacking a valid sample (rule 9); return whether any was attempted."""
+    attempted = False
+    for row in back:
+        h = hashes.get(row["id"])
+        if row["size"] in sizes and not (h and h.sample):
+            hashing.hash_one(conn, row, want_full=False, opener=opener, stat=stat, now=now)
+            attempted = True
+    return attempted
+
+
 def verify(conn, folder: str, *, library_roots: list[str], backup_roots: list[str],
            opener=hashing.open_binary, stat=os.stat, now=store.utc_now) -> dict:
     """Full-hash library raws under `folder` and their backup candidates, returning status counts.
@@ -192,18 +203,20 @@ def verify(conn, folder: str, *, library_roots: list[str], backup_roots: list[st
     root_of = _complete_roots(conn, backup_roots)
     back = _raws(conn, backup_roots)
     sizes = {r["size"] for r in lib}
-    stored = classify._valid_hashes(conn, back)
-    for c in back:
-        if c["size"] in sizes and not (c["id"] in stored and stored[c["id"]].sample):
-            hashing.hash_one(conn, c, want_full=False, opener=opener, stat=stat, now=now)
-    index = _index(back, classify._valid_hashes(conn, lib + back), root_of)
-    hashes = classify._valid_hashes(conn, lib)
+    hashes = classify._valid_hashes(conn, lib + back)
+    if _sample_backups(conn, back, sizes, hashes, opener=opener, stat=stat, now=now):
+        hashes = classify._valid_hashes(conn, lib + back)
+    index = _index(back, hashes, root_of)
     copies = {}
+    candidate_full_hashed = False
     for row in lib:
         h = hashes.get(row["id"])
-        copies[row["id"]] = [c for _r, c, _h in _candidates(row, h, index)
-                             if full_hash(c)] if h and h.sample else []
-    hashes = classify._valid_hashes(conn, lib + back)
+        candidates = [c for _r, c, _h in _candidates(row, h, index)] if h and h.sample else []
+        if candidates:
+            candidate_full_hashed = True
+        copies[row["id"]] = [c for c in candidates if full_hash(c)]
+    if candidate_full_hashed:
+        hashes = classify._valid_hashes(conn, lib + back)
     for row in lib:
         fulls = [hashes[c["id"]].full for c in copies[row["id"]] if c["id"] in hashes]
         fulls = [f for f in fulls if f]
