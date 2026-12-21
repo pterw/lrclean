@@ -47,8 +47,9 @@ The code decides what leaves a disk, so a reader must be able to check every dec
   unless a comment says why.
 - **Readable complexity.** Judge a function by how hard it is to read, not by its length: its nesting depth, the
   number of jobs it does, and how much a reader must hold in mind to follow one decision. Line counts are not a
-  measure. When a feature or a fix edits a function that is hard to read for these reasons, simplify it in the same
-  change, in its own commit before the fix, and keep its behaviour.
+  measure.
+- **Leave it simpler.** A change that edits a function leaves it easier to read, in its own commit before the
+  fix, within the files of the task. The simplification keeps the function's behaviour.
 - **Docstrings.** Every module has a docstring that names its one job. A function that decides has a docstring that
   names the rule it decides and what it returns.
 - **YAGNI.** Add no option, flag, parameter, mode or abstraction that no command uses now.
@@ -81,10 +82,11 @@ Tests:
 - **Test docstrings.** Every test has a docstring in three parts: GIVEN the situation, WHEN the action, THEN the
   expected outcome and why it matters (the rule or the guide line it guards). A test whose docstring cannot be
   written this way may test the code as written: rewrite or remove it.
-- **One test per behaviour.** Cases that differ only in data are one parametrized test (`subTest`). Remove a test
-  that only pins wording or a constant, or that repeats another test.
+- **One test per behaviour.** Remove a test that only pins wording or a constant, or that repeats another test.
 - **Distinct inputs.** Choose inputs so that two values that could be swapped are not equal, and assert that
   precondition in the test.
+- **Plain fixtures.** Cases that differ only in data are one parametrized test (`subTest`). Each scenario
+  builds its own fixture where the reader can see it. A test never calls `setUp()`.
 - **Fixes.** A fix extends an existing test before it adds one.
 - **Planted defects.** A change to a line named by an `old` in `tests/mutants/*.json` updates that entry in the same
   change.
@@ -95,6 +97,13 @@ Working from a task brief, whatever the assistant:
 - When the brief and a rule here or in the design disagree, stop and ask. Do not pick one.
 - Search the code before you claim something is missing.
 - Run the test files the change touches and those that import a changed module.
+
+## Releases
+
+- **Release contract.** A release has one theme and says what the next release uses from it. A change that a
+  user would notice carries its design rule, guide text, README text and `## Unreleased` line in the same
+  commit. The release step only gives the heading its version and its date, the day of the tag. No other
+  tracked text states a fact that is true only after publishing.
 
 ## Conventions
 
