@@ -1079,10 +1079,16 @@ class UndoPurgeCommandTests(MoverCase):
         begin = next(line for line in lines if line["event"] == "begin" and line["original"] == sidecar)
         write_journal(self, lines + [{**{k: v for k, v in begin.items() if k != "family"}, "op": "stage"}])
         os.replace(sidecar, self.staged(sidecar))
+        self.assertNotEqual(main, self.staged(sidecar))
+        self.assertTrue(os.path.isfile(main))
+        self.assertTrue(os.path.isfile(self.staged(sidecar)))
         for argv in (["purge", BATCH], ["purge", BATCH, "--apply", "--approved-sha256", self.purge_sha()]):
-            code, out, _err = self.w.main(*argv)
-            self.assertEqual(code, 6)
-            self.assertIn(f"held {main} family_incomplete\n    {main}\n", out)
+            with self.subTest(apply="--apply" in argv):
+                code, out, _err = self.w.main(*argv)
+                self.assertEqual(code, 6)
+                self.assertIn(f"held {main} family_incomplete\n    {main}\n", out)
+                self.assertTrue(os.path.isfile(main))
+                self.assertTrue(os.path.isfile(self.staged(sidecar)))
 
     def test_rule41_an_open_step_with_a_changed_staged_file_refuses_undo_and_purge_keeps_its_bytes(self):
         """GIVEN a staged batch with an open stage or restore step and a changed inode on the second row's staged file
