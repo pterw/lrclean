@@ -523,7 +523,8 @@ class StageCommandTests(MoverCase):
                 row = fx.add_row(3, ("xmp", "dop"))
                 fx.list_path, fx.sha = fx.removal_list([row])
                 in_staging = [fx.staged(path) for path in (row.source, row.sidecars[0])]
-                self.assertEqual(len({os.path.normcase(path) for path in in_staging}), 2)
+                dop_staged = fx.staged(row.sidecars[1])
+                self.assertEqual(len({os.path.normcase(path) for path in (*in_staging, dop_staged)}), 3)
                 halted = [False]
                 real_rename, real_stat = fx.w.rename, fx.w.stat
 
@@ -543,9 +544,12 @@ class StageCommandTests(MoverCase):
                 with fx.keywords(rename=rename_back_fails, stat=stat_one_blind):
                     code, out, err = fx.stage()
                 self.assertTrue(halted[0] and all(os.path.exists(path) for path in in_staging))
+                self.assertTrue(os.path.exists(row.sidecars[1]))
+                self.assertFalse(os.path.exists(dop_staged))
                 self.assertEqual(code, 6)
                 for text in (out, err):
                     self.assertEqual("uncertain" in text, blind)
+                    self.assertNotIn(dop_staged, text)
                     for path in in_staging:
                         self.assertEqual(path in text, not blind)
 
