@@ -136,6 +136,35 @@ class TestRecords(Tmp):
         self.assertEqual(rows, 1)
         self.assertEqual(sorted(r["via"] for r in got.records), ["absolute", "relative"])
 
+    def test_both_path_forms_and_the_sidecars_of_a_file_carry_the_catalogs_file_id_rule_2(self):
+        """GIVEN a catalog of two files, one with an xmp sidecar, whose AgLibraryFile rows and
+        images' rootFile carry the distinct ids 41 and 57,
+        WHEN read_snapshot runs,
+        THEN the four records of IMG_1 carry 41 and the two of IMG_2 carry 57, because each
+        record names its catalog file by the catalog's own id, not by a row number (Rule 2)."""
+        source = self.path("cat", "main.lrcat")
+        synth.make_catalog(source, [
+            {"base": "IMG_1", "root_relative": "../photos/", "sidecars": "xmp"},
+            {"base": "IMG_2", "root_relative": "../photos/"}])
+        con = sqlite3.connect(source)
+        con.execute("UPDATE AgLibraryFile SET id_local = CASE id_local WHEN 1 THEN 41 ELSE 57 END")
+        con.execute("UPDATE Adobe_images SET rootFile = CASE rootFile WHEN 1 THEN 41 ELSE 57 END")
+        con.commit()
+        files = [r[0] for r in con.execute("SELECT id_local FROM AgLibraryFile ORDER BY id_local")]
+        images = [r[0] for r in con.execute("SELECT rootFile FROM Adobe_images ORDER BY id_local")]
+        folders = [r[0] for r in con.execute("SELECT id_local FROM AgLibraryFolder")]
+        roots = [r[0] for r in con.execute("SELECT id_local FROM AgLibraryRootFolder")]
+        image_ids = [r[0] for r in con.execute("SELECT id_local FROM Adobe_images")]
+        con.close()
+        self.assertEqual((files, images), ([41, 57], [41, 57]))
+        self.assertTrue({41, 57}.isdisjoint(set(folders) | set(roots) | set(image_ids)))
+        got = self.read(source)
+        by_file = {}
+        for rec in got.records:
+            base = os.path.splitext(os.path.basename(rec["path_orig"]))[0]
+            by_file.setdefault(base, []).append(rec["catalog_file_id"])
+        self.assertEqual(by_file, {"IMG_1": [41] * 4, "IMG_2": [57] * 2})
+
 
 class TestSnapshot(Tmp):
     def test_same_name_in_two_folders_gets_two_snapshots_rule_6(self):

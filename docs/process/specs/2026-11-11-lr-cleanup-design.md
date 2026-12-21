@@ -94,8 +94,9 @@ These tables cross tasks. A task that needs one changed returns NEEDS_CONTEXT.
   `unreadable`. `reason` is one plain line saying why for an `unreadable` catalog, and empty otherwise (0.1.1).
 - `catalog_root(catalog_id, path_norm, path_orig, via)`: each root folder a catalog records, by its absolute
   path and by its catalog-relative path.
-- `record(catalog_id, path_norm, path_orig, via, ext, capture_time, is_sidecar)`. `via` is `absolute` or
-  `relative`.
+- `record(catalog_id, path_norm, path_orig, via, ext, capture_time, is_sidecar, catalog_file_id)`. `via` is `absolute`
+  or `relative`. `catalog_file_id` is the `id_local` of the `AgLibraryFile` row the record came from, the same for both
+  path forms and for its sidecars. It is empty only in a record stored before 0.1.7.
 - `file(id, scan_id, volume, path_norm, path_orig, ext, size, mtime_ns, attrs, placeholder, container, file_index,
   nlink, checked_at)`.
 - `hash(file_id, file_index, size, mtime_ns, sample, full, hashed_at)`.

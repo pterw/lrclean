@@ -15,7 +15,7 @@ from lrclean import paths, store
 _REQUIRED = ("AgLibraryRootFolder", "AgLibraryFolder", "AgLibraryFile",
              "Adobe_images", "Adobe_variablesTable")
 _RECORD_SQL = """
-SELECT r.absolutePath, r.relativePathFromCatalog, fo.pathFromRoot, f.baseName,
+SELECT f.id_local, r.absolutePath, r.relativePathFromCatalog, fo.pathFromRoot, f.baseName,
        f.extension, f.sidecarExtensions, {capture}
 FROM AgLibraryFile f
 JOIN AgLibraryFolder fo ON fo.id_local = f.folder
@@ -209,12 +209,12 @@ def _read_records(con, tables: set, source_dir: str) -> tuple[list[dict], bool]:
     records: list[dict] = []
     seen: set = set()
     try:
-        for row in con.execute(sql):
+        for file_id, *row in con.execute(sql):
             for rec in _entry_records(row, source_dir):
                 key = (rec["path_norm"], rec["via"])
                 if key not in seen:
                     seen.add(key)
-                    records.append(rec)
+                    records.append({**rec, "catalog_file_id": file_id})
     except sqlite3.Error:
         if not records:
             raise

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Changed: the work database gains columns. After the upgrade, run `catalogs`, `inventory` and `hash` before
+  `report` or `verify`; until `catalogs` has run, a command that opens the database stops with exit 4.
+
 ## 0.1.6 - 2026-12-10
 
 - Fixed: if the work database vanishes during an existing-database open, the command reports it missing

@@ -16,7 +16,7 @@ SCHEMA = {
     "catalog": ["id", "scan_id", "source_path", "snapshot_path", "role", "status",
                 "size", "mtime_ns", "db_version", "wal_bytes", "has_lock", "reason"],
     "record": ["catalog_id", "path_norm", "path_orig", "via", "ext", "capture_time",
-               "is_sidecar"],
+               "is_sidecar", "catalog_file_id"],
     "catalog_root": ["catalog_id", "path_norm", "path_orig", "via"],
     "file": ["id", "scan_id", "volume", "path_norm", "path_orig", "ext", "size",
              "mtime_ns", "attrs", "placeholder", "container", "file_index", "nlink",
@@ -112,35 +112,49 @@ class StoreTests(unittest.TestCase):
                          [(1, "a", "", 0, 1, None)])
 
     def test_connect_adds_every_missing_column_to_any_table_not_only_settings(self):
-        """GIVEN older catalog tables missing one or two frozen columns,
+        """GIVEN older catalog and record tables missing one or two frozen columns,
         WHEN store.connect opens them twice,
         THEN missing columns are added as NULL idempotently."""
         head = ('CREATE TABLE catalog ("id" INTEGER PRIMARY KEY, "scan_id" INTEGER, '
                 '"source_path" TEXT, "snapshot_path" TEXT, "role" TEXT, "status" TEXT, '
                 '"size" INTEGER, "mtime_ns" INTEGER, ')
         cases = {
-            "one column": (head + '"db_version" TEXT, "wal_bytes" INTEGER)',
-                           {"has_lock": "INTEGER"}),
-            "two columns": (head + '"has_lock" INTEGER)',
-                            {"db_version": "TEXT", "wal_bytes": "INTEGER"}),
+            "catalog one column": (
+                "catalog",
+                head + '"db_version" TEXT, "wal_bytes" INTEGER)',
+                "INSERT INTO catalog (id, scan_id) VALUES (7, 1)",
+                "id", {"has_lock": "INTEGER"}),
+            "catalog two columns": (
+                "catalog",
+                head + '"has_lock" INTEGER)',
+                "INSERT INTO catalog (id, scan_id) VALUES (7, 1)",
+                "id", {"db_version": "TEXT", "wal_bytes": "INTEGER"}),
+            "record one column": (
+                "record",
+                'CREATE TABLE record ("catalog_id" INTEGER, "path_norm" TEXT, "path_orig" TEXT, '
+                '"via" TEXT, "ext" TEXT, "capture_time" TEXT, "is_sidecar" INTEGER)',
+                "INSERT INTO record (catalog_id, path_norm) VALUES (7, 'c:/shoot-a/IMG_0001.arw')",
+                "catalog_id", {"catalog_file_id": "INTEGER"}),
         }
-        for name, (create, missing) in cases.items():
+        for name, (table, create, insert, key, missing) in cases.items():
             with self.subTest(name):
-                path = self.old_db([create, "INSERT INTO catalog (id, scan_id) VALUES (7, 1)"])
+                path = self.old_db([create, insert])
                 conn = store.connect(path)
                 self.addCleanup(conn.close)
-                got = dict(self.columns(conn, "catalog"))
-                self.assertEqual(sorted(got), sorted(store.TABLES["catalog"]))
+                got = dict(self.columns(conn, table))
+                self.assertEqual(sorted(got), sorted(store.TABLES[table]))
                 for col, kind in missing.items():
                     self.assertEqual(got[col], kind)
+                if table == "record":
+                    self.assertEqual(self.columns(conn, "record")[-1], ("catalog_file_id", "INTEGER"))
                 cols = ", ".join(missing)
                 self.assertEqual(
-                    tuple(conn.execute(f"SELECT id, {cols} FROM catalog").fetchone()),
+                    tuple(conn.execute(f"SELECT {key}, {cols} FROM {table}").fetchone()),
                     (7,) + (None,) * len(missing))
                 again = store.connect(path)
                 self.addCleanup(again.close)
-                self.assertEqual(self.columns(again, "catalog"), self.columns(conn, "catalog"))
-                self.assertEqual(again.execute("SELECT COUNT(*) FROM catalog").fetchone()[0], 1)
+                self.assertEqual(self.columns(again, table), self.columns(conn, table))
+                self.assertEqual(again.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], 1)
 
     def test_insert_row_rejects_unknown_table_and_column(self):
         """GIVEN an unknown table or column name,

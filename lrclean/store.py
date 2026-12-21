@@ -12,7 +12,7 @@ TABLES: dict[str, tuple[str, ...]] = {
     "catalog": ("id", "scan_id", "source_path", "snapshot_path", "role", "status",
                 "size", "mtime_ns", "db_version", "wal_bytes", "has_lock", "reason"),
     "record": ("catalog_id", "path_norm", "path_orig", "via", "ext",
-               "capture_time", "is_sidecar"),
+               "capture_time", "is_sidecar", "catalog_file_id"),
     "catalog_root": ("catalog_id", "path_norm", "path_orig", "via"),
     "file": ("id", "scan_id", "volume", "path_norm", "path_orig", "ext", "size",
              "mtime_ns", "attrs", "placeholder", "container", "file_index",
@@ -24,8 +24,8 @@ TABLES: dict[str, tuple[str, ...]] = {
 
 _INT_COLUMNS = {
     "id", "scan_id", "catalog_id", "file_id", "size", "mtime_ns", "wal_bytes",
-    "has_lock", "is_sidecar", "attrs", "placeholder", "file_index", "nlink",
-    "pick", "developed",
+    "has_lock", "is_sidecar", "catalog_file_id", "attrs", "placeholder",
+    "file_index", "nlink", "pick", "developed",
 }
 
 

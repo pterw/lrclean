@@ -264,6 +264,11 @@ the full text.
   a cloud-sync folder that is not a reparse point, and `subst` drive letters are not refused. For `subst`, `stage`
   and `purge` hold the row as `archive_mismatch` because they compare volume device IDs; full volume identity of the
   configured roots is deferred.
+- **Upgrading from 0.1.6 or earlier.** The work database gains columns. Until `catalogs` has run once, every
+  command that opens the database stops with exit 4 and says so. Run `catalogs`, `inventory` and `hash` before
+  `report` or `verify`. A removal list made before that `catalogs` run is out of date: run `rejects` or `copies`
+  again before `stage`. A batch that is already staged needs only `catalogs` before `purge`, and `undo` needs
+  nothing.
 - **Upgrading after configuring a root's real path.** Before replacing a linked root in `work/config.json` with its
   real path, purge or undo every staged batch, then run `backup-plan` and `backup-verify` again. Earlier manifests
   and journals keep the spelling they were made with, and a purge of an older batch holds `archive_mismatch`
