@@ -174,7 +174,8 @@ Each rule gets one test that names it.
    sampled only when its size equals that of some library photo file, and is hashed in full only by `verify`.
    `verify` first samples each raw on a complete backup root that has no valid sample and whose size equals that of
    a raw under its folder, so it needs no `hash` after a new `inventory`.
-10. **Same file, two names.** Two paths with the same volume and file index are one file. They are reported as
+10. **Same file, two names.** Two paths with the same device number (`st_dev`) and file index are one file,
+    however the paths are spelled: a drive letter, a `subst` or mapped letter, or a share. They are reported as
     such and never as duplicates. `file_index`, `nlink` and `device` come from `os.stat`, because
     `os.DirEntry.stat` returns zero for them on Windows. A files scan stored before 0.1.7 has no device numbers:
     `verify` and `report` refuse it with exit 4, naming the root, until `inventory` runs again.
@@ -512,13 +513,14 @@ role. No configuration key is added.
        equal. The path's row is its `file` row in the latest `files` scan of the configured library root that holds
        it; that scan must be `complete` (rule 1), so a path whose root's latest scan is not, or that has no row in
        it, has no counted full hash. A `hash` row counts for the path when its `full` is non-empty, its `file` row
-       has the path (paths compared as in rule 3) and the volume of the path's row, and the `hash` row's own size,
-       modification time and file index equal those of the path's row. The path has the counted full hash `H` when
-       at least one `hash` row counts, every one that counts holds `H`, and the file's `stat` now gives the path
-       row's size, modification time and file index. A `hash` row belongs to the `files` scan it
-       was made on, so a later scan may hold none; the hash is carried by path. The reject and the twin are two
-       files: their `stat` now gives a different (`st_dev`, `st_ino`), so a junction or a hard link that gives one
-       file two paths keeps the reject. Phase B2 hashes the reject and its twin again before anything leaves.
+       has the path (paths compared as in rule 3) and the volume (the stored drive letter) of the path's row, and
+       the `hash` row's own size, modification time and file index equal those of the path's row. The path has the
+       counted full hash `H` when at least one `hash` row counts, every one that counts holds `H`, and the file's
+       `stat` now gives the path row's size, modification time and file index. A `hash` row belongs to the `files`
+       scan it was made on, so a later scan may hold none; the hash is carried by path. The reject and the twin
+       are two files: their `stat` now gives a different (`st_dev`, `st_ino`), so a junction or a hard link that
+       gives one file two paths keeps the reject. Phase B2 hashes the reject and its twin again before anything
+       leaves.
     2. *The twin stays.* The twin exists, is not an online-only placeholder (R4), and is recorded as a photo (not
        only as a sidecar) by a catalog read with role `shoot` and by the live catalog, where an image of it has
        `developed` `1` and the `settings` condition 5 compares. These records and that image count only through

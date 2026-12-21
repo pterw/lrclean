@@ -34,7 +34,8 @@ class Scene:
         self.live = {}
 
     def file(self, path, content="A", size=100, mtime=5, index=None, placeholder=0,
-             container="", ext=None, scan=None, hashed=True, sample=None, full=None):
+             container="", ext=None, scan=None, hashed=True, sample=None, full=None,
+             device=1):
         name = path.rsplit("/", 1)[-1]
         ext = ext if ext is not None else name.rpartition(".")[2].lower()
         index = next(self.index) if index is None else index
@@ -42,7 +43,7 @@ class Scene:
             self.conn, "file", scan_id=scan or self.files_scan, volume=paths.volume(path),
             path_norm=paths.norm(path), path_orig=path, ext=ext, size=size, mtime_ns=mtime,
             attrs=0, placeholder=placeholder, container=container, file_index=index,
-            nlink=1, checked_at="t")
+            nlink=1, checked_at="t", device=device)
         if hashed:
             store.put_hash(self.conn, file_id=fid, file_index=index, size=size, mtime_ns=mtime,
                            sample=sample if sample is not None else "s" + content,
@@ -542,17 +543,45 @@ class IdenticalTests(unittest.TestCase):
         self.assertEqual(scene.run()["IMG_0001.ARW@shoot-a"].klass, "not_compared")
 
     def test_rule10_two_names_with_one_file_index_are_one_file(self):
-        """GIVEN two paths sharing a nonzero file_index on the same volume
+        """GIVEN two paths sharing nonzero file_index 77 on one device, under two spellings, or on two devices
         WHEN verdicts run
-        THEN both receive klass=same_file and share the alias group (Rule 10)."""
-        scene = Scene()
-        scene.file(f"{LIB}/shoot-a/IMG_0001.ARW", index=77)
-        scene.file(f"{LIB}/shoot-b/IMG_0001.ARW", index=77)
-        scene.catalog(SHOOT, [f"{LIB}/shoot-b/IMG_0001.ARW"])
-        found = scene.run()
-        for v in found.values():
-            self.assertEqual((v.klass, v.group), ("same_file", "c::77"))
-        self.assertTrue(found["IMG_0001.ARW@shoot-b"].recorded)
+        THEN equal device and index give same_file in one volume:index group while another device
+        stays separate (Rule 10)."""
+        cases = [
+            ("hard link", f"{LIB}/shoot-a/IMG_0001.ARW", f"{LIB}/shoot-b/IMG_0001.ARW",
+             1, 1, "equal", True),
+            ("two spellings", f"{LIB}/shoot-a/IMG_0001.ARW", "W:/shoot-a/IMG_0001.ARW",
+             1, 1, "differ", True),
+            ("two devices", f"{LIB}/shoot-a/IMG_0001.ARW", f"{LIB}/shoot-b/IMG_0001.ARW",
+             1, 2, "equal", False),
+        ]
+        for name, first, second, first_device, second_device, volume_relation, aliased in cases:
+            with self.subTest(name):
+                scene = Scene()
+                scene.file(first, index=77, device=first_device)
+                scene.file(second, index=77, device=second_device)
+                scene.catalog(SHOOT, [second])
+                rows = {r["path_orig"]: r for r in scene.conn.execute('SELECT * FROM "file"')}
+                self.assertEqual((rows[first]["device"], rows[second]["device"]),
+                                 (first_device, second_device))
+                self.assertEqual((rows[first]["file_index"], rows[second]["file_index"]), (77, 77))
+                if volume_relation == "differ":
+                    self.assertNotEqual(rows[first]["volume"], rows[second]["volume"])
+                else:
+                    self.assertEqual(rows[first]["volume"], rows[second]["volume"])
+                cov = classify.coverage(scene.conn, catalog_roots=[CAT], excluded_catalogs=[])
+                found = {v.path_orig: v for v in classify.verdicts(
+                    scene.conn, library_roots=[LIB], excluded_catalogs=[],
+                    coverage=cov, stat=scene.stat)}
+                self.assertEqual(set(found), {first, second})
+                if aliased:
+                    for path in (first, second):
+                        self.assertEqual((found[path].klass, found[path].group),
+                                         ("same_file", "c::77"))
+                else:
+                    self.assertNotIn("same_file", (found[first].klass, found[second].klass))
+                    self.assertEqual(found[first].klass, "safe_candidate")
+                self.assertTrue(found[second].recorded)
 
     def test_rule10_file_index_zero_never_aliases(self):
         """GIVEN two paths both having file_index=0

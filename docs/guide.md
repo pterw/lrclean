@@ -262,9 +262,13 @@ the full text.
 - **Time of check.** A change made in the moment between the last check and a rename or a delete is not seen.
 - **A crash-left `-wal` beside the work database.** A reading command leaves the work database and its `-wal` byte-identical; SQLite rewrites the `-shm` index, or creates it when it is missing.
 - **Links above a root, cloud-sync folders, and `subst` letters.** A link in a parent folder above a configured root,
-  a cloud-sync folder that is not a reparse point, and `subst` drive letters are not refused. For `subst`, `stage`
-  and `purge` hold the row as `archive_mismatch` because they compare volume device IDs; full volume identity of the
-  configured roots is deferred.
+  a cloud-sync folder that is not a reparse point, and `subst` drive letters are not refused. The report and
+  `verify` know one file under two spellings as one file. For `subst`, `stage` and `purge` hold the row as
+  `archive_mismatch` because they compare volume device IDs; full volume identity of the configured roots is
+  deferred.
+- **Shares and device numbers.** A share can report 0, or the number of another share, as its device. Two files with
+  equal file indexes on such shares then count as one file: the report holds them for a look, and neither counts as a
+  copy of the other.
 - **Upgrading from 0.1.6 or earlier.** The work database gains columns. Until `catalogs` has run once, every
   command that opens the database stops with exit 4 and says so. Run `catalogs`, `inventory` and `hash` before
   `report` or `verify`. `verify` and `report` refuse a files scan made before the upgrade and name its root

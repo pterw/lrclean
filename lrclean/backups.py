@@ -52,10 +52,10 @@ def _match(lib_h, copy_h) -> str:
 
 
 def _candidates(lib_row, lib_h, index) -> list:
-    """Same size and sample, never the library raw itself (same volume and file index)."""
-    same = (lib_row["volume"], lib_row["file_index"])
+    """Same size and sample, never the library raw itself: same device and file index (rule 10)."""
+    same = (lib_row["device"], lib_row["file_index"])
     return [(root, row, h) for root, row, h in index.get((lib_row["size"], lib_h.sample), ())
-            if (row["volume"], row["file_index"]) != same]
+            if (row["device"], row["file_index"]) != same]
 
 
 def _best_per_root(lib_row, lib_h, index) -> dict[str, str]:

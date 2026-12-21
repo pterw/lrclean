@@ -10,6 +10,8 @@
   file name and capture time (#26).
 - Fixed: `verify` after a new `inventory` no longer counts a real backup copy as `no_copy`: it samples the copies
   `hash` has not read yet (#113).
+- Fixed: a file reached through two spellings of one folder (a `subst` or mapped letter, a share) no longer becomes
+  a safe candidate of itself or its own verified backup copy in `report` and `verify` (#31).
 
 ## 0.1.6 - 2026-12-10
 

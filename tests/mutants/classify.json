@@ -11,6 +11,7 @@
     {"name": "root not connected now ignored", "edits": [{"file": "lrclean/classify.py", "old": "for root in gone_roots:", "new": "for root in ():"}]},
     {"name": "cure ignores the cause kind", "edits": [{"file": "lrclean/classify.py", "old": "found = dict.fromkeys(CURES[kind] for kind in coverage.kinds)", "new": "found = dict.fromkeys(CURES[\"catalog_changed\"] for kind in coverage.kinds)"}]},
     {"name": "link rows reach the verdicts", "edits": [{"file": "lrclean/classify.py", "old": "rows = conn.execute(sql, [*ids, \"lrdata\", inventory.UNREADABLE, inventory.LINK, \"cache:%\"]).fetchall()", "new": "rows = conn.execute(sql, [*ids, \"lrdata\", inventory.UNREADABLE, \"lrdata\", \"cache:%\"]).fetchall()"}]},
-    {"name": "unlistable folder skipped by excluded_catalogs", "edits": [{"file": "lrclean/classify.py", "old": "    for p in unlisted_folders:", "new": "    for p in [u for u in unlisted_folders if paths.norm(u) not in skip]:"}]}
+    {"name": "unlistable folder skipped by excluded_catalogs", "edits": [{"file": "lrclean/classify.py", "old": "    for p in unlisted_folders:", "new": "    for p in [u for u in unlisted_folders if paths.norm(u) not in skip]:"}]},
+    {"name": "device dropped from the same-file key", "edits": [{"file": "lrclean/classify.py", "old": "names[(f[\"device\"], f[\"file_index\"])].append(f)", "new": "names[f[\"file_index\"]].append(f)"}]}
   ]
 }

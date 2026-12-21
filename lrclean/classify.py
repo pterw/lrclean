@@ -243,12 +243,13 @@ def _stem(row) -> tuple[str, str]:
 
 
 def _aliases(files) -> dict[int, str]:
-    """Return `{file_id: 'volume:file_index'}` for files sharing a non-zero file index (hard links)."""
+    """Rule 10: return `{file_id: 'volume:file_index'}` for files sharing one device and nonzero file index."""
     names = defaultdict(list)
     for f in files:
         if f["file_index"]:
-            names[(f["volume"], f["file_index"])].append(f["id"])
-    return {i: f"{vol}:{idx}" for (vol, idx), ids in names.items() if len(ids) > 1 for i in ids}
+            names[(f["device"], f["file_index"])].append(f)
+    return {row["id"]: f"{rows[0]['volume']}:{rows[0]['file_index']}"
+            for rows in names.values() if len(rows) > 1 for row in rows}
 
 
 def _identity_groups(files, hashes) -> dict[int, list]:

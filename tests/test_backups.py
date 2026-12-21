@@ -2,7 +2,7 @@ import os
 import tempfile
 import unittest
 
-from lrclean import backups, hashing, paths, store
+from lrclean import backups, hashing, inventory, paths, store
 
 BIG = 300_000
 
@@ -44,7 +44,8 @@ class Fixture(unittest.TestCase):
             self.conn, "file", scan_id=self.scans[root], volume=paths.volume(full),
             path_norm=paths.norm(full), path_orig=full, ext=full.rsplit(".", 1)[-1].lower(),
             size=st.st_size, mtime_ns=st.st_mtime_ns, attrs=0, placeholder=placeholder,
-            container="", file_index=paths.signed64(st.st_ino), nlink=1, checked_at="t")
+            container="", file_index=paths.signed64(st.st_ino), nlink=1, checked_at="t",
+            device=paths.signed64(st.st_dev))
         self.conn.commit()
         return full
 
@@ -212,11 +213,13 @@ class Verify(Fixture):
         self.assertEqual((counts["verified"], counts["mismatch"]), (1, 2))
 
     def test_same_file_is_never_its_own_copy_hard_link_and_root_on_both_sides(self):
-        """GIVEN a library raw hard-linked into a backup root or the same root passed on both sides
+        """GIVEN a library raw hard-linked into a backup root, the same root on both sides,
+        and a hard-linked row on another device
         WHEN external_copy_rows and backups.verify run
-        THEN a file never counts as its own copy (Rule 10 / Section 5)."""
+        THEN a file never counts as its own copy while an equal file index on another device
+        counts as a copy (Rule 10 / Section 5)."""
         lib_file = self.put("lib", "a/IMG_0001.ARW", blob(1))
-        self.put("bk", "x/IMG_0001.ARW", b"", link_to=lib_file)
+        bk_file = self.put("bk", "x/IMG_0001.ARW", b"", link_to=lib_file)
         self.hash_all([self.lib], [self.bk])
         year = self.rows([self.lib], [self.bk])[("year", "a")]
         self.assertEqual((year["copied_sampled"], year["copied_verified"], year["no_copy"]),
@@ -228,6 +231,24 @@ class Verify(Fixture):
         both = backups.verify(self.conn, os.path.join(self.lib, "a"), library_roots=[self.lib],
                               backup_roots=[self.lib])
         self.assertEqual((both["verified"], both["no_copy"]), (0, 1))
+        lib_norm, bk_norm = paths.norm(lib_file), paths.norm(bk_file)
+        rows = {r["path_norm"]: r for r in self.conn.execute(
+            'SELECT path_norm, device, file_index FROM "file" WHERE path_norm IN (?, ?)',
+            (lib_norm, bk_norm))}
+        self.assertEqual(rows[lib_norm]["file_index"], rows[bk_norm]["file_index"])
+        self.assertNotEqual(rows[lib_norm]["file_index"], 0)
+        self.assertEqual(rows[lib_norm]["device"], rows[bk_norm]["device"])
+        other_device = rows[lib_norm]["device"] + 1
+        self.assertNotEqual(other_device, rows[bk_norm]["device"])
+        updated = self.conn.execute('UPDATE "file" SET device = ? WHERE path_norm = ?',
+                                    (other_device, bk_norm))
+        self.assertEqual(updated.rowcount, 1)
+        self.conn.commit()
+        year = self.rows([self.lib], [self.bk])[("year", "a")]
+        self.assertEqual((year["copied_sampled"], year["copied_verified"], year["no_copy"]),
+                         (1, 0, 0))
+        counts = self.verify("a")
+        self.assertEqual((counts["verified"], counts["no_copy"]), (1, 0))
         lib_file = self.put("lib", "b/IMG_0007.ARW", blob(7))
         self.put("bk", "x/IMG_0007.ARW", b"", link_to=lib_file)
         real = self.put("bk", "y/IMG_0007.ARW", blob(7))
@@ -240,6 +261,34 @@ class Verify(Fixture):
 
         counts = self.verify("b", opener=deny_real)
         self.assertEqual((counts["verified"], counts["unreadable"]), (0, 1))
+
+    def test_a_backup_root_that_is_the_library_in_another_spelling_holds_no_copy(self):
+        """GIVEN one library raw scanned by drive letter and again through GLOBALROOT as a backup root
+        WHEN backups.verify and external_copy_rows run
+        THEN the two spellings share device and file index and never count as each other's copy
+        (Rule 10 / Section 5)."""
+        os.makedirs(paths.fs_path(os.path.join(self.lib, "a")), exist_ok=True)
+        with open(paths.fs_path(os.path.join(self.lib, "a", "IMG_0001.ARW")), "wb") as handle:
+            handle.write(blob(1))
+        global_root = "\\\\?\\GLOBALROOT\\??\\" + self.lib
+        inventory.scan_files(self.conn, [self.lib, global_root], catalog_roots=[],
+                             exclude=[], own_dir=os.path.join(self.tmp.name, "tool"))
+        rows = self.conn.execute('SELECT * FROM "file" ORDER BY id').fetchall()
+        self.assertEqual(len(rows), 2)
+        lib_row, other_row = rows
+        self.assertTrue(lib_row["path_orig"].startswith(self.lib))
+        self.assertTrue(other_row["path_orig"].startswith(global_root))
+        self.assertEqual((lib_row["volume"], other_row["volume"]), ("c:", ""))
+        self.assertEqual(lib_row["file_index"], other_row["file_index"])
+        self.assertNotEqual(lib_row["file_index"], 0)
+        self.assertEqual(lib_row["device"], other_row["device"])
+        self.hash_all([self.lib], [global_root])
+        counts = backups.verify(self.conn, self.lib, library_roots=[self.lib],
+                                backup_roots=[global_root], opener=self.opener)
+        self.assertEqual((counts["no_copy"], counts["verified"]), (1, 0))
+        year = self.rows([self.lib], [global_root])[("year", "a")]
+        self.assertEqual((year["copied_verified"], year["copied_sampled"], year["no_copy"]),
+                         (0, 0, 1))
 
     def test_backup_file_changed_since_verify_no_longer_counts_as_copy(self):
         """GIVEN a verified backup copy overwritten on disk

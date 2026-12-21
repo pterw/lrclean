@@ -181,6 +181,16 @@
           "new": "if False:"
         }
       ]
+    },
+    {
+      "name": "device dropped from the own-copy test",
+      "edits": [
+        {
+          "file": "lrclean/backups.py",
+          "old": "if (row[\"device\"], row[\"file_index\"]) != same]",
+          "new": "if row[\"file_index\"] != same[1]]"
+        }
+      ]
     }
   ]
 }
