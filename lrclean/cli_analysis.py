@@ -69,6 +69,9 @@ def _verify(run: cli_common._Run) -> int:
     _, missing = scan_state.library_scan_ids(run.conn, run.cfg["library_roots"])
     if missing:
         raise cli_common.StepMissing(missing)
+    bad = scan_state.scan_without_device(run.conn, _scan_roots(run))
+    if bad:
+        raise cli_common.StepMissing(scan_state.NO_DEVICE.format(root=bad))
     folder = os.path.abspath(run.args.folder)
     try:
         counts = backups.verify(

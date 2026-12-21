@@ -4,6 +4,9 @@ import os
 
 from lrclean import catalogs, classify, paths, store
 
+NO_DEVICE = ("run inventory again, then hash: the latest files scan of {root} was stored by an older lrclean "
+             "and holds no device numbers")
+
 
 def latest_catalogs(conn) -> list:
     """Return all catalog rows belonging to the latest `catalogs` scans."""
@@ -31,6 +34,25 @@ def library_scan_ids(conn, library_roots: list[str]) -> tuple[list[int], str]:
             return [], f"run inventory first: no files scan for {root}"
         ids.append(latest[paths.norm(root)])
     return ids, ""
+
+
+def scan_without_device(conn, roots: list[str]) -> str:
+    """Return the first root whose latest `files` scan holds a row with `device IS NULL`, else `''`.
+
+    A root without a files scan, or whose scan holds no rows, does not count. The value 0 is not empty:
+    a marker has it and a share can report it, so a new `inventory` could not cure it.
+    """
+    latest = {paths.norm(s["root"]): s["id"] for s in store.latest_scans(conn, "files")}
+    for root in roots:
+        scan_id = latest.get(paths.norm(root))
+        if scan_id is None:
+            continue
+        row = conn.execute(
+            'SELECT 1 FROM "file" WHERE scan_id = ? AND device IS NULL LIMIT 1', (scan_id,)
+        ).fetchone()
+        if row:
+            return root
+    return ""
 
 
 def stale_catalogs(conn, *, stat=os.stat) -> list[str]:

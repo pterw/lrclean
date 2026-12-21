@@ -174,7 +174,8 @@ Each rule gets one test that names it.
    sampled only when its size equals that of some library photo file, and is hashed in full only by `verify`.
 10. **Same file, two names.** Two paths with the same volume and file index are one file. They are reported as
     such and never as duplicates. `file_index`, `nlink` and `device` come from `os.stat`, because
-    `os.DirEntry.stat` returns zero for them on Windows.
+    `os.DirEntry.stat` returns zero for them on Windows. A files scan stored before 0.1.7 has no device numbers:
+    `verify` and `report` refuse it with exit 4, naming the root, until `inventory` runs again.
 11. **`.lrdata` containers** are entered like any folder and typed by evidence. `Mobile Downloads.lrdata`, and any
     container in which a catalog records a file, is photo storage: its photos are inventoried. A folder named
     `<catalog> Previews.lrdata` or `<catalog> Smart Previews.lrdata` in which no catalog records a file is a

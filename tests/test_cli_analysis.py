@@ -8,7 +8,23 @@ from unittest import mock
 
 import synth
 from lrclean import cli_common, paths, store
-from test_cli import NOW, CliCase
+from test_cli import NOW, CliCase, fresh_cli
+
+
+def set_scan_device(fx, root, value):
+    """Set `device` to `value` on every row of the latest `files` scan of `root`."""
+    conn = store.connect(os.path.join(fx.base, "work", "lrclean.sqlite"))
+    try:
+        row = conn.execute(
+            'SELECT id FROM "scan" WHERE kind = ? AND root = ? ORDER BY id DESC LIMIT 1', ("files", root)
+        ).fetchone()
+        if row is None:
+            raise AssertionError(f"no files scan of {root} in the work database")
+        conn.execute('UPDATE "file" SET device = ? WHERE scan_id = ?', (value, row["id"]))
+        conn.commit()
+    finally:
+        conn.close()
+
 
 class MixedInventoryTests(CliCase):
     """`report` compares the latest files scans in walk order: library roots, then backup roots."""
@@ -71,6 +87,22 @@ class MixedInventoryTests(CliCase):
         self.assertEqual(code, 4)
         self.assertTrue(err.startswith("run inventory again:"), err)
         self.assertIn(self.backup, err)
+        self.assertFalse(os.path.exists(self.out_dir()))
+
+    def test_report_refuses_a_files_scan_without_device_numbers_that_no_newer_catalogs_scan_reveals(self):
+        """GIVEN a backup files scan without device numbers and an empty catalog_roots,
+        WHEN report runs,
+        THEN it exits 4 naming the backup root without writing output (Rule 10)."""
+        self.fresh_inventory()
+        self.assertNotIn(paths.norm(self.backup), {paths.norm(self.lib), paths.norm(self.lib2)})
+        set_scan_device(self, self.backup, None)
+        self.assertTrue(self.rows('SELECT 1 FROM "file" WHERE device IS NULL LIMIT 1'))
+        self.write_config({**self.config, "catalog_roots": []})
+        code, err = self.run_cli("report")
+        self.assertEqual(code, 4)
+        self.assertTrue(err.startswith("run inventory again, then hash:"), err)
+        self.assertIn(self.backup, err)
+        self.assertNotIn(self.lib, err)
         self.assertFalse(os.path.exists(self.out_dir()))
 
     def test_report_lists_every_latest_catalogs_scan_and_only_the_files_scans_of_configured_roots(self):
@@ -439,6 +471,61 @@ class VerifyFolderTests(CliCase):
                 code, err = self.run_cli("verify", os.path.join(self.lib, name))
                 self.assertEqual(code, 4)
                 self.assertIn(os.path.join(self.lib, name), err)
+
+    def test_a_files_scan_without_device_numbers_is_refused_until_inventory_and_hash_run_again(self):
+        """GIVEN a files scan stored without device numbers, devices stored as 0, or an unscanned library root,
+        WHEN verify runs,
+        THEN a scan without device numbers exits 4 naming the first such root before reading hashes and is cured
+        by inventory and hash, devices of 0 pass, and a missing files scan refuses first (Rule 10)."""
+        cases = (("only the library root", ("lib",), "lib", "backup"),
+                 ("only the backup root", ("backup",), "backup", "lib"),
+                 ("both roots", ("lib", "backup"), "lib", "backup"))
+        for name, lacking, first, other in cases:
+            with self.subTest(name), fresh_cli() as fx:
+                self.assertNotEqual(paths.norm(fx.lib), paths.norm(fx.backup))
+                for step in ("catalogs", "inventory", "hash"):
+                    self.assertEqual(fx.run_cli(step)[0], 0)
+                for attr in lacking:
+                    set_scan_device(fx, getattr(fx, attr), None)
+                before_hashes = fx.rows('SELECT * FROM "hash" ORDER BY file_id')
+                self.assertTrue(before_hashes)  # precondition: the refusal would come before reading these rows
+                code, err = fx.run_cli("verify", os.path.join(fx.lib, "shoot-a"))
+                self.assertEqual(code, 4)
+                self.assertTrue(err.startswith("run inventory again, then hash:"), err)
+                self.assertIn(getattr(fx, first), err)
+                self.assertNotIn(getattr(fx, other), err)
+                self.assertEqual(fx.rows('SELECT * FROM "hash" ORDER BY file_id'), before_hashes)
+                self.assertEqual(fx.run_cli("inventory"), (0, ""))
+                self.assertEqual(fx.run_cli("hash"), (0, ""))
+                self.assertEqual(fx.run_cli("verify", os.path.join(fx.lib, "shoot-a")), (0, ""))
+                self.assertIn("verified=1", fx.stdout)
+
+        with self.subTest("all devices 0"), fresh_cli() as fx:
+            self.assertNotEqual(paths.norm(fx.lib), paths.norm(fx.backup))
+            for step in ("catalogs", "inventory", "hash"):
+                self.assertEqual(fx.run_cli(step)[0], 0)
+            for root in (fx.lib, fx.backup):
+                set_scan_device(fx, root, 0)
+            self.assertEqual(
+                fx.rows('SELECT COUNT(*) FROM "file" WHERE device IS NULL OR device <> 0'), [(0,)]
+            )  # precondition: every device is 0, which is not empty
+            self.assertEqual(fx.run_cli("verify", os.path.join(fx.lib, "shoot-a")), (0, ""))
+            self.assertIn("verified=1", fx.stdout)
+
+        with self.subTest("a second library root without a files scan"), fresh_cli() as fx:
+            lib2 = os.path.join(fx.top, "lib2")
+            synth.make_tree(lib2, {"shoot-c/IMG_0010.ARW": b"c" * 100})
+            self.assertNotEqual(paths.norm(lib2), paths.norm(fx.lib))
+            for step in ("catalogs", "inventory", "hash"):
+                self.assertEqual(fx.run_cli(step)[0], 0)
+            set_scan_device(fx, fx.lib, None)
+            self.assertTrue(fx.rows('SELECT 1 FROM "file" WHERE device IS NULL LIMIT 1'))
+            fx.write_config({**fx.config, "library_roots": [fx.lib, lib2]})
+            code, err = fx.run_cli("verify", os.path.join(fx.lib, "shoot-a"))
+            self.assertEqual(code, 4)
+            self.assertTrue(err.startswith("run inventory first:"), err)
+            self.assertIn(lib2, err)
+            self.assertNotIn("device numbers", err)
 
 
 if __name__ == "__main__":

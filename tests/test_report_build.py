@@ -342,7 +342,8 @@ class ReportBuildTests(unittest.TestCase):
         self.assertEqual(result.limits, snap_limits)
 
     def test_build_report_freshness_refusals(self):
-        """GIVEN missing library scan, catalogs-after-files, mixed inventory runs, or unmatched live_catalog/old_states,
+        """GIVEN missing library scan, catalogs-after-files, mixed inventory runs, a files scan without device
+        numbers, or unmatched live_catalog/old_states,
         WHEN build_report runs,
         THEN ReportNotFresh is raised with note_old_report=False only for missing library scan and note_old_report=True for the rest."""
         with self.subTest("missing library scan"):
@@ -378,11 +379,15 @@ class ReportBuildTests(unittest.TestCase):
                 processes=lambda: ["explorer.exe"],
                 now=lambda: NOW,
             )
+            conn.execute('UPDATE "file" SET device = NULL')
+            conn.commit()
+            self.assertTrue(conn.execute('SELECT 1 FROM "file" WHERE device IS NULL LIMIT 1').fetchone())
             with self.assertRaises(report_build.ReportNotFresh) as ctx:
                 report_build.build_report(conn, _report_config(world), now=lambda: NOW)
             self.assertIs(ctx.exception.note_old_report, True)
             self.assertIn("catalogs were scanned after the files", str(ctx.exception))
             self.assertNotIn("must not be acted on", str(ctx.exception))
+            self.assertNotIn("device numbers", str(ctx.exception))
 
         with self.subTest("mixed inventory runs"):
             sub = os.path.join(self.top, "mixed_inv")
@@ -424,6 +429,26 @@ class ReportBuildTests(unittest.TestCase):
             self.assertIs(ctx.exception.note_old_report, True)
             self.assertIn("old_states", str(ctx.exception))
             self.assertIn(missing_old, str(ctx.exception))
+
+        with self.subTest("files scan without device numbers"):
+            sub = os.path.join(self.top, "no_device")
+            world = _make_world(sub)
+            conn = _populate_db(world)
+            self.addCleanup(conn.close)
+            self.assertNotEqual(paths.norm(world["lib"]), paths.norm(world["backup"]))
+            conn.execute(
+                'UPDATE "file" SET device = NULL WHERE scan_id = ('
+                'SELECT id FROM "scan" WHERE kind = ? AND root = ? ORDER BY id DESC LIMIT 1)',
+                ("files", world["backup"]),
+            )
+            conn.commit()
+            self.assertTrue(conn.execute('SELECT 1 FROM "file" WHERE device IS NULL LIMIT 1').fetchone())
+            with self.assertRaises(report_build.ReportNotFresh) as ctx:
+                report_build.build_report(conn, _report_config(world), now=lambda: NOW)
+            self.assertIs(ctx.exception.note_old_report, True)
+            self.assertTrue(str(ctx.exception).startswith("run inventory again, then hash:"), str(ctx.exception))
+            self.assertIn(world["backup"], str(ctx.exception))
+            self.assertNotIn(world["lib"], str(ctx.exception))
 
     def test_build_report_plus_write_report_matches_cli_report_bytes(self):
         """GIVEN identical library state and fixed now timestamp,

@@ -98,6 +98,9 @@ def _check_fresh(conn, config: ReportConfig) -> None:
     )
     if bad:
         raise ReportNotFresh(bad, note_old_report=True)
+    no_device = scan_state.scan_without_device(conn, [*config.library_roots, *config.backup_roots])
+    if no_device:
+        raise ReportNotFresh(scan_state.NO_DEVICE.format(root=no_device), note_old_report=True)
 
 
 def _coverage(
