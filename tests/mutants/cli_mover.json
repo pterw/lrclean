@@ -1,0 +1,23 @@
+{
+  "tests": "tests",
+  "pattern": "test_cli_mover*.py",
+  "mutants": [
+    {"name": "the list approval never refuses", "edits": [{"file": "lrclean/cli_mover.py", "old": "    cli_common._refuse(mover_gate.list_approved(computed, args.approved_sha256))", "new": "    mover_gate.list_approved(computed, args.approved_sha256)"}]},
+    {"name": "the list approval comes after the archive roots", "edits": [{"file": "lrclean/cli_mover.py", "old": "    cli_common._refuse(mover_gate.list_approved(computed, args.approved_sha256))", "new": ""}, {"file": "lrclean/cli_mover.py", "old": "    rows = mover_list.read_list(data, len(roots), listing.kind)", "new": "    cli_common._refuse(mover_gate.list_approved(computed, args.approved_sha256))\n    rows = mover_list.read_list(data, len(roots), listing.kind)"}]},
+    {"name": "stage opens the work database before the refusals that need none", "edits": [{"file": "lrclean/cli_mover.py", "old": "    batch = mover_files.batch_name(run.now())", "new": "    with cli_common.database(run, \"read\"):\n        pass\n    batch = mover_files.batch_name(run.now())"}]},
+    {"name": "purge opens the work database before the refusals that need none", "edits": [{"file": "lrclean/cli_mover.py", "old": "    computed = mover_purge.purge_sha256(looked)", "new": "    with cli_common.database(run, \"read\"):\n        pass\n    computed = mover_purge.purge_sha256(looked)"}]},
+    {"name": "the purge approval is not asked for", "edits": [{"file": "lrclean/cli_mover.py", "old": "    approval = mover_gate.purge_approved(computed, args.approved_sha256) if args.apply else None", "new": "    approval = None"}]},
+    {"name": "a command that only reads opens the work database for writing", "edits": [{"file": "lrclean/cli_common.py", "old": "            conn = store.open_existing(db_path, read_only=(mode == \"read\"))", "new": "            conn = store.open_existing(db_path, read_only=False)"}]},
+    {"name": "a held row is exit 0", "edits": [{"file": "lrclean/cli_mover.py", "old": "    return cli_common.HELD if count else cli_common.OK", "new": "    return cli_common.OK"}]},
+    {"name": "a refused row is not counted as held", "edits": [{"file": "lrclean/cli_mover.py", "old": "    count = sum(result.state in (\"held\", \"refused\") for result in results)", "new": "    count = sum(result.state == \"held\" for result in results)"}]},
+    {"name": "a halted rollback is reported as a held row put back", "edits": [{"file": "lrclean/cli_mover.py", "old": "        if outcome.stopped and args.apply:", "new": "        if False:"}]},
+    {"name": "a halted rollback is confirmed with a file of uncertain placement", "edits": [{"file": "lrclean/cli_mover.py", "old": "        confirmed_staged = bool(observed_staged and not uncertain)", "new": "        confirmed_staged = bool(observed_staged)"}]},
+    {"name": "a staged file that the rollback never tried is reported as uncertain", "edits": [{"file": "lrclean/cli_mover.py", "old": "            if (orig, staged) == (False, True):", "new": "            if False:"}]},
+    {"name": "an unreadable journal after a halted rollback stops the report", "edits": [{"file": "lrclean/cli_mover.py", "old": "    except (OSError, ValueError):", "new": "    except ValueError:"}]},
+    {"name": "a stall says nothing before the process ends", "edits": [{"file": "lrclean/cli_mover.py", "old": "        _finished(ctx.batch, journal if apply else None, None, file=sys.stderr)", "new": "        pass"}]},
+    {"name": "a stalled dry run names a journal it never wrote", "edits": [{"file": "lrclean/cli_mover.py", "old": "        _finished(ctx.batch, journal if apply else None, None, file=sys.stderr)", "new": "        _finished(ctx.batch, journal, None, file=sys.stderr)"}]},
+    {"name": "a stalled stage goes on to its results", "edits": [{"file": "lrclean/cli_mover.py", "old": "        if outcome.stalled:", "new": "        if False:"}]},
+    {"name": "a stalled purge goes on to its results", "edits": [{"file": "lrclean/cli_mover.py", "old": "        if ctx.stop.is_set():", "new": "        if False:"}]},
+    {"name": "a stopped command names a journal that was never written", "edits": [{"file": "lrclean/cli_mover.py", "old": "    if journal is None or not run.exists(journal):", "new": "    if journal is None:"}]}
+  ]
+}
