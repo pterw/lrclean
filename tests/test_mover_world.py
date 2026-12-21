@@ -339,7 +339,11 @@ class FixtureTests(unittest.TestCase):
     def test_a_staged_batch_holds_both_rows_in_staging_and_a_fresh_one_holds_none(self):
         """GIVEN a fresh_batch and a staged_batch
         WHEN each fixture's two rows are inspected
-        THEN the staged batch has both rows in staging with its tree listed, and the fresh one has neither."""
+        THEN the rows have distinct sources; in the fresh fixture both are at their original paths and
+        absent from staging, in the staged fixture both are in staging and gone from their original
+        paths, and the staged fixture's listed snapshot matches its tree. Callers depend on these
+        distinct initial states so a test cannot silently exercise the wrong operation on an already
+        moved or unstaged batch."""
         for fixture, staged in ((fresh_batch, False), (staged_batch, True)):
             with self.subTest(fixture=fixture.__name__), fixture() as fx:
                 self.assertNotEqual(fx.first.source, fx.second.source)
