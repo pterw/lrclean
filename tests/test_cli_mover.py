@@ -14,7 +14,7 @@ from unittest import mock
 
 import synth
 from lrclean import cli, cli_mover, mover_files, mover_journal, mover_purge, mover_seams, paths, store
-from mover_world import BATCH, LINKABLE, MTIME, ListRow, MoverFixture, fresh_batch
+from mover_world import BATCH, LINKABLE, MTIME, ListRow, MoverFixture, fresh_batch, staged_batch
 
 
 class MoverCase(MoverFixture, unittest.TestCase):
@@ -612,6 +612,31 @@ class StageCommandTests(MoverCase):
             self.assertNotIn("results ", out)
             self.assertNotIn("results written to", err)
 
+def _db_path(fx):
+    return os.path.join(fx.w.base, "work", "lrclean.sqlite")
+
+
+def journal_lines(fx):
+    with open(fx.journal(), encoding="utf-8") as handle:
+        return [json.loads(line) for line in handle]
+
+
+def write_journal(fx, lines):
+    with open(fx.journal(), "w", encoding="utf-8", newline="\n") as handle:
+        handle.writelines(json.dumps(line) + "\n" for line in lines)
+
+
+def append_begin_of_second(fx, op):
+    """A `begin` of `op` for the second row's reject, with no `end`: a step cut short."""
+    lines = journal_lines(fx)
+    begin = next(line for line in lines if line["event"] == "begin" and line["original"] == fx.second.source)
+    write_journal(fx, lines + [{**{k: v for k, v in begin.items() if k != "family"}, "op": op}])
+
+
+OPEN_STEP_ADVICE = ("an open stage or restore step remains in staging; run undo to check or restore it, "
+                    "or inspect the journal")
+
+
 class UndoPurgeCommandTests(MoverCase):
     def setUp(self):
         super().setUp()
@@ -641,8 +666,9 @@ class UndoPurgeCommandTests(MoverCase):
         THEN all files and sidecars restore, files are named, and the second undo exits 0 (Rule 44)."""
         code, out, err = self.w.main("undo", BATCH, "--apply")
         self.assertEqual((code, err, self.rows_in(out, "restored")), (0, "", 2))
-        self.assertIn(f"    {self.first[3][0]}", out)
-        self.assertEqual(self.w.listing().keys(), {*self.listed, self.first[0], *self.first[3], self.second[0]})
+        self.assertIn(f"    {self.first.sidecars[0]}", out)
+        self.assertEqual(self.w.listing().keys(),
+                         {*self.listed, self.first.source, *self.first.sidecars, self.second.source})
         self.assertEqual(self.w.main("undo", BATCH, "--apply")[0], 0)
 
     def test_rule42_a_dry_run_of_undo_and_of_purge_changes_nothing_and_names_what_apply_would_do(self):
@@ -652,10 +678,10 @@ class UndoPurgeCommandTests(MoverCase):
         before = self.tree()
         code, out, _err = self.w.main("undo", BATCH)
         self.assertEqual((code, self.rows_in(out, "would_restore"), self.tree()), (0, 2, before))
-        self.assertIn(f"{self.staged(self.first[0])} -> {self.first[0]}", out)
+        self.assertIn(f"{self.staged(self.first.source)} -> {self.first.source}", out)
         code, out, _err = self.w.main("purge", BATCH)
         self.assertEqual((code, self.rows_in(out, "would_purge"), self.tree()), (0, 2, before))
-        self.assertNotIn(f"    {self.first[0]}", out)
+        self.assertNotIn(f"    {self.first.source}", out)
 
     def test_rule43_stall_seconds_of_zero_or_not_a_number_is_refused_by_purge(self):
         """GIVEN zero, negative, NaN, or infinite --stall-seconds
@@ -696,7 +722,8 @@ class UndoPurgeCommandTests(MoverCase):
         os.remove(self.summary)  # rule 33: purge skips the freshness test
         code, _out, err = self.w.main("purge", BATCH, "--apply", "--approved-sha256", self.purge_sha().upper())
         self.assertEqual((code, err), (0, ""))
-        self.assertFalse(any(os.path.exists(self.staged(p)) for p in (self.first[0], *self.first[3], self.second[0])))
+        self.assertFalse(any(os.path.exists(self.staged(p))
+                             for p in (self.first.source, *self.first.sidecars, self.second.source)))
         self.assertEqual([row["state"] for row in self.csv_rows(f"purge-{BATCH}.csv")], ["purged"] * 3)
         self.assertEqual(self.w.main("purge", BATCH, "--apply", "--approved-sha256", self.purge_sha())[0], 0)
 
@@ -724,34 +751,31 @@ class UndoPurgeCommandTests(MoverCase):
             got.append((code, sha in err))
         self.assertEqual(got, [(2, False), (2, True), (3, False), (4, False)])
 
-    def _db_path(self):
-        return os.path.join(self.w.base, "work", "lrclean.sqlite")
-
-    def _assert_phase1_precedes_open(self, invoke):
-        db = self._db_path()
-        hidden = self.w.archive_roots[1] + "-hidden"
-        os.rename(self.w.archive_roots[1], hidden)
+    def _assert_phase1_precedes_open(self, fx, invoke):
+        db = _db_path(fx)
+        hidden = fx.w.archive_roots[1] + "-hidden"
+        os.rename(fx.w.archive_roots[1], hidden)
         try:
             self.assertEqual((invoke()[0], os.path.exists(db)), (2, False))
         finally:
-            os.rename(hidden, self.w.archive_roots[1])
-        with self.keywords(processes=lambda: ["Lightroom.exe"]):
+            os.rename(hidden, fx.w.archive_roots[1])
+        with fx.keywords(processes=lambda: ["Lightroom.exe"]):
             self.assertEqual((invoke()[0], os.path.exists(db)), (3, False))
 
-    def _assert_no_drive_refuses_apply_before_effects(self, cmd, purge_sha=None):
+    def _assert_no_drive_refuses_apply_before_effects(self, fx, cmd, purge_sha=None):
         """Use an approved list or journal and a simulated share to observe the Rule 33 refusal."""
         share = r"\\fixture\share\photos"
-        journal = Path(self.journal())
+        journal = Path(fx.journal())
 
         def on_share(path):
-            return os.path.join(share, os.path.relpath(path, self.w.photo_root))
+            return os.path.join(share, os.path.relpath(path, fx.w.photo_root))
 
         if cmd == "stage":
-            size, stamp, dests = self.second.bytes, self.second.mtime_ns, self.second.dests
-            source = on_share(self.second.source)
-            self.list_path, self.sha = self.removal_list([ListRow(source, size, stamp, (), 0, dests, "")])
-            command = [cmd, self.list_path, "--apply", "--approved-sha256", self.sha]
-            evidence = self.list_path
+            source = on_share(fx.second.source)
+            fx.list_path, fx.sha = fx.removal_list(
+                [fx.second._replace(source=source, sidecars=(), sidecar_bytes=0)])
+            command = [cmd, fx.list_path, "--apply", "--approved-sha256", fx.sha]
+            evidence = fx.list_path
             self.assertFalse(journal.exists())
         else:
             lines = [json.loads(line) for line in journal.read_text(encoding="utf-8").splitlines()]
@@ -767,21 +791,21 @@ class UndoPurgeCommandTests(MoverCase):
         def stat(path):
             if path == share:
                 return SimpleNamespace(st_mode=stat_module.S_IFDIR)
-            return self.w.stat(path)
+            return fx.w.stat(path)
 
-        config = Path(self.w.base, "work", "config.json")
+        config = Path(fx.w.base, "work", "config.json")
         parsed = json.loads(config.read_text(encoding="utf-8"))
         parsed["photo_root"] = share
         config.write_text(json.dumps(parsed), encoding="utf-8", newline="\n")
-        before = self.tree()
+        before = fx.tree()
         observed_stat = mock.Mock(side_effect=stat)
-        opener = mock.Mock(wraps=self.w.opener)
+        opener = mock.Mock(wraps=fx.w.opener)
         writes = {name: mock.Mock(side_effect=AssertionError(name))
                   for name in ("append", "write", "rename", "remove", "rmdir", "makedirs")}
-        with self.keywords(stat=observed_stat, opener=opener, **writes), \
+        with fx.keywords(stat=observed_stat, opener=opener, **writes), \
                 mock.patch.object(store, "connect", wraps=store.connect) as create, \
                 mock.patch.object(store, "open_existing", wraps=store.open_existing) as existing:
-            code, _out, err = self.w.main(*command)
+            code, _out, err = fx.w.main(*command)
         self.assertEqual(code, 2, err)
         self.assertIn(f"photo_root {share} needs a drive letter", err)
         self.assertNotIn(mock.call(share), observed_stat.call_args_list)
@@ -790,45 +814,46 @@ class UndoPurgeCommandTests(MoverCase):
         self.assertEqual(opener.call_args_list, [mock.call(evidence)])
         for write in writes.values():
             write.assert_not_called()
-        self.assertEqual(self.tree(), before)
+        self.assertEqual(fx.tree(), before)
 
-    def _assert_older_db_before_lock(self, cmd):
-        MoverCase.setUp(self) if cmd == "stage" else self.setUp()
-        path = self._db_path()
-        purge_sha = self.purge_sha() if cmd == "purge" else None
+    def _assert_older_db_before_lock(self, fx, cmd):
+        path = _db_path(fx)
+        purge_sha = fx.purge_sha() if cmd == "purge" else None
         synth.downgrade_image_table(path)
-        with open(self.catalog + ".lock", "wb"):
+        with open(fx.catalog + ".lock", "wb"):
             pass
         with open(path, "rb") as handle:
             before_db = handle.read()
-        code, _out, err = (self.stage(apply=False) if cmd == "stage"
-                           else self.w.main("purge", BATCH, "--apply", "--approved-sha256", purge_sha))
+        code, _out, err = (fx.stage(apply=False) if cmd == "stage"
+                           else fx.w.main("purge", BATCH, "--apply", "--approved-sha256", purge_sha))
         self.assertEqual((code, "made by an older lrclean" in err), (4, True))
         with open(path, "rb") as handle:
             self.assertEqual(handle.read(), before_db)
 
-    def test_rule33_refusals_without_database_precede_open_and_older_db_precedes_lock(self):
-        """GIVEN a missing or older database alongside approval, config (including no-drive), Lightroom, and lock faults,
-        WHEN stage or purge runs,
-        THEN phase-1 refusals precede exit 4 with no database created, and exit 4 precedes lock exit 3 (Rule 33)."""
-        with self.subTest("stage missing db phase 1"):
-            MoverCase.setUp(self)
-            db = self._db_path()
+    def test_rule33_stage_refusals_without_database_precede_open(self):
+        """GIVEN a fresh batch with its work database removed
+        WHEN stage dry-run meets a config fault, Lightroom running, a wrong approval, or a no-drive photo root
+        THEN phase-1 refusals precede the database open and create no database (Rule 33)."""
+        with fresh_batch() as fx:
+            db = _db_path(fx)
             os.remove(db)
-            self._assert_phase1_precedes_open(lambda: self.stage(apply=False))
-            code, _out, err = self.stage(sha="ab" * 32, apply=False)
-            self.assertEqual((code, self.sha in err, os.path.exists(db)), (2, True, False))
+            with self.subTest("phase 1"):
+                self._assert_phase1_precedes_open(fx, lambda: fx.stage(apply=False))
+                code, _out, err = fx.stage(sha="ab" * 32, apply=False)
+                self.assertEqual((code, fx.sha in err, os.path.exists(db)), (2, True, False))
+            with self.subTest("apply no drive letter"):
+                self._assert_no_drive_refuses_apply_before_effects(fx, "stage")
 
-        with self.subTest("stage apply no drive letter"):
-            self._assert_no_drive_refuses_apply_before_effects("stage")
-
-        with self.subTest("purge missing db phase 1 and dry run"):
-            self.setUp()
-            db = self._db_path()
-            purge_sha = self.purge_sha()
-            os.remove(db)
+    def test_rule33_purge_refusals_without_database_precede_open(self):
+        """GIVEN the class's staged tree with purge_sha taken and its work database removed
+        WHEN purge meets a config fault, Lightroom running, a bad approval, a dry run, or a no-drive photo root
+        THEN phase-1 refusals precede the database open and create no database (Rule 33)."""
+        purge_sha = self.purge_sha()
+        db = _db_path(self)
+        os.remove(db)
+        with self.subTest("phase 1 and dry run"):
             self._assert_phase1_precedes_open(
-                lambda: self.w.main("purge", BATCH, "--apply", "--approved-sha256", purge_sha)
+                self, lambda: self.w.main("purge", BATCH, "--apply", "--approved-sha256", purge_sha)
             )
             for bad_sha in ("cd" * 32, None):
                 args = ["--approved-sha256", bad_sha] if bad_sha else []
@@ -836,46 +861,49 @@ class UndoPurgeCommandTests(MoverCase):
                 self.assertEqual((code, purge_sha in err, os.path.exists(db)), (2, True, False))
             code, _out, err = self.w.main("purge", BATCH)
             self.assertEqual((code, "run catalogs first" in err, os.path.exists(db)), (4, True, False))
+        with self.subTest("apply no drive letter"):
+            self._assert_no_drive_refuses_apply_before_effects(self, "purge", purge_sha)
 
-        with self.subTest("purge apply no drive letter"):
-            self._assert_no_drive_refuses_apply_before_effects("purge", purge_sha)
-
-        for cmd in ("stage", "purge"):
-            with self.subTest(older_db_before_lock=cmd):
-                self._assert_older_db_before_lock(cmd)
+    def test_rule33_an_older_database_precedes_the_catalog_lock(self):
+        """GIVEN a fresh stage batch or a staged purge batch with its work database downgraded and a catalog lock
+        WHEN stage or purge runs
+        THEN it exits 4 for the older database before the lock refusal and leaves the database bytes unchanged (Rule 33)."""
+        for cmd, batch in (("stage", fresh_batch), ("purge", staged_batch)):
+            with self.subTest(cmd=cmd), batch() as fx:
+                self._assert_older_db_before_lock(fx, cmd)
 
     def test_rule42_stage_and_purge_dry_run_and_apply_leave_database_and_wal_byte_identical(self):
         """GIVEN a work database with a crash-left -wal sidecar,
         WHEN stage dry-run, stage --apply, purge dry-run, and purge --apply run,
         THEN all four leave the database and -wal byte-identical while --apply updates journals and files (Rules 31, 42)."""
-        MoverCase.setUp(self)
-        db_path = os.path.join(self.w.base, "work", "lrclean.sqlite")
-        wal_path = db_path + "-wal"
-        writer = sqlite3.connect(db_path)
-        writer.setconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, True)
-        writer.execute("PRAGMA journal_mode=WAL")
-        writer.execute('INSERT INTO "record" (catalog_id, path_norm, path_orig, via, ext, capture_time, is_sidecar) '
-                       "VALUES (1, 'x', 'x', 'absolute', 'ARW', '', 0)")
-        writer.commit()
-        writer.close()
-        self.assertTrue(os.path.exists(wal_path) and os.path.getsize(wal_path) > 0)
+        with fresh_batch() as fx:
+            db_path = _db_path(fx)
+            wal_path = db_path + "-wal"
+            writer = sqlite3.connect(db_path)
+            writer.setconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, True)
+            writer.execute("PRAGMA journal_mode=WAL")
+            writer.execute('INSERT INTO "record" (catalog_id, path_norm, path_orig, via, ext, capture_time, is_sidecar) '
+                           "VALUES (1, 'x', 'x', 'absolute', 'ARW', '', 0)")
+            writer.commit()
+            writer.close()
+            self.assertTrue(os.path.exists(wal_path) and os.path.getsize(wal_path) > 0)
 
-        def snap_db():
-            with open(db_path, "rb") as h1, open(wal_path, "rb") as h2:
-                return h1.read(), h2.read()
+            def snap_db():
+                with open(db_path, "rb") as h1, open(wal_path, "rb") as h2:
+                    return h1.read(), h2.read()
 
-        before = snap_db()
-        self.assertEqual(self.stage(apply=False)[0], 0)
-        self.assertEqual(snap_db(), before)
-        self.assertEqual(self.stage(apply=True)[0], 0)
-        self.assertEqual(snap_db(), before)
-        self.assertTrue(os.path.exists(self.journal()))
-        self.assertTrue(os.path.exists(self.staged(self.first[0])))
-        sha = self.purge_sha()
-        self.assertEqual(snap_db(), before)
-        self.assertEqual(self.w.main("purge", BATCH, "--apply", "--approved-sha256", sha)[0], 0)
-        self.assertEqual(snap_db(), before)
-        self.assertFalse(os.path.exists(self.staged(self.first[0])))
+            before = snap_db()
+            self.assertEqual(fx.stage(apply=False)[0], 0)
+            self.assertEqual(snap_db(), before)
+            self.assertEqual(fx.stage(apply=True)[0], 0)
+            self.assertEqual(snap_db(), before)
+            self.assertTrue(os.path.exists(fx.journal()))
+            self.assertTrue(os.path.exists(fx.staged(fx.first.source)))
+            sha = fx.purge_sha()
+            self.assertEqual(snap_db(), before)
+            self.assertEqual(fx.w.main("purge", BATCH, "--apply", "--approved-sha256", sha)[0], 0)
+            self.assertEqual(snap_db(), before)
+            self.assertFalse(os.path.exists(fx.staged(fx.first.source)))
 
     def test_rule44_an_unplaced_row_is_exit_6_and_the_other_row_is_done(self):
         """GIVEN a staged batch with one row's original restored beside its staged file
@@ -883,20 +911,20 @@ class UndoPurgeCommandTests(MoverCase):
         THEN it exits 6 refusing that row as unplaced and restores the other (Rule 44)."""
         self.unplace_second()
         code, out, _err = self.w.main("undo", BATCH, "--apply")
-        self.assertEqual((code, os.path.exists(self.first[0])), (6, True))
-        self.assertIn(f"refused {self.second[0]} unplaced", out)
-        self.assertTrue(os.path.exists(self.staged(self.second[0])))
+        self.assertEqual((code, os.path.exists(self.first.source)), (6, True))
+        self.assertIn(f"refused {self.second.source} unplaced", out)
+        self.assertTrue(os.path.exists(self.staged(self.second.source)))
 
     def test_rule44_an_unplaced_row_is_held_by_purge_and_the_other_row_is_purged(self):
         """GIVEN an unplaced row beside a clean staged row
         WHEN purge --apply runs
         THEN it exits 6 holding the unplaced row and purging the clean row (Rule 44)."""
         self.unplace_second()
-        self.assertNotEqual(self.second[0], self.staged(self.second[0]))
+        self.assertNotEqual(self.second.source, self.staged(self.second.source))
         code, out, _err = self.w.main("purge", BATCH, "--apply", "--approved-sha256", self.purge_sha())
         self.assertEqual(code, 6)
-        self.assertIn(f"held {self.second[0]} unplaced\n    {self.second[0]}\n", out)
-        self.assertFalse(os.path.exists(self.staged(self.first[0])))
+        self.assertIn(f"held {self.second.source} unplaced\n    {self.second.source}\n", out)
+        self.assertFalse(os.path.exists(self.staged(self.first.source)))
         self.assertEqual([(row["state"], row["reason"]) for row in self.csv_rows(f"purge-{BATCH}.csv")],
                          [("purged", ""), ("purged", ""), ("held", "unplaced")])
 
@@ -913,20 +941,6 @@ class UndoPurgeCommandTests(MoverCase):
                 code, _out, err = self.w.main(*argv)
                 self.assertEqual((code, self.tree()), (2, before))
                 self.assertRegex(err, r"invalid journal line \d+")
-
-    def journal_lines(self):
-        with open(self.journal(), encoding="utf-8") as handle:
-            return [json.loads(line) for line in handle]
-
-    def write_journal(self, lines):
-        with open(self.journal(), "w", encoding="utf-8", newline="\n") as handle:
-            handle.writelines(json.dumps(line) + "\n" for line in lines)
-
-    def append_begin_of_second(self, op):
-        """A `begin` of `op` for the second row's reject, with no `end`: a step cut short."""
-        lines = self.journal_lines()
-        begin = next(line for line in lines if line["event"] == "begin" and line["original"] == self.second[0])
-        self.write_journal(lines + [{**{k: v for k, v in begin.items() if k != "family"}, "op": op}])
 
     @contextlib.contextmanager
     def looks(self, path, fail_first=False):
@@ -946,25 +960,25 @@ class UndoPurgeCommandTests(MoverCase):
         """GIVEN a row with an open purge step whose original stat raises PermissionError on first look
         WHEN purge dry-run and --apply run
         THEN it stays unplaced out of the digest and deletion (Rule 41)."""
-        self.append_begin_of_second("purge")
-        with self.looks(self.second[0], fail_first=True):
+        append_begin_of_second(self, "purge")
+        with self.looks(self.second.source, fail_first=True):
             sha = self.purge_sha()
-        with self.looks(self.second[0], fail_first=True):  # the error comes at the first look only
+        with self.looks(self.second.source, fail_first=True):  # the error comes at the first look only
             code, out, _err = self.w.main("purge", BATCH, "--apply", "--approved-sha256", sha)
         self.assertEqual(code, 6)
-        self.assertIn(f"held {self.second[0]} unplaced", out)
-        self.assertTrue(os.path.exists(self.staged(self.second[0])))
-        self.assertFalse(os.path.exists(self.staged(self.first[0])))
+        self.assertIn(f"held {self.second.source} unplaced", out)
+        self.assertTrue(os.path.exists(self.staged(self.second.source)))
+        self.assertFalse(os.path.exists(self.staged(self.first.source)))
         self.assertEqual(self.starts()[-1]["purge_sha256"], sha)
 
     def test_rule41_each_purge_command_places_each_entry_once(self):
         """GIVEN a row with an open purge step
         WHEN purge dry-run or --apply runs
         THEN stat is called once per entry rather than re-placed (Rule 41)."""
-        self.append_begin_of_second("purge")
+        append_begin_of_second(self, "purge")
         sha = self.purge_sha()
         for argv in (["purge", BATCH], ["purge", BATCH, "--apply", "--approved-sha256", sha]):
-            with self.subTest(apply="--apply" in argv), self.looks(self.second[0]) as calls:
+            with self.subTest(apply="--apply" in argv), self.looks(self.second.source) as calls:
                 self.w.main(*argv)
                 self.assertEqual(len(calls), 1)
 
@@ -973,7 +987,7 @@ class UndoPurgeCommandTests(MoverCase):
         WHEN purge --apply runs
         THEN it exits 2 deleting nothing and advising undo, while undo still restores (Rule 39)."""
         sha = self.purge_sha()
-        original = self.journal_lines()
+        original = journal_lines(self)
         rows_at = [i for i, line in enumerate(original) if line["event"] == "begin" and "family" in line]
         at = rows_at[0]
         self.assertGreater(len(rows_at), 1)
@@ -987,7 +1001,7 @@ class UndoPurgeCommandTests(MoverCase):
                     lines[bad].pop("family")
                     if family is not None:
                         lines[bad]["family"] = family
-                    self.write_journal(lines)
+                    write_journal(self, lines)
                     before = self.tree()
                     code, _out, err = self.w.main("purge", BATCH, "--apply", "--approved-sha256", sha)
                     self.assertEqual((code, self.tree()), (2, before))
@@ -995,7 +1009,7 @@ class UndoPurgeCommandTests(MoverCase):
                     self.assertRegex(err, r"(?is)no valid file count.*nothing was deleted.*\bundo\b")
         lines = [dict(line) for line in original]
         lines[at].pop("family")
-        self.write_journal(lines)  # undo never reads `family`: it is the way back from such a journal
+        write_journal(self, lines)  # undo never reads `family`: it is the way back from such a journal
         code, out, _err = self.w.main("undo", BATCH, "--apply")
         self.assertEqual((code, self.rows_in(out, "restored")), (0, 2))
 
@@ -1004,32 +1018,31 @@ class UndoPurgeCommandTests(MoverCase):
         WHEN purge runs
         THEN files at original show nothing to purge, files in staging hold as family_incomplete, and undo clears them (Rule 41)."""
         self.assertEqual(self.w.main("undo", BATCH, "--apply")[0], 0)
-        restored = self.journal_lines()
-        self.append_begin_of_second("stage")  # a stage step with no `end`; its file is at the original
+        restored = journal_lines(self)
+        append_begin_of_second(self, "stage")  # a stage step with no `end`; its file is at the original
         code, out, _err = self.w.main("purge", BATCH)
         self.assertEqual(code, 0)  # never carried out: nothing to purge and nothing to undo
         self.assertRegex(out, r"(?is)nothing to purge.*never carried out.*original path")
         self.assertNotRegex(out, r"(?i)\bundo\b.*places")
 
-        source = self.second[0]
+        source = self.second.source
         staged = self.staged(source)
         self.assertNotEqual(staged, source)
-        advice = "an open stage or restore step remains in staging; run undo to check or restore it, or inspect the journal"
         for op in ("stage", "restore"):
             with self.subTest(op=op):
                 os.replace(source, staged)
                 code, out, err = self.w.main("purge", BATCH)
                 self.assertEqual(code, 6)
                 self.assertIn(f"held {source} family_incomplete\n    {staged}\n", out)
-                self.assertEqual(out.splitlines().count(advice), 1)
-                self.assertLess(out.index(f"held {source}"), out.index(advice))
+                self.assertEqual(out.splitlines().count(OPEN_STEP_ADVICE), 1)
+                self.assertLess(out.index(f"held {source}"), out.index(OPEN_STEP_ADVICE))
                 self.assertIn("1 row(s) held", err)
                 self.assertIn("files that --apply would delete:\ntotal 0 bytes would be freed", out)
                 self.assertIn(hashlib.sha256(b"").hexdigest(), out)
             if op == "stage":
-                self.write_journal(restored)
+                write_journal(self, restored)
                 os.replace(staged, source)
-                self.append_begin_of_second("restore")
+                append_begin_of_second(self, "restore")
 
         results_name = f"purge-{BATCH}.csv"
         code, out, err = self.w.main("purge", BATCH, "--apply", "--approved-sha256", self.purge_sha())
@@ -1051,58 +1064,64 @@ class UndoPurgeCommandTests(MoverCase):
         self.assertEqual(code, 0)
         self.assertIn(f"no file of batch {BATCH} is staged any more", out)
 
-        with self.subTest("family_incomplete with only sibling in staging keeps original"):
-            main, sidecar = self.first[0], self.first[3][0]
-            self.assertNotEqual(main, self.staged(main))
-            lines = self.journal_lines()
-            begin = next(line for line in lines if line["event"] == "begin" and line["original"] == sidecar)
-            self.write_journal(lines + [{**{k: v for k, v in begin.items() if k != "family"}, "op": "stage"}])
-            os.replace(sidecar, self.staged(sidecar))
-            for argv in (["purge", BATCH], ["purge", BATCH, "--apply", "--approved-sha256", self.purge_sha()]):
-                code, out, _err = self.w.main(*argv)
-                self.assertEqual(code, 6)
-                self.assertIn(f"held {main} family_incomplete\n    {main}\n", out)
+    def test_rule41_a_sidecar_alone_in_staging_holds_its_family_and_keeps_the_original(self):
+        """GIVEN the class's staged tree with every row undone back to its original and one row's sidecar alone in staging
+        WHEN purge dry-run and --apply run
+        THEN the sidecar's family is held as family_incomplete and its original is kept (Rule 41)."""
+        self.assertEqual(self.w.main("undo", BATCH, "--apply")[0], 0)
+        main, sidecar = self.first.source, self.first.sidecars[0]
+        self.assertNotEqual(main, self.staged(main))
+        lines = journal_lines(self)
+        begin = next(line for line in lines if line["event"] == "begin" and line["original"] == sidecar)
+        write_journal(self, lines + [{**{k: v for k, v in begin.items() if k != "family"}, "op": "stage"}])
+        os.replace(sidecar, self.staged(sidecar))
+        for argv in (["purge", BATCH], ["purge", BATCH, "--apply", "--approved-sha256", self.purge_sha()]):
+            code, out, _err = self.w.main(*argv)
+            self.assertEqual(code, 6)
+            self.assertIn(f"held {main} family_incomplete\n    {main}\n", out)
 
-        with self.subTest("open step with changed staged file_index refuses undo and purge preserves bytes (A3-3)"):
-            for op in ("stage", "restore"):
-                with self.subTest(op=op):
-                    self.setUp()
-                    self.assertEqual(self.w.main("undo", BATCH, "--apply")[0], 0)
-                    src = self.second[0]
-                    dst = self.staged(src)
-                    real_ino = os.stat(src).st_ino
-                    new_ino = real_ino + 1
-                    self.assertNotEqual(new_ino, real_ino)
-                    self.append_begin_of_second(op)
-                    os.replace(src, dst)
-                    self.w.ids[dst] = (None, new_ino)
-                    for argv in (["undo", BATCH], ["undo", BATCH, "--apply"]):
-                        code, out, _err = self.w.main(*argv)
-                        self.assertEqual(code, 6)
-                        self.assertIn("staged_changed", out)
-                        self.assertTrue(os.path.exists(dst) and not os.path.exists(src))
-                    for argv in (["purge", BATCH], ["purge", BATCH, "--apply", "--approved-sha256", self.purge_sha()]):
-                        code, out, _err = self.w.main(*argv)
-                        self.assertEqual(code, 6)
-                        self.assertIn("family_incomplete", out)
-                        self.assertIn(advice, out)
-                        self.assertNotIn("undo places", out)
-                        self.assertTrue(os.path.exists(dst))
-                        self.assertTrue(all(os.path.exists(d) for d in self.second[5]))
+    def test_rule41_an_open_step_with_a_changed_staged_file_refuses_undo_and_purge_keeps_its_bytes(self):
+        """GIVEN a staged batch with an open stage or restore step and a changed inode on the second row's staged file
+        WHEN undo dry-run or --apply and purge dry-run or --apply run
+        THEN undo refuses staged_changed, purge holds family_incomplete, and the staged file and its archive copies remain (Rule 41)."""
+        for op in ("stage", "restore"):
+            with self.subTest(op=op), staged_batch() as fx:
+                self.assertEqual(fx.w.main("undo", BATCH, "--apply")[0], 0)
+                src = fx.second.source
+                dst = fx.staged(src)
+                real_ino = os.stat(src).st_ino
+                new_ino = real_ino + 1
+                self.assertNotEqual(new_ino, real_ino)
+                append_begin_of_second(fx, op)
+                os.replace(src, dst)
+                fx.w.ids[dst] = (None, new_ino)
+                for argv in (["undo", BATCH], ["undo", BATCH, "--apply"]):
+                    code, out, _err = fx.w.main(*argv)
+                    self.assertEqual(code, 6)
+                    self.assertIn("staged_changed", out)
+                    self.assertTrue(os.path.exists(dst) and not os.path.exists(src))
+                for argv in (["purge", BATCH], ["purge", BATCH, "--apply", "--approved-sha256", fx.purge_sha()]):
+                    code, out, _err = fx.w.main(*argv)
+                    self.assertEqual(code, 6)
+                    self.assertIn("family_incomplete", out)
+                    self.assertIn(OPEN_STEP_ADVICE, out)
+                    self.assertNotIn("undo places", out)
+                    self.assertTrue(os.path.exists(dst))
+                    self.assertTrue(all(os.path.exists(d) for d in fx.second.dests))
 
     def test_rule40_undo_of_a_stage_step_that_never_ran_skips_the_row_and_says_why(self):
         """GIVEN an open stage begin line whose file never left original
         WHEN undo dry-run or --apply runs
         THEN it exits 0, skips the row explaining it never moved, and keeps the original (Rule 40)."""
         self.assertEqual(self.w.main("undo", BATCH, "--apply")[0], 0)
-        self.append_begin_of_second("stage")  # the stalled stage: begun, its rename never ran
+        append_begin_of_second(self, "stage")  # the stalled stage: begun, its rename never ran
         for argv in (["undo", BATCH], ["undo", BATCH, "--apply"]):
             with self.subTest(command=argv):
                 code, out, _err = self.w.main(*argv)
                 self.assertEqual(code, 0)
-                self.assertRegex(out, rf"(?m)^\d+ skipped {re.escape(self.second[0])} \S+")
+                self.assertRegex(out, rf"(?m)^\d+ skipped {re.escape(self.second.source)} \S+")
                 self.assertRegex(out, r"(?im)^\S+: .*never moved.*nothing to restore")
-                self.assertTrue(os.path.exists(self.second[0]))
+                self.assertTrue(os.path.exists(self.second.source))
 
     def test_rule44_a_failed_rename_back_stops_undo_with_exit_6_naming_the_journal(self):
         """GIVEN rename raising OSError during undo --apply
@@ -1128,7 +1147,7 @@ class UndoPurgeCommandTests(MoverCase):
             code, _out, err = self.w.main("purge", BATCH, "--apply", "--approved-sha256", sha)
         self.assertEqual(code, 6)
         self.assertIn(self.journal(), err)
-        self.assertTrue(os.path.exists(self.staged(self.first[0])))
+        self.assertTrue(os.path.exists(self.staged(self.first.source)))
 
     def starts(self):
         with open(self.journal(), encoding="utf-8") as handle:
@@ -1160,7 +1179,7 @@ class UndoPurgeCommandTests(MoverCase):
         with open(self.journal(), encoding="utf-8") as handle:
             lines = [json.loads(line) for line in handle]
         for line in lines:
-            if line.get("original") == self.second[0]:
+            if line.get("original") == self.second.source:
                 line["original"] = outside
         with open(self.journal(), "w", encoding="utf-8", newline="\n") as handle:
             handle.writelines(json.dumps(line) + "\n" for line in lines)
@@ -1215,14 +1234,14 @@ class UndoPurgeCommandTests(MoverCase):
         with self.keywords(is_link=mover_seams.REAL.is_link):
             code, out, err = self.w.main("undo", BATCH, "--apply")
         self.assertEqual((code, err, self.rows_in(out, "restored")), (0, "", 2))
-        self.assertTrue(os.path.exists(self.first[0]) and os.path.exists(self.second[0]))
+        self.assertTrue(os.path.exists(self.first.source) and os.path.exists(self.second.source))
 
     def test_rule44_a_stall_of_purge_is_exit_5_and_deletes_nothing(self):
         """GIVEN a stat call stalling past --stall-seconds during purge --apply
         WHEN purge stalls
         THEN it exits 5 naming batch and journal on stderr and deletes nothing (Rules 43, 44)."""
         sha = self.purge_sha()
-        target = self.staged(self.first[0])
+        target = self.staged(self.first.source)
         patch, finish = self.stall_on(target)
         with patch:
             code, out, err = self.w.main("purge", BATCH, "--apply", "--approved-sha256", sha,
@@ -1239,7 +1258,7 @@ class UndoPurgeCommandTests(MoverCase):
         WHEN purge aborts
         THEN batch and journal appear on stderr before abort and not on stdout (Rule 43)."""
         argv = ["purge", BATCH, "--apply", "--approved-sha256", self.purge_sha(), "--stall-seconds", "10"]
-        code, err, out, journal_exists = self.ended_by_a_stall(argv, self.staged(self.first[0]))
+        code, err, out, journal_exists = self.ended_by_a_stall(argv, self.staged(self.first.source))
         batch, journal = f"batch {BATCH}", f"journal {self.journal()}"
         self.assertEqual(code, 5)
         self.assertTrue(journal_exists)
