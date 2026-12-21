@@ -257,6 +257,19 @@ class Verify(Fixture):
         self.assertEqual((year["copied_sampled"], year["copied_verified"], year["no_copy"]),
                          (0, 0, 1))
 
+    def test_copy_without_a_stored_sample_is_sampled_and_verified(self):
+        """GIVEN library and backup raws stored by inventory with no hash_all run
+        WHEN backups.verify runs on the library folder
+        THEN the size-matching copy is sampled and verified and the other-size raw is not opened (Rule 9 / #113)."""
+        self.put("lib", "a/IMG_0001.ARW", blob(1))
+        self.put("bk", "x/IMG_0001.ARW", blob(1))
+        self.put("bk", "x/IMG_0002.ARW", blob(2, size=BIG + 5))
+        self.assertNotEqual(len(blob(1)), len(blob(2, size=BIG + 5)))
+        counts = self.verify("a")
+        self.assertEqual((counts["verified"], counts["no_copy"]), (1, 0))
+        self.assertIn("IMG_0001.ARW", self.opened)
+        self.assertNotIn("IMG_0002.ARW", self.opened)
+
     def test_raw_without_sample_matched_copy_counts_no_copy(self):
         """GIVEN a library raw with no sample-matched backup copy
         WHEN backups.verify runs

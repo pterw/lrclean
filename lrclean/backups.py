@@ -168,7 +168,9 @@ def external_copy_rows(conn, *, photo_root: str, group_depth: int, library_roots
 
 def verify(conn, folder: str, *, library_roots: list[str], backup_roots: list[str],
            opener=hashing.open_binary, stat=os.stat, now=store.utc_now) -> dict:
-    """Full-hash library raws under `folder` and their backup candidates, returning status counts."""
+    """Full-hash library raws under `folder` and their backup candidates, returning status counts.
+    Samples size-matching backup raws that have no valid sample, so a copy found after `inventory`
+    alone is not counted as `no_copy`."""
     counts = dict.fromkeys(("verified", "mismatch", "no_copy", "skipped_placeholder",
                             "changed", "unreadable"), 0)
     status_of: dict[int, str] = {}
@@ -189,6 +191,11 @@ def verify(conn, folder: str, *, library_roots: list[str], backup_roots: list[st
     lib = [r for r in lib if full_hash(r)]
     root_of = _complete_roots(conn, backup_roots)
     back = _raws(conn, backup_roots)
+    sizes = {r["size"] for r in lib}
+    stored = classify._valid_hashes(conn, back)
+    for c in back:
+        if c["size"] in sizes and not (c["id"] in stored and stored[c["id"]].sample):
+            hashing.hash_one(conn, c, want_full=False, opener=opener, stat=stat, now=now)
     index = _index(back, classify._valid_hashes(conn, lib + back), root_of)
     hashes = classify._valid_hashes(conn, lib)
     copies = {}

@@ -8,6 +8,8 @@
   device numbers; run `inventory` and `hash` again (#31).
 - Fixed: the report lists a missing photo also when another folder of the same name holds a photo with the same
   file name and capture time (#26).
+- Fixed: `verify` after a new `inventory` no longer counts a real backup copy as `no_copy`: it samples the copies
+  `hash` has not read yet (#113).
 
 ## 0.1.6 - 2026-12-10
 

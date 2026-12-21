@@ -172,6 +172,8 @@ Each rule gets one test that names it.
    placeholder no longer counts as copied. Nothing in phase A treats a stored hash as proof for a later move. On a library root every photo file is sampled, and
    files that collide with another library file on size and sample are hashed in full. On a backup root a file is
    sampled only when its size equals that of some library photo file, and is hashed in full only by `verify`.
+   `verify` first samples each raw on a complete backup root that has no valid sample and whose size equals that of
+   a raw under its folder, so it needs no `hash` after a new `inventory`.
 10. **Same file, two names.** Two paths with the same volume and file index are one file. They are reported as
     such and never as duplicates. `file_index`, `nlink` and `device` come from `os.stat`, because
     `os.DirEntry.stat` returns zero for them on Windows. A files scan stored before 0.1.7 has no device numbers:

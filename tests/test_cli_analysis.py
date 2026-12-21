@@ -475,8 +475,9 @@ class VerifyFolderTests(CliCase):
     def test_a_files_scan_without_device_numbers_is_refused_until_inventory_and_hash_run_again(self):
         """GIVEN a files scan stored without device numbers, devices stored as 0, or an unscanned library root,
         WHEN verify runs,
-        THEN a scan without device numbers exits 4 naming the first such root before reading hashes and is cured
-        by inventory and hash, devices of 0 pass, and a missing files scan refuses first (Rule 10)."""
+        THEN a scan without device numbers exits 4 naming the first such root before reading hashes and is
+        cured by inventory alone, hash changes no verify count, devices of 0 pass, and a missing files scan
+        refuses first (Rule 10)."""
         cases = (("only the library root", ("lib",), "lib", "backup"),
                  ("only the backup root", ("backup",), "backup", "lib"),
                  ("both roots", ("lib", "backup"), "lib", "backup"))
@@ -496,9 +497,12 @@ class VerifyFolderTests(CliCase):
                 self.assertNotIn(getattr(fx, other), err)
                 self.assertEqual(fx.rows('SELECT * FROM "hash" ORDER BY file_id'), before_hashes)
                 self.assertEqual(fx.run_cli("inventory"), (0, ""))
-                self.assertEqual(fx.run_cli("hash"), (0, ""))
                 self.assertEqual(fx.run_cli("verify", os.path.join(fx.lib, "shoot-a")), (0, ""))
                 self.assertIn("verified=1", fx.stdout)
+                inventory_only = fx.stdout
+                self.assertEqual(fx.run_cli("hash"), (0, ""))
+                self.assertEqual(fx.run_cli("verify", os.path.join(fx.lib, "shoot-a")), (0, ""))
+                self.assertEqual(fx.stdout, inventory_only)
 
         with self.subTest("all devices 0"), fresh_cli() as fx:
             self.assertNotEqual(paths.norm(fx.lib), paths.norm(fx.backup))
