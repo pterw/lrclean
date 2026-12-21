@@ -26,6 +26,9 @@ class MoverCase(unittest.TestCase):
     """A World with a catalog scan, a summary naming it, and a list of two archived rows (the second has no sidecar)."""
 
     def setUp(self):
+        self._build_tree()
+
+    def _build_tree(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.w = World(tmp.name)
@@ -313,7 +316,7 @@ class StageCommandTests(MoverCase):
         THEN it exits 2 printing the computed SHA-256 before reading processes or other files (Rule 32)."""
         calls, opened = [], []
         real_opener, real_stat = self.w.opener, self.w.stat
-        spies = {"processes": lambda: calls.append("processes") or [],
+        spies = {"processes": lambda: calls.append("processes") or [], "volume_of": lambda path: "one",
                  "stat": lambda path: calls.append(path) or real_stat(path)}
         with mock.patch.object(self.w, "opener", lambda path: opened.append(path) or real_opener(path)), \
                 self.keywords(**spies):
@@ -322,7 +325,9 @@ class StageCommandTests(MoverCase):
                     code, _out, err = self.stage(sha=wrong, apply=False)
                     self.assertEqual(code, 2)
                     self.assertIn(self.sha, err)
-        self.assertEqual((calls, set(opened)), ([], {self.list_path}))
+            self.assertEqual((calls, set(opened)), ([], {self.list_path}))
+            code, _out, err = self.stage(apply=False)  # the right approval meets the archive roots' refusal
+            self.assertEqual((code, "archive_roots" in err, self.sha in err), (2, True, False))
 
     def test_rule32_a_list_that_is_missing_is_exit_2_and_changes_nothing(self):
         """GIVEN a missing removal list file
@@ -645,6 +650,38 @@ class StageCommandTests(MoverCase):
             self.assertEqual(Path(row3[0]).read_bytes(), row3_bytes)
             self.assertFalse(os.path.exists(self.staged(row3[0])))
             self.assertTrue(os.path.exists(self.journal()))
+
+        for blind in (False, True):
+            with self.subTest(mode="two_files_staged", one_unreadable=blind):
+                self._build_tree()
+                row = self.add_row(3, ("xmp", "dop"))
+                self.list_path, self.sha = self.removal_list([row])
+                in_staging = [self.staged(path) for path in (row[0], row[3][0])]
+                self.assertEqual(len({os.path.normcase(path) for path in in_staging}), 2)
+                halted = [False]
+                real_rename, real_stat = self.w.rename, self.w.stat
+
+                def rename_back_fails(src, dst):
+                    if os.path.normcase(src) == os.path.normcase(row[3][1]):
+                        raise PermissionError("injected forward failure")
+                    if src in in_staging:
+                        halted[0] = True
+                        raise PermissionError("injected rollback failure")
+                    return real_rename(src, dst)
+
+                def stat_one_blind(path):
+                    if blind and halted[0] and os.path.normcase(path) == os.path.normcase(in_staging[1]):
+                        raise PermissionError("cannot verify staged placement")
+                    return real_stat(path)
+
+                with self.keywords(rename=rename_back_fails, stat=stat_one_blind):
+                    code, out, err = self.stage()
+                self.assertTrue(halted[0] and all(os.path.exists(path) for path in in_staging))
+                self.assertEqual(code, 6)
+                for text in (out, err):
+                    self.assertEqual("uncertain" in text, blind)
+                    for path in in_staging:
+                        self.assertEqual(path in text, not blind)
 
         with self.subTest(mode="csv_write_fail"):
             self.setUp()
