@@ -12,6 +12,7 @@ import subprocess
 import tempfile
 import types
 import unittest
+from contextlib import contextmanager
 from unittest import mock
 
 import synth
@@ -22,11 +23,14 @@ NOW = "2026-01-01T00:00:00Z"
 KEYS = ("library_roots", "backup_roots", "catalog_roots", "photo_root", "group_depth",
         "exclude", "live_catalog", "old_states", "excluded_catalogs")
 
-class CliCase(unittest.TestCase):
-    def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.top = tmp.name
+class CliFixture:
+    """A synthetic library, backup and catalog tree with a tool folder inside the library (rule 14).
+
+    Not a TestCase: `fresh_cli()` builds one per scenario, `CliCase` builds one per test. `build` writes
+    only under `top`; whoever owns `top` removes it."""
+
+    def build(self, top):
+        self.top = top
         self.lib = os.path.join(self.top, "lib")
         self.backup = os.path.join(self.top, "backup")
         self.cats = os.path.join(self.top, "cats")
@@ -70,6 +74,18 @@ class CliCase(unittest.TestCase):
 
     def out_dir(self):
         return os.path.join(self.base, "out")
+
+@contextmanager
+def fresh_cli(kind=CliFixture):
+    """Yield a built `kind` in a new temporary folder and remove the folder when the block ends."""
+    with tempfile.TemporaryDirectory() as top:
+        fx = kind()
+        fx.build(top)
+        yield fx
+
+class CliCase(CliFixture, unittest.TestCase):
+    def setUp(self):
+        self.build(self.enterContext(tempfile.TemporaryDirectory()))
 
 class ConfigTests(CliCase):
     def files_under_top(self):
@@ -235,40 +251,39 @@ class OrderTests(CliCase):
         THEN all exit 2 before opening or creating the database, and catalogs succeeds once unlinked (Rules 6, 38)."""
         for argv in (("stage", "absent.csv", "--approved-sha256", "0" * 64),
                      ("purge", BATCH), ("undo", BATCH), ("catalogs",)):
-            with self.subTest(argv[0]):
-                self.setUp()  # a fresh synthetic tree for each command
+            with self.subTest(argv[0]), fresh_cli() as fx:
                 if argv[0] == "stage":
-                    argv = (argv[0], os.path.join(self.top, argv[1]), *argv[2:])
-                work = os.path.join(self.base, "work")
-                shutil.move(os.path.join(work, "config.json"), os.path.join(self.cats, "config.json"))
+                    argv = (argv[0], os.path.join(fx.top, argv[1]), *argv[2:])
+                work = os.path.join(fx.base, "work")
+                shutil.move(os.path.join(work, "config.json"), os.path.join(fx.cats, "config.json"))
                 shutil.rmtree(work)
-                made = subprocess.run(["cmd", "/c", "mklink", "/J", work, self.cats], capture_output=True, text=True)
+                made = subprocess.run(["cmd", "/c", "mklink", "/J", work, fx.cats], capture_output=True, text=True)
                 self.assertEqual(made.returncode, 0, made.stdout + made.stderr)
                 try:
-                    names = sorted(os.listdir(self.cats))
+                    names = sorted(os.listdir(fx.cats))
                     self.assertNotIn("lrclean.sqlite", names)
-                    code, err = self.run_cli(*argv)
+                    code, err = fx.run_cli(*argv)
                     self.assertEqual(code, 2)
                     self.assertIn(work, err)
                     self.assertIn("is a link", err)
-                    self.assertEqual(sorted(os.listdir(self.cats)), names)
+                    self.assertEqual(sorted(os.listdir(fx.cats)), names)
                 finally:
                     if os.path.exists(work):
                         os.rmdir(work)
                 if argv[0] == "catalogs":
                     os.makedirs(work)
-                    shutil.move(os.path.join(self.cats, "config.json"), os.path.join(work, "config.json"))
-                    self.assertEqual(self.run_cli("catalogs"), (0, ""))
+                    shutil.move(os.path.join(fx.cats, "config.json"), os.path.join(work, "config.json"))
+                    self.assertEqual(fx.run_cli("catalogs"), (0, ""))
                     self.assertTrue(os.path.exists(os.path.join(work, "lrclean.sqlite")))
 
     def test_a_link_at_work_or_its_snapshot_folders_stops_catalogs_and_the_original_is_untouched_rule_6(self):
         """GIVEN a junction at work, work/catalogs, or a snapshot folder,
         WHEN catalogs runs,
         THEN it exits 2 and leaves original catalogs and sidecar files untouched (Rule 6)."""
-        def original_files():
+        def original_files(fx):
             out = {}
             for suffix in ("", "-wal", "-shm"):
-                path = self.catalog + suffix
+                path = fx.catalog + suffix
                 with open(path, "rb") as handle:
                     out[suffix] = (os.stat(path).st_size, os.stat(path).st_mtime_ns,
                                    hashlib.sha256(handle.read()).hexdigest())
@@ -279,27 +294,26 @@ class OrderTests(CliCase):
         # (name, the linked folder under work, whether the catalog folder's own listing is checked)
         for name, linked, listing_checked in (("snapshot folder", ("catalogs", "shoot-a-x"), True),
                                               ("work/catalogs", ("catalogs",), True), ("work", (), False)):
-            with self.subTest(name):
-                self.setUp()  # a fresh synthetic tree for each layout
+            with self.subTest(name), fresh_cli() as fx:
                 for suffix, data in (("-wal", wal), ("-shm", shm)):
-                    with open(self.catalog + suffix, "wb") as handle:
+                    with open(fx.catalog + suffix, "wb") as handle:
                         handle.write(data)
-                work = os.path.join(self.base, "work")
+                work = os.path.join(fx.base, "work")
                 if not linked:  # the command reads config.json in the catalog's folder
-                    shutil.move(os.path.join(work, "config.json"), os.path.join(self.cats, "config.json"))
+                    shutil.move(os.path.join(work, "config.json"), os.path.join(fx.cats, "config.json"))
                     shutil.rmtree(work)
                 else:
                     os.makedirs(os.path.join(work, *linked[:-1]), exist_ok=True)
                 link = os.path.join(work, *linked)
-                synth.make_junction(self, link, self.cats)
-                before, names = original_files(), sorted(os.listdir(self.cats))
+                synth.make_junction(self, link, fx.cats)
+                before, names = original_files(fx), sorted(os.listdir(fx.cats))
                 held = sorted(os.listdir(os.path.join(work, "catalogs"))) if listing_checked else None
-                code, err = self.run_cli("catalogs")
+                code, err = fx.run_cli("catalogs")
                 self.assertEqual(code, 2)
                 self.assertIn(link, err)
-                self.assertEqual(original_files(), before)
+                self.assertEqual(original_files(fx), before)
                 if listing_checked:
-                    self.assertEqual(sorted(os.listdir(self.cats)), names)
+                    self.assertEqual(sorted(os.listdir(fx.cats)), names)
                     self.assertEqual(sorted(os.listdir(os.path.join(work, "catalogs"))), held)
 
     def test_lightroom_running_refuses_catalogs_and_copies_nothing(self):
@@ -327,18 +341,18 @@ class OrderTests(CliCase):
         """GIVEN commands invoked before catalogs or inventory has run,
         WHEN inventory, hash, verify, or report runs,
         THEN each exits 4 naming the required prior step and fresh folders create no database (Rule 1)."""
-        for argv in (("inventory",), ("hash",), ("verify", self.lib), ("report",)):
-            with self.subTest(fresh=argv[0]):
-                self.setUp()
-                code, err = self.run_cli(*argv)
+        for argv in (("inventory",), ("hash",), ("verify",), ("report",)):
+            with self.subTest(fresh=argv[0]), fresh_cli() as fx:
+                if argv[0] == "verify":
+                    argv = ("verify", fx.lib)
+                code, err = fx.run_cli(*argv)
                 self.assertEqual(code, 4)
                 self.assertIn("run catalogs first", err)
-                self.assertFalse(os.path.exists(os.path.join(self.base, "work", "lrclean.sqlite")))
+                self.assertFalse(os.path.exists(os.path.join(fx.base, "work", "lrclean.sqlite")))
         for argv in (("hash",), ("report",)):
-            with self.subTest(after_catalogs=argv[0]):
-                self.setUp()
-                self.assertEqual(self.run_cli("catalogs")[0], 0)
-                code, err = self.run_cli(*argv)
+            with self.subTest(after_catalogs=argv[0]), fresh_cli() as fx:
+                self.assertEqual(fx.run_cli("catalogs")[0], 0)
+                code, err = fx.run_cli(*argv)
                 self.assertEqual(code, 4)
                 self.assertIn("run inventory first", err)
 
@@ -710,7 +724,7 @@ class WiringTests(CliCase):
                 self.assertFalse(os.path.exists(self.out_dir()))
 
 
-class OpenModeTests(CliCase):
+class OpenModeFixture(CliFixture):
     def prepare(self):
         self.arch1 = os.path.join(self.top, "arch1")
         self.arch2 = os.path.join(self.top, "arch2")
@@ -775,6 +789,7 @@ class OpenModeTests(CliCase):
             code, err = self.run_cli(*argv, **kwargs)
         return code, err, calls
 
+class OpenModeTests(OpenModeFixture, CliCase):
     def test_command_open_mode_map_routes_every_command_correctly(self):
         """GIVEN all commands and the five whose database opens at dispatch,
         WHEN each runs against an older database and a current database,
@@ -801,33 +816,31 @@ class OpenModeTests(CliCase):
             return path
 
         for cmd, mode in expected_modes.items():
-            with self.subTest(phase="older", cmd=cmd, mode=mode):
-                self.setUp()
-                self.prepare()
-                argvs = self.command_argv()
-                self.make_older_db()
-                before = self.db_bytes()
-                code, err, calls = self._record_db_opens(*argvs[cmd], volume_of=volumes)
+            with self.subTest(phase="older", cmd=cmd, mode=mode), fresh_cli(OpenModeFixture) as fx:
+                fx.prepare()
+                argvs = fx.command_argv()
+                fx.make_older_db()
+                before = fx.db_bytes()
+                code, err, calls = fx._record_db_opens(*argvs[cmd], volume_of=volumes)
                 if mode == "create":
                     self.assertEqual((code, err), (0, ""))
                     self.assertEqual(calls, [("connect", None)])
-                    self.assertIn("settings", [r[1] for r in self.rows('PRAGMA table_info("image")')])
+                    self.assertIn("settings", [r[1] for r in fx.rows('PRAGMA table_info("image")')])
                 elif mode in ("write", "read"):
                     self.assertEqual(code, 4, err)
                     self.assertIn("made by an older lrclean", err)
-                    self.assertEqual(self.db_bytes(), before)
+                    self.assertEqual(fx.db_bytes(), before)
                     self.assertEqual(calls, [("open_existing", mode == "read")])
                 else:
                     self.assertEqual(calls, [])
-                    self.assertEqual(self.db_bytes(), before)
+                    self.assertEqual(fx.db_bytes(), before)
 
-            with self.subTest(phase="current", cmd=cmd, mode=mode):
-                self.setUp()
-                self.prepare()
-                argvs = self.command_argv()
-                self.assertEqual(self.run_cli("catalogs")[0], 0)
-                self.assertEqual(self.run_cli("inventory")[0], 0)
-                _code, _err, calls = self._record_db_opens(*argvs[cmd], volume_of=volumes)
+            with self.subTest(phase="current", cmd=cmd, mode=mode), fresh_cli(OpenModeFixture) as fx:
+                fx.prepare()
+                argvs = fx.command_argv()
+                self.assertEqual(fx.run_cli("catalogs")[0], 0)
+                self.assertEqual(fx.run_cli("inventory")[0], 0)
+                _code, _err, calls = fx._record_db_opens(*argvs[cmd], volume_of=volumes)
                 expected = {
                     "create": [("connect", None)],
                     "write": [("open_existing", False)],
@@ -838,10 +851,10 @@ class OpenModeTests(CliCase):
 
 
 class RootLinkTests(CliCase):
-    def _linked_config(self, key, value, *extra_arch):
-        arch2 = os.path.join(self.top, "arch2")
+    def _linked_config(self, fx, key, value, *extra_arch):
+        arch2 = os.path.join(fx.top, "arch2")
         os.makedirs(arch2, exist_ok=True)
-        cfg = {**self.config}
+        cfg = {**fx.config}
         if extra_arch:
             for path in extra_arch:
                 os.makedirs(path, exist_ok=True)
@@ -854,49 +867,46 @@ class RootLinkTests(CliCase):
             cfg[key] = [value]
         return cfg
 
-    def _assert_plain_junction(self, key, argv, get_target):
-        self.setUp()
-        arch_real = os.path.join(self.top, "arch-real")
+    def _assert_plain_junction(self, fx, key, argv, get_target):
+        arch_real = os.path.join(fx.top, "arch-real")
         os.makedirs(arch_real, exist_ok=True)
-        target = get_target() if get_target else arch_real
-        link = os.path.join(self.top, f"link-{key}")
+        target = get_target(fx) if get_target else arch_real
+        link = os.path.join(fx.top, f"link-{key}")
         synth.make_junction(self, link, target)
-        self.write_config(self._linked_config(key, link, arch_real))
-        code, err = self.run_cli(*argv, volume_of=lambda path: path)
+        fx.write_config(self._linked_config(fx, key, link, arch_real))
+        code, err = fx.run_cli(*argv, volume_of=lambda path: path)
         self.assertEqual(code, 2, err)
         for expected in (key, link, target):
             self.assertIn(expected, err)
-        self.assertFalse(os.path.exists(os.path.join(self.base, "work", "lrclean.sqlite")))
-        self.assertFalse(os.path.exists(self.out_dir()))
+        self.assertFalse(os.path.exists(os.path.join(fx.base, "work", "lrclean.sqlite")))
+        self.assertFalse(os.path.exists(fx.out_dir()))
 
     def test_a_plain_junction_is_refused_for_every_configured_root_key(self):
         """GIVEN a directory junction configured for any of the five root keys,
         WHEN a command that reads that key runs,
         THEN it exits 2 naming the key, link, and target without opening the database or writing out/."""
         cases = (
-            ("library_roots", ("catalogs",), lambda: self.lib),
-            ("backup_roots", ("inventory",), lambda: self.backup),
-            ("catalog_roots", ("catalogs",), lambda: self.cats),
-            ("photo_root", ("report",), lambda: self.lib),
+            ("library_roots", ("catalogs",), lambda fx: fx.lib),
+            ("backup_roots", ("inventory",), lambda fx: fx.backup),
+            ("catalog_roots", ("catalogs",), lambda fx: fx.cats),
+            ("photo_root", ("report",), lambda fx: fx.lib),
             ("archive_roots", ("backup-plan",), None),
         )
         for key, argv, get_target in cases:
-            with self.subTest(key=key):
-                self._assert_plain_junction(key, argv, get_target)
+            with self.subTest(key=key), fresh_cli() as fx:
+                self._assert_plain_junction(fx, key, argv, get_target)
         # Positive control: plain folders succeed
-        self.setUp()
         self.assertEqual(self.run_cli("catalogs"), (0, ""))
 
-    def _assert_linked_spelling(self, key, argv, kind):
-        self.setUp()
-        target = os.path.join(self.top, f"target-{key}-{kind}")
-        link = os.path.join(self.top, f"link-{key}-{kind}")
+    def _assert_linked_spelling(self, fx, key, argv, kind):
+        target = os.path.join(fx.top, f"target-{key}-{kind}")
+        link = os.path.join(fx.top, f"link-{key}-{kind}")
         os.makedirs(target)
         synth.make_junction(self, link, target)
         if kind == "dangling":
             os.rmdir(target)
         configured = link + os.sep if kind == "trailing_sep" else link
-        self.write_config(self._linked_config(key, configured, os.path.join(self.top, "arch3")))
+        fx.write_config(self._linked_config(fx, key, configured, os.path.join(fx.top, "arch3")))
 
         patch_ctx = contextlib.nullcontext()
         if kind == "volume_target":
@@ -905,7 +915,7 @@ class RootLinkTests(CliCase):
         elif kind == "unreadable":
             patch_ctx = mock.patch("lrclean.mover_gate.os.readlink", side_effect=OSError("denied"))
         with patch_ctx:
-            code, err = self.run_cli(*argv, volume_of=lambda path: path)
+            code, err = fx.run_cli(*argv, volume_of=lambda path: path)
         self.assertEqual(code, 2, err)
         self.assertIn(key, err)
         self.assertIn(configured, err)
@@ -919,7 +929,7 @@ class RootLinkTests(CliCase):
             self.assertIn(text, err)
         if kind == "dangling":
             self.assertNotIn("not connected", err)
-        self.assertFalse(os.path.exists(os.path.join(self.base, "work", "lrclean.sqlite")))
+        self.assertFalse(os.path.exists(os.path.join(fx.base, "work", "lrclean.sqlite")))
 
     def test_linked_root_spellings_are_refused_for_required_key_and_archive_roots(self):
         """GIVEN dangling junction, volume-GUID target, unreadable target, and trailing-separator spellings,
@@ -927,31 +937,30 @@ class RootLinkTests(CliCase):
         THEN exit 2 names the key, link, and target or guidance without creating a database."""
         for key, argv in (("catalog_roots", ("catalogs",)), ("archive_roots", ("backup-plan",))):
             for kind in ("dangling", "volume_target", "unreadable", "trailing_sep"):
-                with self.subTest(key=key, kind=kind):
-                    self._assert_linked_spelling(key, argv, kind)
+                with self.subTest(key=key, kind=kind), fresh_cli() as fx:
+                    self._assert_linked_spelling(fx, key, argv, kind)
 
     def test_symlink_configured_root_is_refused_for_required_key_and_archive_roots(self):
         """GIVEN a directory symbolic link configured as catalog_roots or archive_roots,
         WHEN a command reading that root runs,
         THEN it exits 2 naming the key, link, and target."""
         for key, argv in (("catalog_roots", ("catalogs",)), ("archive_roots", ("backup-plan",))):
-            with self.subTest(key=key):
-                self.setUp()
-                target = os.path.join(self.top, f"sym-target-{key}")
-                link = os.path.join(self.top, f"sym-link-{key}")
+            with self.subTest(key=key), fresh_cli() as fx:
+                target = os.path.join(fx.top, f"sym-target-{key}")
+                link = os.path.join(fx.top, f"sym-link-{key}")
                 os.makedirs(target)
                 try:
                     os.symlink(target, link, target_is_directory=True)
                 except OSError as exc:
                     self.skipTest(f"creating a symbolic link is not permitted here: {exc}")
                 self.addCleanup(lambda p=link: os.rmdir(p) if os.path.exists(p) else None)
-                self.write_config(self._linked_config(key, link))
+                fx.write_config(self._linked_config(fx, key, link))
 
-                code, err = self.run_cli(*argv, volume_of=lambda path: path)
+                code, err = fx.run_cli(*argv, volume_of=lambda path: path)
                 self.assertEqual(code, 2, err)
                 for expected in (key, link, target):
                     self.assertIn(expected, err)
-                self.assertFalse(os.path.exists(os.path.join(self.base, "work", "lrclean.sqlite")))
+                self.assertFalse(os.path.exists(os.path.join(fx.base, "work", "lrclean.sqlite")))
 
     def test_rule33_undo_runs_with_a_linked_required_root_that_every_other_command_refuses(self):
         """GIVEN a junction configured as catalog_roots and a batch journal with a start line,
