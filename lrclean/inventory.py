@@ -52,19 +52,20 @@ def _check_inputs(conn, roots, catalog_roots):
         seen.append(norm)
 
 
-def _row(ctx, path, ext, size, mtime_ns, attrs, container, file_index, nlink):
+def _row(ctx, path, ext, size, mtime_ns, attrs, container, file_index, nlink, device):
     """Insert one scanned file or marker row into the file table."""
     store.insert_row(
         ctx.conn, "file", scan_id=ctx.scan_id, volume=paths.volume(path),
         path_norm=paths.norm(path), path_orig=path, ext=ext, size=size,
         mtime_ns=mtime_ns, attrs=attrs, placeholder=int(paths.is_placeholder(attrs)),
-        container=container, file_index=file_index, nlink=nlink, checked_at=ctx.now())
+        container=container, file_index=file_index, nlink=nlink, device=device,
+        checked_at=ctx.now())
 
 
 def _marker(ctx, path, container):
     """Mark the scan partial and record an <unreadable> marker row for path."""
     ctx.complete = False
-    _row(ctx, path, UNREADABLE, 0, 0, 0, container, 0, 0)
+    _row(ctx, path, UNREADABLE, 0, 0, 0, container, 0, 0, 0)
 
 
 def _lrdata_records(conn, scan_ids):
@@ -110,7 +111,8 @@ def _file(ctx, path, entry, container, inventory):
         _marker(ctx, path, container)
         return 0
     attrs = ctx.attrs_of(path, st) if ctx.attrs_of else getattr(st, "st_file_attributes", 0)
-    _row(ctx, path, ext, st.st_size, st.st_mtime_ns, attrs, container, paths.signed64(st.st_ino), st.st_nlink)
+    _row(ctx, path, ext, st.st_size, st.st_mtime_ns, attrs, container,
+         paths.signed64(st.st_ino), st.st_nlink, paths.signed64(st.st_dev))
     return st.st_size
 
 
@@ -122,7 +124,7 @@ def _enter(ctx, path, name, container, inventory):
     kind = _container_kind(ctx, name, folder_norm)
     inner = paths.make_container(kind, folder_norm)
     size = _walk(ctx, path, inner, kind != "cache")
-    _row(ctx, path, "lrdata", size, 0, 0, inner, 0, 0)
+    _row(ctx, path, "lrdata", size, 0, 0, inner, 0, 0, 0)
     return size
 
 
@@ -139,7 +141,7 @@ def _walk(ctx, folder, container, inventory):
         path = os.path.join(folder, entry.name)
         if entry.is_symlink() or entry.is_junction():
             if inventory and paths.norm(path) not in ctx.pruned:
-                _row(ctx, path, LINK, 0, 0, 0, container, 0, 0)
+                _row(ctx, path, LINK, 0, 0, 0, container, 0, 0, 0)
             continue
         if entry.is_dir(follow_symlinks=False):
             if paths.norm(path) not in ctx.pruned:

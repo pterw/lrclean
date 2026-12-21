@@ -20,7 +20,7 @@ SCHEMA = {
     "catalog_root": ["catalog_id", "path_norm", "path_orig", "via"],
     "file": ["id", "scan_id", "volume", "path_norm", "path_orig", "ext", "size",
              "mtime_ns", "attrs", "placeholder", "container", "file_index", "nlink",
-             "checked_at"],
+             "checked_at", "device"],
     "hash": ["file_id", "file_index", "size", "mtime_ns", "sample", "full", "hashed_at"],
     "image": ["catalog_id", "path_norm", "via", "pick", "developed", "settings"],
 }
@@ -112,7 +112,7 @@ class StoreTests(unittest.TestCase):
                          [(1, "a", "", 0, 1, None)])
 
     def test_connect_adds_every_missing_column_to_any_table_not_only_settings(self):
-        """GIVEN older catalog and record tables missing one or two frozen columns,
+        """GIVEN older catalog, record and file tables missing frozen columns,
         WHEN store.connect opens them twice,
         THEN missing columns are added as NULL idempotently."""
         head = ('CREATE TABLE catalog ("id" INTEGER PRIMARY KEY, "scan_id" INTEGER, '
@@ -135,7 +135,17 @@ class StoreTests(unittest.TestCase):
                 '"via" TEXT, "ext" TEXT, "capture_time" TEXT, "is_sidecar" INTEGER)',
                 "INSERT INTO record (catalog_id, path_norm) VALUES (7, 'c:/shoot-a/IMG_0001.arw')",
                 "catalog_id", {"catalog_file_id": "INTEGER"}),
+            "file one column": (
+                "file",
+                'CREATE TABLE file ("id" INTEGER PRIMARY KEY, "scan_id" INTEGER, "volume" TEXT, '
+                '"path_norm" TEXT, "path_orig" TEXT, "ext" TEXT, "size" INTEGER, '
+                '"mtime_ns" INTEGER, "attrs" INTEGER, "placeholder" INTEGER, "container" TEXT, '
+                '"file_index" INTEGER, "nlink" INTEGER, "checked_at" TEXT)',
+                "INSERT INTO file (id, scan_id) VALUES (7, 1)",
+                "id", {"device": "INTEGER"}),
         }
+        last_columns = {"record": ("catalog_file_id", "INTEGER"),
+                        "file": ("device", "INTEGER")}
         for name, (table, create, insert, key, missing) in cases.items():
             with self.subTest(name):
                 path = self.old_db([create, insert])
@@ -145,8 +155,8 @@ class StoreTests(unittest.TestCase):
                 self.assertEqual(sorted(got), sorted(store.TABLES[table]))
                 for col, kind in missing.items():
                     self.assertEqual(got[col], kind)
-                if table == "record":
-                    self.assertEqual(self.columns(conn, "record")[-1], ("catalog_file_id", "INTEGER"))
+                if table in last_columns:
+                    self.assertEqual(self.columns(conn, table)[-1], last_columns[table])
                 cols = ", ".join(missing)
                 self.assertEqual(
                     tuple(conn.execute(f"SELECT {key}, {cols} FROM {table}").fetchone()),

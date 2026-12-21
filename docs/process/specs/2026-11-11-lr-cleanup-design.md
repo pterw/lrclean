@@ -98,7 +98,8 @@ These tables cross tasks. A task that needs one changed returns NEEDS_CONTEXT.
   or `relative`. `catalog_file_id` is the `id_local` of the `AgLibraryFile` row the record came from, the same for both
   path forms and for its sidecars. It is empty only in a record stored before 0.1.7.
 - `file(id, scan_id, volume, path_norm, path_orig, ext, size, mtime_ns, attrs, placeholder, container, file_index,
-  nlink, checked_at)`.
+  nlink, checked_at, device)`. `device` is `st_dev` of the `stat` that gives `file_index`, as a signed 64-bit number.
+  It is 0 for a marker, a link and a container, and empty only in a row stored before 0.1.7.
 - `hash(file_id, file_index, size, mtime_ns, sample, full, hashed_at)`.
 - `image(catalog_id, path_norm, via, pick, developed, settings)`: added for the reject check (see there);
   `settings` added for R22 (rule 26a).
@@ -172,8 +173,8 @@ Each rule gets one test that names it.
    files that collide with another library file on size and sample are hashed in full. On a backup root a file is
    sampled only when its size equals that of some library photo file, and is hashed in full only by `verify`.
 10. **Same file, two names.** Two paths with the same volume and file index are one file. They are reported as
-    such and never as duplicates. `file_index` and `nlink` come from `os.stat`, because `os.DirEntry.stat`
-    returns zero for both on Windows.
+    such and never as duplicates. `file_index`, `nlink` and `device` come from `os.stat`, because
+    `os.DirEntry.stat` returns zero for them on Windows.
 11. **`.lrdata` containers** are entered like any folder and typed by evidence. `Mobile Downloads.lrdata`, and any
     container in which a catalog records a file, is photo storage: its photos are inventoried. A folder named
     `<catalog> Previews.lrdata` or `<catalog> Smart Previews.lrdata` in which no catalog records a file is a
