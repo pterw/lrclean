@@ -2,7 +2,7 @@ import os
 import tempfile
 import unittest
 
-from lrclean import backups, hashing, inventory, paths, store
+from lrclean import backups, classify, hashing, inventory, paths, store
 
 BIG = 300_000
 
@@ -264,9 +264,9 @@ class Verify(Fixture):
 
     def test_a_backup_root_that_is_the_library_in_another_spelling_holds_no_copy(self):
         """GIVEN one library raw scanned by drive letter and again through GLOBALROOT as a backup root
-        WHEN backups.verify and external_copy_rows run
-        THEN the two spellings share device and file index and never count as each other's copy
-        (Rule 10 / Section 5)."""
+        WHEN both spellings are hashed and backups.verify and external_copy_rows run
+        THEN both rows store equal valid samples under one device and file index and never count as each other's copy
+        (Rule 9 / Rule 10 / Section 5)."""
         os.makedirs(paths.fs_path(os.path.join(self.lib, "a")), exist_ok=True)
         with open(paths.fs_path(os.path.join(self.lib, "a", "IMG_0001.ARW")), "wb") as handle:
             handle.write(blob(1))
@@ -276,13 +276,21 @@ class Verify(Fixture):
         rows = self.conn.execute('SELECT * FROM "file" ORDER BY id').fetchall()
         self.assertEqual(len(rows), 2)
         lib_row, other_row = rows
+        self.assertNotEqual(lib_row["id"], other_row["id"])
         self.assertTrue(lib_row["path_orig"].startswith(self.lib))
         self.assertTrue(other_row["path_orig"].startswith(global_root))
-        self.assertEqual((lib_row["volume"], other_row["volume"]), ("c:", ""))
+        drive = os.path.splitdrive(self.tmp.name)[0].lower()
+        self.assertEqual((lib_row["volume"], other_row["volume"]), (drive, ""))
+        self.assertNotEqual(lib_row["volume"], other_row["volume"])
         self.assertEqual(lib_row["file_index"], other_row["file_index"])
         self.assertNotEqual(lib_row["file_index"], 0)
         self.assertEqual(lib_row["device"], other_row["device"])
         self.hash_all([self.lib], [global_root])
+        valid = classify._valid_hashes(self.conn, rows)
+        self.assertEqual(set(valid), {lib_row["id"], other_row["id"]})
+        samples = [valid[row["id"]].sample for row in (lib_row, other_row)]
+        self.assertTrue(all(samples))
+        self.assertEqual(samples[0], samples[1])
         counts = backups.verify(self.conn, self.lib, library_roots=[self.lib],
                                 backup_roots=[global_root], opener=self.opener)
         self.assertEqual((counts["no_copy"], counts["verified"]), (1, 0))
@@ -309,15 +317,18 @@ class Verify(Fixture):
     def test_copy_without_a_stored_sample_is_sampled_and_verified(self):
         """GIVEN library and backup raws stored by inventory with no hash_all run
         WHEN backups.verify runs on the library folder
-        THEN the size-matching copy is sampled and verified and the other-size raw is not opened (Rule 9 / #113)."""
-        self.put("lib", "a/IMG_0001.ARW", blob(1))
-        self.put("bk", "x/IMG_0001.ARW", blob(1))
-        self.put("bk", "x/IMG_0002.ARW", blob(2, size=BIG + 5))
+        THEN the uniquely named size-matching backup copy is opened, sampled and verified
+        while the other-size raw is not opened (Rule 9 / #113)."""
+        lib_file = self.put("lib", "a/IMG_0001.ARW", blob(1))
+        copy = self.put("bk", "x/BK_0001.ARW", blob(1))
+        other = self.put("bk", "x/IMG_0002.ARW", blob(2, size=BIG + 5))
+        self.assertEqual(len({os.path.basename(lib_file), os.path.basename(copy),
+                              os.path.basename(other)}), 3)
         self.assertNotEqual(len(blob(1)), len(blob(2, size=BIG + 5)))
         counts = self.verify("a")
         self.assertEqual((counts["verified"], counts["no_copy"]), (1, 0))
-        self.assertIn("IMG_0001.ARW", self.opened)
-        self.assertNotIn("IMG_0002.ARW", self.opened)
+        self.assertIn(os.path.basename(copy), self.opened)
+        self.assertNotIn(os.path.basename(other), self.opened)
 
     def test_raw_without_sample_matched_copy_counts_no_copy(self):
         """GIVEN a library raw with no sample-matched backup copy
