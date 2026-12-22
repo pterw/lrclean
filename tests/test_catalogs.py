@@ -488,15 +488,32 @@ class TestSnapshot(Tmp):
                 self.assertTrue(rows[units]["reason"].startswith("SQLite cannot read the copy of the catalog: "))
                 self.assertNotIn("the attributes of", rows[units]["reason"])
 
+    def test_the_first_lightroom_name_is_returned_as_given_rule_6(self):
+        """GIVEN process lists with a mixed-case Lightroom name, a name containing lightroom, or none,
+        WHEN lightroom_process scans them,
+        THEN the first matching name is returned with its spelling intact, else '', so a refusal
+        names the process as the system gave it (Rule 6)."""
+        cases = (
+            (["system", "Lightroom.exe", "lightroomhelper.exe"], "Lightroom.exe"),
+            (["my-lightroom.exe"], ""),
+            ([], ""),
+        )
+        self.assertNotEqual(cases[0][0][1], cases[0][0][2])
+        for names, expected in cases:
+            with self.subTest(names=names):
+                self.assertEqual(catalogs.lightroom_process(names), expected)
+
     def test_lightroom_listed_refuses_before_copy_rule_6(self):
-        """GIVEN running_processes returning lightroom.exe,
+        """GIVEN running_processes returning lightroom.exe or Lightroom.exe,
         WHEN snapshot_catalog is called,
         THEN LightroomRunning is raised before creating work/catalogs (Rule 6)."""
         source = self.path("a", "main.lrcat")
         synth.make_catalog(source, [])
-        with self.assertRaises(catalogs.LightroomRunning):
-            catalogs.snapshot_catalog(source, self.work, lambda: ["lightroom.exe"])
-        self.assertFalse(os.path.exists(os.path.join(self.work, "catalogs")))
+        for name in ("lightroom.exe", "Lightroom.exe"):
+            with self.subTest(name=name):
+                with self.assertRaises(catalogs.LightroomRunning):
+                    catalogs.snapshot_catalog(source, self.work, lambda: [name])
+                self.assertFalse(os.path.exists(os.path.join(self.work, "catalogs")))
 
     def test_unlistable_processes_refuse_the_copy_rule_6(self):
         """GIVEN processes raising an error,

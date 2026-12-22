@@ -16,8 +16,7 @@ def _scan_roots(run: cli_common._Run) -> list[str]:
 def _catalogs(run: cli_common._Run) -> int:
     """Execute the `catalogs` subcommand to snapshot and index catalogs, returning `OK`."""
     cli_common._refuse(mover_gate.link_refusal(run.base, run.seams.is_link, run.seams.listdir))
-    names = run.processes()
-    if any(name.startswith("lightroom") for name in names):
+    if catalogs.lightroom_process(run.processes()):
         raise catalogs.LightroomRunning("Lightroom is running: refusing to copy a catalog")
     with cli_common.database(run, "create") as run:
         ids = catalogs.scan_catalogs(

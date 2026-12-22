@@ -93,7 +93,7 @@ def _lightroom(processes) -> str:
         names = processes()
     except RuntimeError as exc:
         return f"the process list cannot be read, so Lightroom may run: {exc}"
-    running = next((name for name in names if name.lower().startswith("lightroom")), "")
+    running = catalogs.lightroom_process(names)
     return f"Lightroom is running ({running}): close it and run the command again" if running else ""
 
 

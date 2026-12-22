@@ -86,9 +86,14 @@ def find_catalogs(root: str, own_dir: str, exclude: list[str],
     return sorted(found), sorted(unlisted)
 
 
+def lightroom_process(names) -> str:
+    """Rule 6: return the first of `names` that starts with `lightroom` in any letter case, as given, else ''."""
+    return next((name for name in names if name.lower().startswith("lightroom")), "")
+
+
 def _refuse_if_running(processes) -> None:
     """Raise `LightroomRunning` if any running process name starts with `lightroom`; return None."""
-    if any(name.startswith("lightroom") for name in processes()):
+    if lightroom_process(processes()):
         raise LightroomRunning("Lightroom is running: refusing to copy a catalog")
 
 
