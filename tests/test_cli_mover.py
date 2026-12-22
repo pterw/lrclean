@@ -1767,13 +1767,13 @@ class _PausedChild:
 @contextmanager
 def _body_spy(command):
     """Replace `cli._COMMANDS[command]` with a production `_mover` wrapper around a spy that records entry and then
-    calls the real command."""
+    calls the command's body, without a second guard."""
     entered = []
-    real = cli._COMMANDS[command]
+    body = {"stage": cli_mover._stage, "undo": cli_mover._undo, "purge": cli_mover._purge}[command]
 
     def spy(run):
         entered.append(run.args.command)
-        return real(run)
+        return body(run)
     with mock.patch.dict(cli._COMMANDS, {command: cli_mover._mover(spy)}):
         yield entered
 
