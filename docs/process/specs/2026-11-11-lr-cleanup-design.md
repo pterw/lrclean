@@ -129,8 +129,10 @@ Each rule gets one test that names it.
 3. **Recorded** means equality of normalised paths (case folded, one slash direction, Unicode NFC) with a record
    of any catalog that is `ok` or `partial` and not excluded by the owner, older states included. Never by a
    folder or file name.
-4. **Long paths.** A path over 247 characters is read with the `\\?\` prefix, never skipped silently. Every
-   `stat`, open and listing of a stored path goes through that one helper.
+4. **Exact and long paths.** An absolute path is opened with the `\\?\` prefix, after `ntpath.normpath`, when it is
+   over 247 UTF-16 units, or when Windows would shorten a name in it or read one as a device. It is never skipped
+   silently. Every `stat`, open and listing of a stored path goes through that one helper, and a comparison or a join
+   keeps each name as it is spelled.
 5. **Catalog coverage.** Reference status is unknown, not "unreferenced", while any of these holds: a catalog is
    `unreadable` or `partial` and the owner has not excluded it by path; a configured catalog root was never
    scanned, is not connected, is not a folder, or had a folder that could not be listed; a catalog's source has changed since its

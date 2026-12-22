@@ -14,6 +14,8 @@
   a safe candidate of itself or its own verified backup copy in `report` and `verify` (#31).
 - Fixed: `backup-plan` and `backup-verify` replace their files only when the new ones are written whole. A
   stopped run no longer leaves a cut manifest that `backup-run` accepts.
+- Fixed: a file or folder whose name ends in a dot or a space, or is a device name such as `NUL`, is opened under its
+  own name, not as its neighbour or the device; a path is measured in UTF-16 units (#32).
 
 ## 0.1.6 - 2026-12-10
 

@@ -1,0 +1,16 @@
+{
+  "tests": "tests",
+  "pattern": "test_paths.py",
+  "mutants": [
+    {"name": "trailing-name condition dropped", "edits": [{"file": "lrclean/paths.py", "old": "name_units(path) <= LONG_LIMIT and not bad_part(path) and not ntpath.isreserved(path)", "new": "name_units(path) <= LONG_LIMIT and not ntpath.isreserved(path)"}]},
+    {"name": "length counted in characters", "edits": [{"file": "lrclean/paths.py", "old": "name_units(path) <= LONG_LIMIT and not bad_part(path) and not ntpath.isreserved(path)", "new": "len(path) <= LONG_LIMIT and not bad_part(path) and not ntpath.isreserved(path)"}]},
+    {"name": "device name opened without prefix", "edits": [{"file": "lrclean/paths.py", "old": "name_units(path) <= LONG_LIMIT and not bad_part(path) and not ntpath.isreserved(path)", "new": "name_units(path) <= LONG_LIMIT and not bad_part(path)"}]},
+    {"name": "dot parts count as a bad name", "edits": [{"file": "lrclean/paths.py", "old": "if part not in (\".\", \"..\") and part.endswith((\".\", \" \")):", "new": "if part.endswith((\".\", \" \")):"}]},
+    {"name": "a space at the end passes", "edits": [{"file": "lrclean/paths.py", "old": "if part not in (\".\", \"..\") and part.endswith((\".\", \" \")):", "new": "if part not in (\".\", \"..\") and part.endswith(\".\"):"}]},
+    {"name": "forward slash not a separator", "edits": [{"file": "lrclean/paths.py", "old": "_SEPARATORS = re.compile(r\"[\\\\/]\")", "new": "_SEPARATORS = re.compile(r\"[\\\\]\")"}]},
+    {"name": "prefixed path not cleaned", "edits": [{"file": "lrclean/paths.py", "old": "clean = ntpath.normpath(path)", "new": "clean = path"}]},
+    {"name": "device spelling prefixed again", "edits": [{"file": "lrclean/paths.py", "old": "    if clean.startswith((\"\\\\\\\\?\\\\\", \"\\\\\\\\.\\\\\")):  # spelled `//?/` or a device path: already Windows' own form", "new": "    if False:"}]},
+    {"name": "share gets the drive prefix", "edits": [{"file": "lrclean/paths.py", "old": "return _EXT_UNC_PREFIX + clean[2:]", "new": "return _EXT_PREFIX + clean"}]},
+    {"name": "relative path prefixed", "edits": [{"file": "lrclean/paths.py", "old": "return _EXT_PREFIX + clean if clean[1:3] == \":\\\\\" and clean[0].isalpha() else path", "new": "return _EXT_PREFIX + clean"}]}
+  ]
+}

@@ -2,6 +2,7 @@ import os
 import tempfile
 import unittest
 
+import synth
 from lrclean import paths, store
 
 
@@ -75,19 +76,98 @@ class FsPathTests(unittest.TestCase):
         unc = "\\\\server\\share\\" + "a" * 260
         self.assertTrue(paths.fs_path(unc).startswith("\\\\?\\UNC\\server\\share"))
 
+    def test_issue32_the_prefix_is_added_where_windows_would_refuse_the_path_or_open_another_name(self):
+        """GIVEN ordinary, long, trailing-dot, trailing-space, dotted, UNC, astral, prefixed, device-name-folder,
+        drive-relative and device Windows paths,
+        WHEN paths.fs_path formats each one,
+        THEN it adds the extended prefix exactly where Windows would shorten or refuse the path, cleaning a path
+        before adding the prefix and leaving an already prefixed one as it is; the drive-relative, already prefixed
+        and device paths come back unchanged (Rule 4, #32)."""
+        pre = "\\\\?\\"
+        long_part = "d" * 250
+        astral = "\U0001F4F7" * 123
+        long_path = "C:\\" + long_part + "\\IMG_0001.ARW"
+        astral_path = "C:\\" + astral
+        self.assertLessEqual(len(astral_path), paths.LONG_LIMIT)
+        self.assertGreater(paths.name_units(astral_path), paths.LONG_LIMIT)
+        cases = [
+            ("C:\\shoot-a\\IMG_0001.ARW", "C:\\shoot-a\\IMG_0001.ARW"),
+            (long_path, pre + long_path),
+            ("C:\\shoot-a\\IMG_0003.ARW.", pre + "C:\\shoot-a\\IMG_0003.ARW."),
+            ("C:\\shoot-a \\IMG_0001.ARW", pre + "C:\\shoot-a \\IMG_0001.ARW"),
+            ("C:\\shoot-a\\..\\IMG_0001.ARW", "C:\\shoot-a\\..\\IMG_0001.ARW"),
+            ("C:/shoot-a/IMG_0001.ARW", "C:/shoot-a/IMG_0001.ARW"),
+            ("C:/shoot-a./IMG_0001.ARW", pre + "C:\\shoot-a.\\IMG_0001.ARW"),
+            ("C:/" + long_part + "/./IMG_0001.ARW", pre + long_path),
+            ("C:\\" + long_part + "\\\\IMG_0001.ARW", pre + long_path),
+            ("\\\\server\\share\\shoot-a ", pre + "UNC\\server\\share\\shoot-a "),
+            ("//?/C:/shoot-a./IMG_0001.ARW", pre + "C:\\shoot-a.\\IMG_0001.ARW"),
+            ("C:\\", "C:\\"),
+            ("C:", "C:"),
+            ("shoot-a \\IMG_0001.ARW", "shoot-a \\IMG_0001.ARW"),
+            (pre + "C:\\shoot-a.\\IMG_0001.ARW", pre + "C:\\shoot-a.\\IMG_0001.ARW"),
+            ("\\\\server\\share.\\shoot-a\\IMG_0001.ARW",
+             pre + "UNC\\server\\share.\\shoot-a\\IMG_0001.ARW"),
+            (astral_path, pre + astral_path),
+            ("C:\\CON\\IMG_0001.ARW", pre + "C:\\CON\\IMG_0001.ARW"),
+            ("C:IMG_0001.ARW.", "C:IMG_0001.ARW."),
+            (pre + "C:\\shoot-a.\\..\\IMG_0001.ARW", pre + "C:\\shoot-a.\\..\\IMG_0001.ARW"),
+            ("\\\\.\\C:\\shoot-a.\\IMG_0001.ARW", "\\\\.\\C:\\shoot-a.\\IMG_0001.ARW"),
+        ]
+        for path, expected in cases:
+            with self.subTest(path=path):
+                self.assertEqual(paths.fs_path(path), expected)
+
+    def test_dos_device_like_photo_name_is_opened_as_the_literal_file(self):
+        """GIVEN files literally named NUL and NUL.ARW holding different bytes in a short temporary folder,
+        WHEN paths.fs_path spells each and the files are opened through it,
+        THEN each short path gets the extended prefix and reads back its own bytes (Rule 4, #32)."""
+        folder = synth.long_tree(self)
+        written = {}
+        for name, data in (("NUL", b"literal-nul"), ("NUL.ARW", b"literal-arw")):
+            target = os.path.join(folder, name)
+            with open("\\\\?\\" + target, "wb") as handle:
+                handle.write(data)
+            written[target] = data
+        for target, data in written.items():
+            with self.subTest(target=target):
+                self.assertLess(len(target), paths.LONG_LIMIT)
+                self.assertEqual(paths.fs_path(target), "\\\\?\\" + target)
+                with open(paths.fs_path(target), "rb") as handle:
+                    self.assertEqual(handle.read(), data)
+
     def test_rule4_file_over_260_chars_is_readable_through_fs_path(self):
         """GIVEN a path exceeding 260 characters,
         WHEN directories and file I/O use paths.fs_path,
         THEN bytes write and read back (Rule 4)."""
-        with tempfile.TemporaryDirectory() as tmp:
-            folder = os.path.join(os.path.abspath(tmp), *["d" * 60] * 4)
-            target = os.path.join(folder, "IMG_0001.ARW")
-            self.assertGreater(len(target), 260)
-            os.makedirs(paths.fs_path(folder))
-            with open(paths.fs_path(target), "wb") as handle:
-                handle.write(b"raw")
-            with open(paths.fs_path(target), "rb") as handle:
-                self.assertEqual(handle.read(), b"raw")
+        tmp = synth.long_tree(self)
+        folder = os.path.join(os.path.abspath(tmp), *["d" * 60] * 4)
+        target = os.path.join(folder, "IMG_0001.ARW")
+        self.assertGreater(len(target), 260)
+        os.makedirs(paths.fs_path(folder))
+        with open(paths.fs_path(target), "wb") as handle:
+            handle.write(b"raw")
+        with open(paths.fs_path(target), "rb") as handle:
+            self.assertEqual(handle.read(), b"raw")
+
+
+class BadPartTests(unittest.TestCase):
+    def test_a_name_ending_in_a_dot_or_a_space_is_named_and_others_pass(self):
+        """GIVEN paths with names ending in a dot or a space, dot parts and ordinary names,
+        WHEN paths.bad_part inspects each path,
+        THEN it names each offending component in quotes and returns "" for the others (Rule 4, #32)."""
+        bad = {
+            "D:/a./b": "'a.'",
+            "D:\\a \\b": "'a '",
+            "D:/a/b.": "'b.'",
+            "\\\\srv\\share.\\x": "'share.'",
+        }
+        for path, quoted in bad.items():
+            with self.subTest(path=path):
+                self.assertIn(quoted, paths.bad_part(path))
+        for path in ["D:/a/b", ".", "..", "..\\a", "D:\\", "\\\\?\\D:\\a", "D:/my photo.v2.ARW"]:
+            with self.subTest(path=path):
+                self.assertEqual(paths.bad_part(path), "")
 
 
 class NameUnitsTests(unittest.TestCase):

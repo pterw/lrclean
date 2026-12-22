@@ -2,19 +2,17 @@ import builtins
 import contextlib
 import os
 import subprocess
-import tempfile
 import unittest
 from unittest import mock
 
+import synth
 from lrclean import backup_plan, inventory, paths, store
 from lrclean.backup_plan import ManifestError, plan_manifests
 
 
 class Base(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.tmp = os.path.realpath(tmp.name)
+        self.tmp = os.path.realpath(synth.long_tree(self))
         self.lib = os.path.join(self.tmp, "lib")
         self.photos = os.path.join(self.lib, "photos")
         self.own = os.path.join(self.lib, "tool")
@@ -26,8 +24,8 @@ class Base(unittest.TestCase):
 
     def make(self, *parts, data=b"x"):
         path = os.path.join(self.photos, *parts)
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "wb") as handle:
+        os.makedirs(paths.fs_path(os.path.dirname(path)), exist_ok=True)
+        with open(paths.fs_path(path), "wb") as handle:
             handle.write(data)
         return path
 

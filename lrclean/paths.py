@@ -1,6 +1,8 @@
 """Shared path helpers: normalisation, long-path access, file kinds."""
 
+import ntpath
 import os
+import re
 import unicodedata
 
 RAW_EXTS = frozenset("arw cr2 cr3 dng nef nrw orf pef raf rw2 srw".split())
@@ -13,6 +15,7 @@ NAME_LIMIT = 255
 
 _EXT_PREFIX = "\\\\?\\"
 _EXT_UNC_PREFIX = "\\\\?\\UNC\\"
+_SEPARATORS = re.compile(r"[\\/]")
 
 
 def _strip_prefix(path: str) -> str:
@@ -45,15 +48,37 @@ def is_inside(path: str, root: str, *, below_only: bool = False) -> bool:
     return inner.startswith(outer.rstrip("/") + "/")
 
 
+def bad_part(path: str) -> str:
+    """Name a dot/space-ending component that requires an exact Windows spelling, or return "".
+
+    Windows drops a dot or a space at the end of a folder or file name, so `D:\\Photos.` opens `D:\\Photos`. The parts
+    `.` and `..` do not count: Windows resolves them, it does not rename them.
+    """
+    for part in _SEPARATORS.split(path):
+        if part not in (".", "..") and part.endswith((".", " ")):
+            return f"the name {part!r} ends in a dot or a space"
+    return ""
+
+
 def fs_path(path: str) -> str:
-    """Return Windows extended-length path when `path` exceeds `LONG_LIMIT`, otherwise `path` unchanged."""
-    if len(path) <= LONG_LIMIT or path.startswith(_EXT_PREFIX):
+    """The spelling to hand to Windows for `path`: with the extended prefix where an ordinary path fails.
+
+    Use the extended form for long paths, literal dot/space endings and DOS device-like names. The prefix prevents a
+    name from being shortened or interpreted as a device. Add it after `ntpath.normpath`, because a prefixed path is
+    not cleaned up: a `/`, a doubled separator or a `.` part would make it fail. `ntpath.isreserved` is also true for
+    a part that holds a `:`, a wildcard or a control character. Every other path, a relative path and a bare `C:` come
+    back unchanged.
+    """
+    if path.startswith(_EXT_PREFIX) or (
+        name_units(path) <= LONG_LIMIT and not bad_part(path) and not ntpath.isreserved(path)
+    ):
         return path
-    if path.startswith(("\\\\", "//")):
-        return _EXT_UNC_PREFIX + path[2:].replace("/", "\\")
-    if len(path) >= 2 and path[1] == ":" and path[0].isalpha():
-        return _EXT_PREFIX + path.replace("/", "\\")
-    return path
+    clean = ntpath.normpath(path)
+    if clean.startswith(("\\\\?\\", "\\\\.\\")):  # spelled `//?/` or a device path: already Windows' own form
+        return clean
+    if clean.startswith("\\\\"):
+        return _EXT_UNC_PREFIX + clean[2:]
+    return _EXT_PREFIX + clean if clean[1:3] == ":\\" and clean[0].isalpha() else path
 
 
 def name_units(name: str) -> int:

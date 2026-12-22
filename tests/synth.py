@@ -1,9 +1,11 @@
 """Synthetic trees and Lightroom-like catalogs for tests. Imports nothing from lrclean."""
 
 import os
+import shutil
 import sqlite3
 import subprocess
 import sys
+import tempfile
 
 _SCHEMA = (
     "CREATE TABLE AgLibraryRootFolder(id_local INTEGER PRIMARY KEY, absolutePath TEXT, relativePathFromCatalog TEXT)",
@@ -32,6 +34,13 @@ def make_tree(root: str, files: dict[str, bytes]) -> None:
         os.makedirs(os.path.dirname(full), exist_ok=True)
         with open(full, "wb") as handle:
             handle.write(data)
+
+
+def long_tree(case) -> str:
+    """A temporary folder that may hold paths over 260 characters: it is removed through the extended prefix."""
+    folder = tempfile.mkdtemp()
+    case.addCleanup(shutil.rmtree, "\\\\?\\" + os.path.abspath(folder))
+    return folder
 
 
 def make_junction(case, link: str, target: str) -> None:
