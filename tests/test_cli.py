@@ -178,9 +178,9 @@ class ConfigTests(CliCase):
             self.refused(name, key, change, [repr(text) if os.path.isabs(text) else text for text in named])  # paths as the message spells them
 
     def test_spellings_and_layouts_that_are_read_rightly_still_load(self):
-        """GIVEN valid configs with forward slashes, UNC/extended prefixes, casing, or sibling roots,
+        """GIVEN valid configs with forward slashes, UNC/extended prefixes, casing, sibling roots, or an unknown key,
         WHEN load_config parses them,
-        THEN all load without ConfigError."""
+        THEN all load without ConfigError, so a newer config key still loads."""
         path = os.path.join(self.base, "work", "config.json")
         drive = os.path.splitdrive(self.lib)[0] + "\\"
         cases = {
@@ -195,6 +195,7 @@ class ConfigTests(CliCase):
                                                                     os.path.join(self.top, "photos2")]},
             "a pair in another case and with forward slashes": {
                 "library_roots": [self.lib.upper()], "backup_roots": [self.backup.replace("\\", "/")]},
+            "an unknown key": {"unknown_key": "ignored"},
         }
         self.assertNotEqual(self.lib.upper(), self.lib)
         for name, change in cases.items():

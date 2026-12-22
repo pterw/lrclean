@@ -2,6 +2,7 @@
 
 import json
 import ntpath
+from dataclasses import dataclass
 
 from lrclean import backup_plan
 
@@ -9,6 +10,21 @@ LIST_KEYS = ("library_roots", "backup_roots", "catalog_roots", "exclude", "old_s
              "excluded_catalogs", "archive_roots")
 KEYS = ("library_roots", "backup_roots", "catalog_roots", "photo_root", "group_depth",
         "exclude", "live_catalog", "old_states", "excluded_catalogs")
+
+
+@dataclass(frozen=True)
+class Config:
+    """The validated configuration of `work/config.json`."""
+    library_roots: list[str]
+    backup_roots: list[str]
+    catalog_roots: list[str]
+    photo_root: str
+    group_depth: int
+    exclude: list[str]
+    live_catalog: str | None
+    old_states: list[str]
+    excluded_catalogs: list[str]
+    archive_roots: list[str] | None
 
 
 class ConfigError(Exception):
@@ -31,8 +47,8 @@ def _valid(key: str, value) -> bool:
     return isinstance(value, str)
 
 
-def load_config(path: str) -> dict:
-    """Load, type-check, and path-validate `config.json` at `path`, returning the configuration dict."""
+def load_config(path: str) -> Config:
+    """Load, type-check, and path-validate `config.json` at `path`, returning the validated `Config`."""
     try:
         with open(path, encoding="utf-8-sig") as handle:
             data = json.load(handle)
@@ -49,7 +65,18 @@ def load_config(path: str) -> dict:
         for item in _path_items(data.get(key)):
             _check_spelling(key, item)
     _check_overlaps(data)
-    return data
+    return Config(
+        library_roots=data["library_roots"],
+        backup_roots=data["backup_roots"],
+        catalog_roots=data["catalog_roots"],
+        photo_root=data["photo_root"],
+        group_depth=data["group_depth"],
+        exclude=data["exclude"],
+        live_catalog=data["live_catalog"],
+        old_states=data["old_states"],
+        excluded_catalogs=data["excluded_catalogs"],
+        archive_roots=data.get("archive_roots"),
+    )
 
 
 def _path_items(value) -> list[str]:

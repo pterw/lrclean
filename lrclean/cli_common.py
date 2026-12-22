@@ -16,7 +16,7 @@ class StepMissing(Exception):
 
 class _Run(NamedTuple):
     args: argparse.Namespace
-    cfg: dict
+    cfg: config.Config
     conn: Any
     base: str
     processes: Any
@@ -39,7 +39,7 @@ class _Run(NamedTuple):
 
 def _exclude(run: _Run) -> list[str]:
     """Return configured exclude paths plus the tool base directory."""
-    return [*run.cfg["exclude"], run.base]
+    return [*run.cfg.exclude, run.base]
 
 
 _EXCLUDE_ADVICE = ("Add an unreadable subfolder (for a file in a subfolder, the folder that holds it) "
@@ -70,7 +70,7 @@ def _partial_lines(run: _Run, roots: list[str]) -> list[str]:
 
 def _require_archive_roots(run: _Run) -> list[str]:
     """Validate and return configured archive roots, raising ConfigError when missing, linked, or invalid."""
-    roots = run.cfg.get("archive_roots")
+    roots = run.cfg.archive_roots
     if roots is None:
         raise config.ConfigError("archive_roots", "missing")
     linked = mover_gate.first_root_link(roots, run.seams.is_link)
@@ -78,7 +78,7 @@ def _require_archive_roots(run: _Run) -> list[str]:
         raise config.ConfigError("archive_roots", linked)
     try:
         backup_plan.check_archive_roots(
-            roots, library_roots=run.cfg["library_roots"], own_dir=run.base,
+            roots, library_roots=run.cfg.library_roots, own_dir=run.base,
             volume_of=run.volume_of)
     except ValueError as exc:
         raise config.ConfigError("archive_roots", str(exc)) from exc

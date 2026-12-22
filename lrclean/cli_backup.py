@@ -22,14 +22,14 @@ def _require_connected(run: cli_common._Run) -> list[str]:
 
 def _backup_plan(run: cli_common._Run) -> int:
     """Execute the `backup-plan` subcommand, write manifests and summary to `out/`, and return `OK`."""
-    roots = run.cfg["archive_roots"]
+    roots = run.cfg.archive_roots
     try:
         plan = backup_plan.plan_manifests(
-            run.conn, library_roots=run.cfg["library_roots"], photo_root=run.cfg["photo_root"],
+            run.conn, library_roots=run.cfg.library_roots, photo_root=run.cfg.photo_root,
             archive_roots=roots, own_dir=run.base, exclude=cli_common._exclude(run), attrs_of=run.attrs_of,
             stat=run.stat, free_bytes=run.free_bytes)
     except backup_plan.ManifestError as exc:
-        partial = cli_common._partial_lines(run, run.cfg["library_roots"])
+        partial = cli_common._partial_lines(run, run.cfg.library_roots)
         if partial:  # the only ManifestError of plan_manifests is "no library root has a complete files scan"
             raise cli_common.StepMissing("\n".join([f"{exc}.", *partial])) from exc
         raise cli_common.StepMissing(f"run inventory first: {exc}") from exc
@@ -55,7 +55,7 @@ def _backup_run(run: cli_common._Run) -> int:
     def check(rows):
         n = backup_plan.archive_index(rows, roots)
         _require_connected_drive(run, roots[n - 1])
-        backup.check_manifest(rows, n=n, archive_roots=roots, library_roots=run.cfg["library_roots"],
+        backup.check_manifest(rows, n=n, archive_roots=roots, library_roots=run.cfg.library_roots,
                               free_bytes=run.free_bytes, exists=run.exists)
         return n
 

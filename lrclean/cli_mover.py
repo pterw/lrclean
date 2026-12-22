@@ -40,7 +40,7 @@ def _open_journal(run: cli_common._Run, ctx, batch: str):
 
 def _mover_ctx(run: cli_common._Run, batch: str):
     """Build and return a mover Ctx for the given batch and configured photo root."""
-    return mover_seams.new_ctx(run.seams, mover_seams.Folders(run.base, run.cfg["photo_root"]), run.base, batch)
+    return mover_seams.new_ctx(run.seams, mover_seams.Folders(run.base, run.cfg.photo_root), run.base, batch)
 
 
 def _read_bytes(run: cli_common._Run, path: str) -> bytes:
@@ -155,10 +155,10 @@ def _load_journal(run: cli_common._Run):
     return ctx, journal, mover_journal.entries(lines)
 
 
-def _refusals_phase1(run: cli_common._Run, op: str, sources: list, approval) -> None:
+def _refusals_phase1(run: cli_common._Run, op: str, roots: list[str], sources: list, approval) -> None:
     """Gather phase 1 mover gate facts (requiring no database) and raise the first Refusal, if any."""
     facts = mover_gate.gather_phase1(
-        run.cfg, run.base, run.stat, run.processes, sources,
+        run.cfg, roots, run.base, run.stat, run.processes, sources,
         op=op, filesystem_of=run.filesystem_of or mover_files.filesystem_of,
     )
     cli_common._refuse(mover_gate.first_refusal(op, facts, approval))
@@ -169,12 +169,12 @@ def _refusals_phase2(run: cli_common._Run, op: str, ctx, list_sha256: str | None
     """Gather phase 2 mover gate facts (requiring the work database) and raise the first Refusal, if any."""
     stale = scan_state.stale_catalogs(run.conn, stat=run.stat)
     unseen, unlisted = scan_state.unseen_catalogs(
-        run.conn, catalog_roots=run.cfg["catalog_roots"], own_dir=run.base,
+        run.conn, catalog_roots=run.cfg.catalog_roots, own_dir=run.base,
         exclude=cli_common._exclude(run), scandir=run.scandir,
     )
     coverage = scan_state.coverage_of(
-        run.conn, catalog_roots=run.cfg["catalog_roots"],
-        excluded_catalogs=run.cfg["excluded_catalogs"],
+        run.conn, catalog_roots=run.cfg.catalog_roots,
+        excluded_catalogs=run.cfg.excluded_catalogs,
         stale=stale, unseen=unseen, unlisted=unlisted, stat=run.stat,
     )
     facts = mover_gate.gather_phase2(op, cfg=run.cfg, ctx=ctx, conn=run.conn, stale=stale,
@@ -267,7 +267,7 @@ def _stage(run: cli_common._Run) -> int:
     listing, computed, roots, shared, chosen = _prepare_stage_selection(run)
     batch = mover_files.batch_name(run.now())
     ctx = _mover_ctx(run, batch)
-    _refusals_phase1(run, "stage", [row.source for row in chosen], None)
+    _refusals_phase1(run, "stage", roots, [row.source for row in chosen], None)
     with cli_common.database(run, "read") as run:
         _refusals_phase2(run, "stage", ctx, computed, listing)
         try:
@@ -345,7 +345,7 @@ def _purge(run: cli_common._Run) -> int:
     looked = mover_purge.look_all(entries, ctx)  # one look per entry: the digest, the set and the run share it
     computed = mover_purge.purge_sha256(looked)
     approval = mover_gate.purge_approved(computed, args.approved_sha256) if args.apply else None
-    _refusals_phase1(run, "purge", [entry.original for entry in entries], approval)
+    _refusals_phase1(run, "purge", roots, [entry.original for entry in entries], approval)
     with cli_common.database(run, "read") as run:
         _refusals_phase2(run, "purge", ctx)
         ctx = _with_stall_notice(ctx, journal, args.apply)

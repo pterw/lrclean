@@ -10,6 +10,7 @@ from unittest import mock
 
 from lrclean import mover_files, paths, store
 from lrclean.classify import Coverage
+from lrclean.config import Config
 from lrclean.mover_gate import Refusal, RunFacts, first_refusal, gather, link_refusal, list_approved, purge_approved
 from lrclean.mover_list import LISTS, REJECTS
 from mover_world import World
@@ -62,7 +63,8 @@ class Fixture:
         ctx = self.w.ctx()
         if stat:
             ctx = ctx._replace(seams=ctx.seams._replace(stat=stat))
-        return gather(op, cfg=self.cfg, ctx=ctx, conn=self.conn, processes=self.processes,
+        return gather(op, cfg=Config(**self.cfg), archive_roots=self.cfg["archive_roots"], ctx=ctx,
+                      conn=self.conn, processes=self.processes,
                       stale=list(stale), coverage=coverage, sources=self.photos if sources is None else sources,
                       list_sha256=None if op == "purge" else list_sha, listing=listing,
                       filesystem_of=self.w.filesystem_of if filesystem_of is None else filesystem_of)

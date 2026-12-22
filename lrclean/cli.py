@@ -62,24 +62,24 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _check_base_outside_roots(cfg: dict, base: str) -> None:
+def _check_base_outside_roots(cfg: config.Config, base: str) -> None:
     """Refuse configured roots that lie inside or equal the tool folder `base`."""
     for key in ("library_roots", "backup_roots", "catalog_roots"):
-        for root in cfg[key]:
+        for root in getattr(cfg, key):
             if backup_plan.is_inside(root, base):
                 raise config.ConfigError(key, f"root {root} is the tool folder or lies inside it ({base})")
-    if backup_plan.is_inside(cfg["photo_root"], base):
+    if backup_plan.is_inside(cfg.photo_root, base):
         raise config.ConfigError(
             "photo_root",
-            f"{cfg['photo_root']!r} is the tool folder or lies inside it; move the tool folder "
+            f"{cfg.photo_root!r} is the tool folder or lies inside it; move the tool folder "
             f"{base!r} outside the photo folder",
         )
 
 
-def _check_root_links(cfg: dict, is_link) -> None:
+def _check_root_links(cfg: config.Config, is_link) -> None:
     """Refuse configured roots (`library_roots`, `backup_roots`, `catalog_roots`, `photo_root`) that are links."""
     for key in ("library_roots", "backup_roots", "catalog_roots", "photo_root"):
-        items = [cfg[key]] if key == "photo_root" else cfg[key]
+        items = [getattr(cfg, key)] if key == "photo_root" else getattr(cfg, key)
         detail = mover_gate.first_root_link(items, is_link)
         if detail:
             raise config.ConfigError(key, detail)
