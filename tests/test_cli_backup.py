@@ -633,17 +633,21 @@ class BackupVerifyTests(BackupCase):
         self.assertFalse(os.path.exists(self.verified))
 
     def test_a_report_path_that_is_a_manifest_source_or_dest_is_refused_and_nothing_is_written(self):
-        """GIVEN a manifest whose source or destination collides with backup-verified-1.csv,
+        """GIVEN a manifest whose source or destination collides with backup-verified-1.csv or its .tmp name,
         WHEN backup-verify runs,
-        THEN it exits 2 naming the report path without reading files or overwriting it."""
+        THEN it exits 2 naming the report path without reading files or overwriting either file."""
         # A second tool folder inside the selected folder `shoot-a`, as the outside read built it.
         second = os.path.join(self.lib, "shoot-a")
         report = os.path.join(second, "out", "backup-verified-1.csv")
-        synth.make_tree(self.lib, {"shoot-a/out/backup-verified-1.csv": b"field,data"})
+        tmp_report = report + ".tmp"
+        synth.make_tree(self.lib, {"shoot-a/out/backup-verified-1.csv": b"field,data",
+                                   "shoot-a/out/backup-verified-1.csv.tmp": b"tmp,data"})
         stat = os.stat(report)
+        tmp_stat = os.stat(tmp_report)
         copied = os.path.join(self.arch1, "shoot-a", "out", "backup-verified-1.csv")
         other = os.path.join(self.lib, "shoot-a", "IMG_0001.ARW")
         source_row = backup_plan.Row(report, copied, stat.st_size, stat.st_mtime_ns, "copy", "")
+        tmp_row = backup_plan.Row(tmp_report, copied, tmp_stat.st_size, tmp_stat.st_mtime_ns, "copy", "")
         dest_row = backup_plan.Row(other, report, 100, 1, "copy", "")
         backup_plan.write_manifest(self.manifest, [source_row])
         self.assertEqual(self.go("backup-run", self.manifest, "--apply")[0], 0)
@@ -653,9 +657,12 @@ class BackupVerifyTests(BackupCase):
         respelled = backup_plan.Row(report.upper().replace("\\", "/"), copied, stat.st_size,
                                     stat.st_mtime_ns, "copy", "")
         self.assertNotEqual(respelled.source, report)
-        for name, row, check in (("source", source_row, backup_plan.archive_index),
-                                 ("source in another case and slash", respelled, backup_plan.archive_index),
-                                 ("dest", dest_row, lambda rows, roots: 1)):
+        self.assertNotEqual(tmp_stat.st_size, stat.st_size)
+        for name, row, check in (
+                ("source", source_row, backup_plan.archive_index),
+                ("source in another case and slash", respelled, backup_plan.archive_index),
+                ("dest", dest_row, lambda rows, roots: 1),
+                ("source is the .tmp name", tmp_row, backup_plan.archive_index)):
             with self.subTest(name), mock.patch.object(backup_plan, "archive_index", check):
                 backup_plan.write_manifest(self.manifest, [row])
                 before = self.tree()
@@ -665,6 +672,8 @@ class BackupVerifyTests(BackupCase):
                 self.assertEqual(self.tree(), before)
                 with open(report, "rb") as handle:
                     self.assertEqual(handle.read(), b"field,data")
+                with open(tmp_report, "rb") as handle:
+                    self.assertEqual(handle.read(), b"tmp,data")
 
     def test_linked_archive_root_refuses_backup_commands_before_writing(self):
         """GIVEN an archive_roots entry that is a directory junction,

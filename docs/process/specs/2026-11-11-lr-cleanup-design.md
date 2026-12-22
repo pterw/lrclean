@@ -331,7 +331,8 @@ The key is optional for the phase A subcommands and required by the three below.
     by this subcommand.
 - `backup-run <manifest>` is a dry run that prints what it would do; with `--apply` it copies.
 - `backup-verify <manifest>` reads every source and destination of the manifest in full, writes
-  `out/backup-verified-<n>.csv` (`source`, `dest`, `bytes`, `sha256`, `state`), and writes nothing else.
+  `out/backup-verified-<n>.csv` (`source`, `dest`, `bytes`, `sha256`, `state`) through a `.tmp` file
+  beside it, and writes nothing else. It refuses a manifest that names either file (exit 2).
 
 ### Rules the code must hold
 

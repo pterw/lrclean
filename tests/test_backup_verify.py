@@ -5,10 +5,17 @@ import os
 import tempfile
 import types
 import unittest
+from unittest import mock
 
-from lrclean import paths
+from lrclean import outputs, paths
 from lrclean.backup_plan import VERIFIED_COLUMNS, Row
-from lrclean.backup_verify import Verified, verify_exit_code, verify_manifest, write_verified
+from lrclean.backup_verify import (
+    Verified,
+    read_verified_list,
+    verify_exit_code,
+    verify_manifest,
+    write_verified,
+)
 
 PLACEHOLDER_ATTR = 0x400000
 
@@ -216,6 +223,23 @@ class VerifyOutputTest(unittest.TestCase):
         self.assertEqual(rows[0], {"source": "a,b", "dest": "d", "bytes": "3",
                                    "sha256": "ff", "state": "identical"})
         self.assertEqual(len(rows), 2)
+
+    def test_a_stop_while_the_list_is_written_keeps_the_old_list(self):
+        """GIVEN a written verified list and a second list with a different state
+        WHEN write_verified stops at its replace
+        THEN the old list reads back unchanged, so a stopped verify never leaves a cut list
+        (Phase B1 backup-verify)."""
+        first = [self.item("identical")]
+        second = [self.item("different")]
+        self.assertNotEqual(outputs.csv_bytes(VERIFIED_COLUMNS, first),
+                            outputs.csv_bytes(VERIFIED_COLUMNS, second))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "out", "verified.csv")
+            write_verified(path, first)
+            with mock.patch("lrclean.outputs.os.replace", side_effect=KeyboardInterrupt):
+                with self.assertRaises(KeyboardInterrupt):
+                    write_verified(path, second)
+            self.assertEqual(read_verified_list(path), first)
 
 
 if __name__ == "__main__":

@@ -191,6 +191,16 @@
           "new": "if row[\"file_index\"] != same[1]]"
         }
       ]
+    },
+    {
+      "name": "verified list written in place",
+      "edits": [
+        {
+          "file": "lrclean/backup_verify.py",
+          "old": "outputs.replace_all(os.path.dirname(path), {os.path.basename(path): outputs.csv_bytes(VERIFIED_COLUMNS, items)})",
+          "new": "open(path, \"wb\").write(outputs.csv_bytes(VERIFIED_COLUMNS, items))"
+        }
+      ]
     }
   ]
 }

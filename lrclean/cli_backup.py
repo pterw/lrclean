@@ -84,7 +84,8 @@ def _backup_verify(run: cli_common._Run) -> int:
     roots = cli_common._require_archive_roots(run)
     rows, n = _manifest_rows(run, lambda rows: backup_plan.archive_index(rows, roots))
     path = os.path.join(run.base, "out", f"backup-verified-{n}.csv")
-    if any(paths.norm(path) in (paths.norm(row.source), paths.norm(row.dest)) for row in rows):
+    written = {paths.norm(path), paths.norm(path + ".tmp")}
+    if any(paths.norm(name) in written for row in rows for name in (row.source, row.dest)):
         raise config.ConfigError("manifest", f"the verified list would replace a manifest file: {path}")
     items = backup_verify.verify_manifest(rows, stat=run.stat, attrs_of=run.attrs_of,
                                           opener=run.opener)
