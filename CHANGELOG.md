@@ -12,6 +12,8 @@
   `hash` has not read yet (#113).
 - Fixed: a file reached through two spellings of one folder (a `subst` or mapped letter, a share) no longer becomes
   a safe candidate of itself or its own verified backup copy in `report` and `verify` (#31).
+- Fixed: `backup-plan` and `backup-verify` replace their files only when the new ones are written whole. A
+  stopped run no longer leaves a cut manifest that `backup-run` accepts.
 
 ## 0.1.6 - 2026-12-10
 

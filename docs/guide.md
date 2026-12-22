@@ -123,7 +123,8 @@ again; see [Limits](#limits) for one example.
    that breaks its rules but takes no SHA-256 of it. `backup-run <manifest>` as a dry run, then with `--apply`;
    then `backup-verify <manifest>`. A rerun copies only what is missing. Planning needs at least one complete
    library scan and walks `photo_root` directly. `backup-plan` refuses if any archive drive is missing.
-   `backup-run` refuses if its manifest's drive is missing.
+   `backup-run` refuses if its manifest's drive is missing. If `out/backup-summary.md` is missing, the last
+   `backup-plan` did not finish: run it again before you approve a manifest.
 3. **Cull.** In Lightroom, flag the photos you want gone as rejected, in the live catalog or in any shoot catalog.
    Then close Lightroom. Do not use "Delete Rejected Photos" and do not move or rename files yourself.
 4. **Reject check.** `catalogs`, then `rejects`. Read `out/rejects-summary.md`: the count per verdict, what each

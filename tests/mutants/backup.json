@@ -193,6 +193,16 @@
       ]
     },
     {
+      "name": "plan summary not removed before the manifests",
+      "edits": [
+        {
+          "file": "lrclean/backup_plan.py",
+          "old": "written = outputs.replace_all(out_dir, files, last=SUMMARY)",
+          "new": "written = outputs.replace_all(out_dir, files)"
+        }
+      ]
+    },
+    {
       "name": "verified list written in place",
       "edits": [
         {

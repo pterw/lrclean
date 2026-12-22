@@ -291,6 +291,9 @@ The key is optional for the phase A subcommands and required by the three below.
   files scans record raw and JPEG files only), and reads the latest complete files scan of each library root
   only to count the raws outside `photo_root`. It refuses, exit 2, naming the root, when an archive root is a link or
   its drive is not connected, before the work database is opened and before anything is written.
+  Each file is first written whole beside its target, with `.tmp` after its name, and then replaces it. The
+  old summary is removed before the first replace and the new one comes last. A run that stops leaves every
+  manifest whole, and a folder without `backup-summary.md` holds no finished plan.
   - A folder is selected when it lies under `photo_root` and a photo or video file sits directly in it: its
     extension, ignoring case, is a raw one (`paths.RAW_EXTS`); `jpg` or `jpeg`; `heic`, `heif`, `png`, `tif`,
     `tiff`, `psd`, `psb`, `gif`, `webp` or `bmp`; or `mp4`, `mov`, `m4v`, `avi`, `mts`, `m2ts`, `3gp` or `mkv`.

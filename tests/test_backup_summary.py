@@ -1,8 +1,9 @@
 import os
 import tempfile
 import unittest
+from unittest import mock
 
-from lrclean import backup_plan
+from lrclean import backup_plan, outputs
 from lrclean.backup_plan import BackupPlan, RootPlan, Row
 
 
@@ -135,6 +136,27 @@ class WritePlanTest(unittest.TestCase):
         backup_plan.write_plan(self.out, self.plan._replace(roots=self.plan.roots[:1]))
         self.assertEqual(sorted(os.listdir(self.out)),
                          ["backup-manifest-1.csv", "backup-summary.md", "notes.txt"])
+
+    def test_a_stop_before_the_first_replace_keeps_the_old_manifests_whole(self):
+        """GIVEN a written two-root plan and a second plan with one row per root
+        WHEN write_plan stops at its first replace
+        THEN both old manifests keep their bytes, the summary is gone, and a rerun leaves only the three
+        names, so a stopped run never leaves a cut manifest (Phase B1 backup-plan)."""
+        backup_plan.write_plan(self.out, self.plan)
+        old = {n: _read(os.path.join(self.out, f"backup-manifest-{n}.csv")) for n in (1, 2)}
+        second = self.plan._replace(
+            roots=[root._replace(rows=root.rows[:1]) for root in self.plan.roots])
+        for n, root in enumerate(second.roots, start=1):
+            self.assertNotEqual(old[n], outputs.csv_bytes(backup_plan.COLUMNS, root.rows))
+        with mock.patch("lrclean.outputs.os.replace", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                backup_plan.write_plan(self.out, second)
+        for n in (1, 2):
+            self.assertEqual(_read(os.path.join(self.out, f"backup-manifest-{n}.csv")), old[n])
+        self.assertFalse(os.path.exists(os.path.join(self.out, "backup-summary.md")))
+        backup_plan.write_plan(self.out, second)
+        self.assertEqual(sorted(os.listdir(self.out)),
+                         ["backup-manifest-1.csv", "backup-manifest-2.csv", "backup-summary.md"])
 
     def test_only_listed_files_are_created_and_nothing_under_an_archive_root(self):
         """GIVEN a backup plan for two archive roots
