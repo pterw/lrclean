@@ -1,11 +1,9 @@
 """CSV and summary writer for the phase A report."""
 
-import csv
-import os
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
-from lrclean import paths
+from lrclean import outputs, paths
 
 HOW = "how_decided"
 TOP_FOLDERS = 10
@@ -65,15 +63,6 @@ def _validate(sections: Mapping[int, Sequence[Mapping]], limits: Mapping[int, st
                 raise ValueError(f"section {number}: empty {HOW}")
             if "bytes" in expected:
                 _bytes(row)  # a non-numeric size is a ValueError before any file is written
-
-
-def _write_csv(path: str, section: Section, rows: Sequence[Mapping]) -> None:
-    """Write `section` columns and `rows` to CSV `path` with UTF-8 BOM; returns None."""
-    with open(path, "w", encoding="utf-8-sig", newline="") as handle:
-        writer = csv.writer(handle)
-        writer.writerow(section.columns)
-        for row in rows:
-            writer.writerow([row[column] for column in section.columns])
 
 
 def _bytes(row: Mapping, column: str = "bytes") -> int:
@@ -166,25 +155,12 @@ def write_report(
     lines = _coverage_block(coverage)
     for number, section in SECTIONS.items():
         lines += _section_block(section, sections[number], limits[number])
-    os.makedirs(out_dir, exist_ok=True)
-    pending = []  # real file names whose ".tmp" copy may exist; replaced only when all are written
-    try:
-        for number, section in SECTIONS.items():
-            target = os.path.join(out_dir, section.filename)
-            pending.append(target)
-            _write_csv(target + ".tmp", section, sections[number])
-        target = os.path.join(out_dir, "summary.md")
-        pending.append(target)
-        with open(target + ".tmp", "w", encoding="utf-8", newline="\n") as handle:
-            handle.write("\n".join(lines) + "\n")
-        if os.path.exists(target):
-            os.remove(target)  # a folder without summary.md is never taken for a finished report
-        for target in pending:
-            os.replace(target + ".tmp", target)
-    except OSError:
-        for target in pending:
-            try:
-                os.remove(target + ".tmp")
-            except OSError:
-                pass  # already replaced, never created, or locked: the original error is raised
-        raise
+    files = {
+        section.filename: outputs.csv_bytes(
+            section.columns,
+            [[row[column] for column in section.columns] for row in sections[number]],
+        )
+        for number, section in SECTIONS.items()
+    }
+    files["summary.md"] = ("\n".join(lines) + "\n").encode("utf-8")
+    outputs.replace_all(out_dir, files, last="summary.md")
