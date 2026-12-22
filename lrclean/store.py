@@ -146,6 +146,15 @@ def latest_scans(conn, kind: str) -> list[sqlite3.Row]:
     return sorted(newest.values(), key=lambda r: r["id"])
 
 
+def latest_catalogs(conn) -> list[sqlite3.Row]:
+    """Return every catalog row of the latest `catalogs` scans, ordered by catalog `id`."""
+    ids = [s["id"] for s in latest_scans(conn, "catalogs")]
+    if not ids:
+        return []
+    sql = f'SELECT * FROM "catalog" WHERE scan_id IN ({",".join("?" * len(ids))}) ORDER BY id'
+    return conn.execute(sql, ids).fetchall()
+
+
 def _check(table: str, values: dict) -> None:
     """Validate `table` name and column keys in `values`, raising `ValueError` if unknown; returns None."""
     if table not in TABLES:

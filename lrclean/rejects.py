@@ -93,12 +93,8 @@ def _view(conn, cat, excluded: set[str]) -> CatalogView:
 
 def latest_views(conn, *, excluded_catalogs) -> list[CatalogView]:
     """Load and return `CatalogView` objects for all catalogs in the latest `catalogs` scans."""
-    ids = [s["id"] for s in store.latest_scans(conn, "catalogs")]
-    if not ids:
-        return []
     excluded = {paths.norm(p) for p in excluded_catalogs}
-    sql = f'SELECT * FROM "catalog" WHERE scan_id IN ({",".join("?" * len(ids))}) ORDER BY id'
-    return [_view(conn, cat, excluded) for cat in conn.execute(sql, ids).fetchall()]
+    return [_view(conn, cat, excluded) for cat in store.latest_catalogs(conn)]
 
 
 def is_rejected(view: CatalogView, path_norm: str) -> bool:

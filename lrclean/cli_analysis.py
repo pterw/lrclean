@@ -5,7 +5,7 @@ from typing import Any, NamedTuple
 
 from lrclean import (backup_plan, backups, catalogs, classify, cli_common, config, copies, copy_out,
                      hashing, inventory, mover_gate, mover_list, paths, reject_archive, reject_out,
-                     reject_twin, rejects, report, report_build, scan_state)
+                     reject_twin, rejects, report, report_build, scan_state, store)
 
 
 def _scan_roots(run: cli_common._Run) -> list[str]:
@@ -25,7 +25,7 @@ def _catalogs(run: cli_common._Run) -> int:
             exclude=cli_common._exclude(run), work_dir=os.path.join(run.base, "work"),
             live_catalog=run.cfg.live_catalog, old_states=run.cfg.old_states,
             processes=run.processes, now=run.now)
-        latest = scan_state.latest_catalogs(run.conn)
+        latest = store.latest_catalogs(run.conn)
         bad = sum(1 for c in latest if c["status"] in ("unreadable", "partial"))
         print(f"catalogs stored: {len(ids)} ({bad} unreadable or partial)")
         this_run = set(ids)  # a catalog stored unreadable by an earlier run is not printed again

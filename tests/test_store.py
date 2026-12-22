@@ -187,6 +187,29 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(ids, [other, newest])
         self.assertNotIn(first, ids)
 
+    def test_latest_catalogs_holds_every_status_of_the_newest_scan_per_root_in_id_order(self):
+        """GIVEN catalogs scans of one root in two spellings, another root, and a files scan,
+        WHEN latest_catalogs returns the catalogs of the newest scan per root,
+        THEN every status is kept, older and files scans are dropped, and rows are ordered by id."""
+        first_root = store.begin_scan(self.conn, "C:\\cats", "catalogs")
+        second_root = store.begin_scan(self.conn, "D:\\cats", "catalogs")
+        newest_first_root = store.begin_scan(self.conn, "c:/cats", "catalogs")
+        files = store.begin_scan(self.conn, "E:\\photos", "files")
+        rows = [
+            ("stale", first_root, "ok"),
+            ("first", newest_first_root, "unreadable"),
+            ("second", second_root, "empty"),
+            ("third", newest_first_root, "ok"),
+            ("files", files, "ok"),
+        ]
+        for source, scan_id, status in rows:
+            store.insert_row(self.conn, "catalog", scan_id=scan_id, source_path=source,
+                             role="shoot", status=status)
+        self.conn.commit()
+        self.assertGreater(newest_first_root, second_root)
+        got = store.latest_catalogs(self.conn)
+        self.assertEqual([r["source_path"] for r in got], ["first", "second", "third"])
+
     def test_begin_and_finish_scan_are_visible_to_a_second_connection(self):
         """GIVEN begin_scan and finish_scan calls,
         WHEN a second connection reads scan,

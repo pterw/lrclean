@@ -8,15 +8,6 @@ NO_DEVICE = ("run inventory again, then hash: the latest files scan of {root} wa
              "and holds no device numbers")
 
 
-def latest_catalogs(conn) -> list:
-    """Return all catalog rows belonging to the latest `catalogs` scans."""
-    ids = [s["id"] for s in store.latest_scans(conn, "catalogs")]
-    if not ids:
-        return []
-    sql = f'SELECT * FROM "catalog" WHERE scan_id IN ({",".join("?" * len(ids))}) ORDER BY id'
-    return conn.execute(sql, ids).fetchall()
-
-
 def catalog_scans(conn) -> list[dict]:
     """Return summary dicts for the latest `catalogs` scans in `store.latest_scans` order."""
     return [
@@ -57,7 +48,7 @@ def stale_catalogs(conn, *, stat=os.stat) -> list[str]:
     """Return sorted source paths of stored catalogs whose on-disk files changed or gained a lock."""
     return sorted(
         c["source_path"]
-        for c in latest_catalogs(conn)
+        for c in store.latest_catalogs(conn)
         if catalogs.is_stale(
             c["source_path"], c["size"], c["mtime_ns"], c["wal_bytes"] or 0, c["has_lock"] or 0, stat
         )
@@ -73,7 +64,7 @@ def unseen_catalogs(
     scandir=os.scandir,
 ) -> tuple[list[str], list[str]]:
     """Return catalogs found on disk that the latest catalogs scan did not store, and folders that could not be listed."""
-    stored = {paths.norm(c["source_path"]) for c in latest_catalogs(conn)}
+    stored = {paths.norm(c["source_path"]) for c in store.latest_catalogs(conn)}
     unseen, unlisted = [], []
     for root in catalog_roots:
         if os.path.isdir(paths.fs_path(root)):

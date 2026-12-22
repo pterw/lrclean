@@ -32,15 +32,6 @@ MISSING_HOW = {
 }
 
 
-def _latest_catalogs(conn) -> list:
-    """Return all catalog rows belonging to the latest `catalogs` scans."""
-    scan_ids = [s["id"] for s in store.latest_scans(conn, "catalogs")]
-    if not scan_ids:
-        return []
-    sql = f'SELECT * FROM "catalog" WHERE scan_id IN ({",".join("?" * len(scan_ids))}) ORDER BY id'
-    return conn.execute(sql, scan_ids).fetchall()
-
-
 def _text(value) -> str:
     """Return `value` as a string, or `''` when `value` is None."""
     return "" if value is None else str(value)
@@ -62,7 +53,7 @@ def catalog_inventory_rows(conn, *, excluded_catalogs: list[str]) -> list[dict]:
         "has_lock": "yes" if c["has_lock"] else "no",
         "excluded_by_owner": "yes" if paths.norm(c["source_path"]) in skip else "no",
         "how_decided": INVENTORY_HOW,
-    } for c in _latest_catalogs(conn)]
+    } for c in store.latest_catalogs(conn)]
     return sorted(rows, key=lambda r: (r["catalog"], r["role"], r["status"]))
 
 
@@ -177,7 +168,7 @@ def _root_folders(conn, catalog_id: int, exists) -> str:
 def shoot_catalog_rows(conn, *, library_roots: list[str], backup_roots: list[str],
                        excluded_catalogs: list[str], exists=os.path.exists) -> list[dict]:
     """Build sorted section-2 shoot-catalog report rows comparing records against scans and return them."""
-    catalogs = _latest_catalogs(conn)
+    catalogs = store.latest_catalogs(conn)
     shoots = [c for c in catalogs if c["role"] == "shoot"]
     if not shoots:
         return []
@@ -248,7 +239,7 @@ def missing_rows(conn, *, live_catalog: str | None, library_roots: list[str],
     if live_catalog is None:
         return []
     live = paths.norm(live_catalog)
-    ids = [c["id"] for c in _latest_catalogs(conn) if paths.norm(c["source_path"]) == live]
+    ids = [c["id"] for c in store.latest_catalogs(conn) if paths.norm(c["source_path"]) == live]
     roots = [*library_roots, *backup_roots]
     present = {f["path_norm"] for f in classify.inventoried_files(conn, roots)}
     lookup = _lookup(classify.root_states(conn, roots))

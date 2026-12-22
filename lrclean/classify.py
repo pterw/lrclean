@@ -81,14 +81,9 @@ def root_states(conn, roots: list[str]) -> list[RootState]:
 
 def _latest_catalogs(conn, statuses: tuple[str, ...], excluded: list[str]) -> list[sqlite3.Row]:
     """Return non-excluded catalog rows from the latest `catalogs` scans matching `statuses`."""
-    scan_ids = [s["id"] for s in store.latest_scans(conn, "catalogs")]
-    if not scan_ids:
-        return []
     skip = {paths.norm(p) for p in excluded}
-    sql = (f'SELECT * FROM "catalog" WHERE scan_id IN ({",".join("?" * len(scan_ids))})'
-           f' AND status IN ({",".join("?" * len(statuses))}) ORDER BY id')
-    rows = conn.execute(sql, [*scan_ids, *statuses])
-    return [r for r in rows if paths.norm(r["source_path"]) not in skip]
+    return [r for r in store.latest_catalogs(conn)
+            if r["status"] in statuses and paths.norm(r["source_path"]) not in skip]
 
 
 def absent_catalog_roots(catalog_roots: Collection[str], *, stat=os.stat) -> tuple[list[str], list[str]]:

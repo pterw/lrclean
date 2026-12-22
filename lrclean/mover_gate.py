@@ -97,13 +97,6 @@ def _lightroom(processes) -> str:
     return f"Lightroom is running ({running}): close it and run the command again" if running else ""
 
 
-def _latest_catalogs(conn) -> list:
-    """Return catalog rows from the latest catalogs scans."""
-    ids = [s["id"] for s in store.latest_scans(conn, "catalogs")]
-    sql = f'SELECT * FROM "catalog" WHERE scan_id IN ({",".join("?" * len(ids))}) ORDER BY id'
-    return conn.execute(sql, ids).fetchall() if ids else []
-
-
 def _has_lock(source: str, stat) -> bool:
     """Return True if a .lock file exists beside source or cannot be stat'd."""
     try:
@@ -252,7 +245,7 @@ def gather_phase1(cfg: Config, archive_roots: list[str], base: str, stat, proces
 def gather_phase2(op: str, *, cfg: Config, ctx, conn, stale, coverage, list_sha256=None,
                   listing=mover_list.REJECTS) -> RunFacts:
     """Read the phase 2 facts of rules 33 and 34 from the work database: lock, freshness, and coverage."""
-    cats = _latest_catalogs(conn)
+    cats = store.latest_catalogs(conn)
     stat = ctx.seams.stat
     excluded = {paths.norm(p) for p in cfg.excluded_catalogs}
     fresh = "" if op == "purge" else _freshness(cfg, ctx, conn, cats, stale, list_sha256, listing, excluded, coverage)

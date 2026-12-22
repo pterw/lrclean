@@ -467,6 +467,22 @@ class WholeRunRefusalTest(unittest.TestCase):
                     self.assertIn(self.fx.cats[index], refusal.message)
             os.remove(lock)
 
+    def test_rule33_a_catalog_only_an_earlier_scan_held_refuses_nothing(self):
+        """GIVEN a .lock beside a catalog stored only by an earlier scan of a folder rescanned later,
+        WHEN stage and purge gather refusals,
+        THEN neither refuses: Rule 33 checks only the latest catalogs scans."""
+        fx = self.fx
+        old = fx.w.add("shoot-a/old.lrcat", b"old", 1)
+        earlier = fx.scan(old)
+        later = fx.scan(fx.cats[0])
+        self.assertGreater(later, earlier)
+        self.assertEqual((earlier, later), (3, 4))
+        fx.write_summary([2, later])
+        fx.w.add("shoot-a/old.lrcat.lock", b"", 1)
+        for op in ("stage", "purge"):
+            with self.subTest(op=op):
+                self.assertIsNone(fx.refusal(op))
+
     def test_rule33_a_lock_whose_stat_fails_for_another_reason_is_a_lock_exit_3(self):
         """GIVEN stat raising PermissionError on a catalog's .lock path
         WHEN gathering refusals

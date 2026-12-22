@@ -79,7 +79,7 @@ def _check_fresh(conn, config: Config) -> None:
     bad = catalogs.unmatched_entry(
         config.live_catalog,
         config.old_states,
-        [c["source_path"] for c in scan_state.latest_catalogs(conn)],
+        [c["source_path"] for c in store.latest_catalogs(conn)],
     )
     if bad:
         raise ReportNotFresh(bad, note_old_report=True)
@@ -101,7 +101,7 @@ def _coverage(
     skip = {paths.norm(p) for p in config.excluded_catalogs}
     stale_set = set(stale)
     cats = []
-    for cat in scan_state.latest_catalogs(conn):
+    for cat in store.latest_catalogs(conn):
         counted = paths.norm(cat["source_path"]) not in skip
         limits = counted and (cat["status"] in ("unreadable", "partial") or cat["source_path"] in stale_set)
         cats.append(
