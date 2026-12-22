@@ -108,7 +108,7 @@ def _exit_for_error(exc: Exception, command: str, db_path: str) -> tuple[int, st
     """Map a handled CLI exception to its `(exit_code, stderr_message)` pair."""
     handlers = (
         (sqlite3.DatabaseError, lambda e: (cli_common.HELD, f"{command} stopped on a database error at {db_path} ({e})")),
-        (OSError, lambda e: (cli_common.HELD, f"{command} stopped on an error ({e})")),
+        (OSError, lambda e: (cli_common.HELD, f"{command} stopped on an error ({paths.error_text(e)})")),
         (config.ConfigError, lambda e: (cli_common.CONFIG_ERROR, f"configuration error: {e}")),
         (mover_gate.Refusal, lambda e: (e.code, e.message)),
         (catalogs.LightroomRunning, lambda e: (cli_common.LIGHTROOM_RUNNING, str(e))),

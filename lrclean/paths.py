@@ -20,7 +20,7 @@ _ESCAPED_PREFIX = _EXT_PREFIX.replace("\\", "\\\\")
 _ESCAPED_UNC_PREFIX = _EXT_UNC_PREFIX.replace("\\", "\\\\")
 
 
-def _strip_prefix(path: str) -> str:
+def strip_prefix(path: str) -> str:
     """Strip Windows `\\\\?\\` or `\\\\?\\UNC\\` extended-length prefix from `path` and return it."""
     if path.startswith(_EXT_UNC_PREFIX):
         return "\\\\" + path[len(_EXT_UNC_PREFIX):]
@@ -40,7 +40,7 @@ def norm(path: str) -> str:
     """Return normalized NFC lowercase forward-slash path for `path` (empty string if empty)."""
     if not path:
         return ""
-    text = _strip_prefix(path).replace("\\", "/")
+    text = strip_prefix(path).replace("\\", "/")
     text = unicodedata.normalize("NFC", text).lower()
     text = unicodedata.normalize("NFC", text)
     is_drive_root = len(text) == 3 and text[1] == ":" and text[2] == "/"
@@ -107,7 +107,7 @@ def is_placeholder(attrs: int) -> bool:
 
 def volume(path: str) -> str:
     """Return lowercase drive letter prefix (e.g. 'c:') for `path`, or '' if none."""
-    text = _strip_prefix(path)
+    text = strip_prefix(path)
     if len(text) >= 2 and text[1] == ":" and text[0].isalpha():
         return text[:2].lower()
     return ""

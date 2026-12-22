@@ -81,7 +81,7 @@ def read_verified_list(path: str) -> list[Verified]:
         with open(paths.fs_path(path), encoding="utf-8-sig", newline="") as handle:
             records = list(csv.reader(handle))
     except (OSError, UnicodeError, csv.Error) as error:
-        raise ManifestError(f"cannot read verified list {path}: {error}") from error
+        raise ManifestError(f"cannot read verified list {path}: {paths.error_text(error)}") from error
     if not records or tuple(records[0]) != VERIFIED_COLUMNS:
         raise ManifestError(f"verified list {path}: header differs from {','.join(VERIFIED_COLUMNS)}")
     items = []

@@ -402,25 +402,30 @@ class OrderTests(CliCase):
 
 class ExitCodeTests(CliCase):
     def test_each_handled_error_ends_the_command_with_its_own_exit_code_and_cause(self):
-        """GIVEN a command that raises one of the errors main handles,
+        """GIVEN a command that raises one of the errors main handles, including an OSError with a prefixed name,
         WHEN main runs it,
-        THEN the exit code is the one the guide gives that error and stderr holds its cause."""
+        THEN the exit code is the one the guide gives that error and stderr holds its cause without the prefix."""
+        plain = "C:\\shoot-a\\IMG_0001.ARW"
+        prefixed = "\\\\?\\" + plain
         cases = (
-            (sqlite3.DatabaseError("cause-a"), 6, "database error"),
-            (PermissionError("cause-b"), 6, "stopped on an error"),
-            (config.ConfigError("key-c", "cause-c"), 2, "configuration error: key-c: cause-c"),
-            (mover_gate.Refusal(3, "cause-d"), 3, "cause-d"),
-            (mover_gate.Refusal(4, "cause-e"), 4, "cause-e"),
-            (catalogs.LightroomRunning("cause-f"), 3, "cause-f"),
-            (cli_common.StepMissing("cause-g"), 4, "cause-g"),
+            (sqlite3.DatabaseError("cause-a"), 6, "database error", "cause-a"),
+            (PermissionError("cause-b"), 6, "stopped on an error", "cause-b"),
+            (OSError(13, "denied", prefixed), 6, "stopped on an error", str(OSError(13, "denied", plain))),
+            (config.ConfigError("key-c", "cause-c"), 2, "configuration error: key-c: cause-c",
+             "key-c: cause-c"),
+            (mover_gate.Refusal(3, "cause-d"), 3, "cause-d", "cause-d"),
+            (mover_gate.Refusal(4, "cause-e"), 4, "cause-e", "cause-e"),
+            (catalogs.LightroomRunning("cause-f"), 3, "cause-f", "cause-f"),
+            (cli_common.StepMissing("cause-g"), 4, "cause-g", "cause-g"),
         )
-        for error, expected, text in cases:
+        for error, expected, text, cause in cases:
             with self.subTest(error=repr(error)), \
                     mock.patch.dict(cli._COMMANDS, {"backup-run": mock.Mock(side_effect=error)}):
                 code, err = self.run_cli("backup-run", "unread.csv")
                 self.assertEqual(code, expected)
                 self.assertIn(text, err)
-                self.assertIn(str(error), err)
+                self.assertIn(cause, err)
+                self.assertNotIn("?\\", err)
 
 
 class WiringTests(CliCase):

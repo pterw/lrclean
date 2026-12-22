@@ -153,7 +153,9 @@ class CheckManifestTest(unittest.TestCase):
         below_junction = os.path.join(self.arc, "jlib", "shoot-a", "IMG_0001.ARW")
         file_link = os.path.join(self.arc, "shoot-a", "IMG_0001.ARW")
         self._file_link(file_link, photo)
-        for name, dest in {"dest below a junction into the library": below_junction, "dest is a file link to a library photo": file_link}.items():
+        long_dest = os.path.join(self.arc, "jlib", *["d" * 50] * 5, "IMG_0001.ARW")
+        for name, dest in {"dest below a junction into the library": below_junction, "dest is a file link to a library photo": file_link,
+                           "dest over 260 characters below that junction": long_dest}.items():
             with self.subTest(name):
                 self.assertFalse(paths.is_inside(dest, self.lib))  # the path text alone passes
                 lib_before, arc_before = _listing(self.lib), _listing(self.arc)
@@ -161,6 +163,7 @@ class CheckManifestTest(unittest.TestCase):
                 with self.assertRaises(ManifestError) as caught:
                     self._check([self._row(dest)])
                 self.assertIn(dest, str(caught.exception))
+                self.assertNotIn("?\\", str(caught.exception))
                 self.assertEqual((_listing(self.lib), _listing(self.arc)), (lib_before, arc_before))
                 self.assertEqual(os.stat(photo).st_mtime_ns, mtime_before)
 

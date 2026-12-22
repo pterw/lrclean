@@ -72,7 +72,7 @@ def read_manifest(path: str) -> list[Row]:
         with open(paths.fs_path(path), encoding="utf-8-sig", newline="") as handle:
             records = list(csv.reader(handle))
     except (OSError, UnicodeError, csv.Error) as error:
-        raise ManifestError(f"cannot read manifest {path}: {error}") from error
+        raise ManifestError(f"cannot read manifest {path}: {paths.error_text(error)}") from error
     if not records or tuple(records[0]) != COLUMNS:
         raise ManifestError(f"manifest {path}: header differs from {','.join(COLUMNS)}")
     return [_parse_row(record, number) for number, record in enumerate(records[1:], start=2)]

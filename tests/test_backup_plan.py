@@ -3,7 +3,8 @@ import shutil
 import tempfile
 import unittest
 
-from lrclean import backup_plan
+import synth
+from lrclean import backup_plan, paths
 from lrclean.backup_plan import ManifestError, Row, archive_index, check_archive_roots
 
 
@@ -76,11 +77,22 @@ class ManifestIoTest(unittest.TestCase):
                     backup_plan.read_manifest(self.path)
 
     def test_missing_file_raises_manifest_error(self):
-        """GIVEN a path to a missing manifest file,
+        """GIVEN a path to a missing manifest file, including one in a folder whose name ends in a dot,
         WHEN read_manifest attempts to open it,
-        THEN ManifestError is raised (Rule 23)."""
-        with self.assertRaises(ManifestError):
+        THEN ManifestError names the plain path without the extended prefix (Rule 23, #21)."""
+        with self.assertRaises(ManifestError) as caught:
             backup_plan.read_manifest(self.path)
+        self.assertIn(self.path, str(caught.exception))
+        root = synth.long_tree(self)
+        folder = os.path.join(root, "w.")
+        os.makedirs(paths.fs_path(folder))
+        missing = os.path.join(folder, "m.csv")
+        self.assertNotEqual(paths.fs_path(missing), missing)
+        with self.assertRaises(ManifestError) as caught:
+            backup_plan.read_manifest(missing)
+        message = str(caught.exception)
+        self.assertIn(missing, message)
+        self.assertNotIn("?\\", message)
 
 
 class CheckArchiveRootsTest(unittest.TestCase):

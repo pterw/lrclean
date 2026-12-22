@@ -7,8 +7,9 @@ import types
 import unittest
 from unittest import mock
 
+import synth
 from lrclean import outputs, paths
-from lrclean.backup_plan import VERIFIED_COLUMNS, Row
+from lrclean.backup_plan import VERIFIED_COLUMNS, ManifestError, Row
 from lrclean.backup_verify import (
     Verified,
     read_verified_list,
@@ -223,6 +224,21 @@ class VerifyOutputTest(unittest.TestCase):
         self.assertEqual(rows[0], {"source": "a,b", "dest": "d", "bytes": "3",
                                    "sha256": "ff", "state": "identical"})
         self.assertEqual(len(rows), 2)
+
+    def test_read_verified_list_missing_in_a_dotted_folder_names_the_plain_path(self):
+        """GIVEN a verified-list path in a folder whose name ends in a dot with no file there,
+        WHEN read_verified_list reads it,
+        THEN ManifestError names the plain path without the extended prefix (#21)."""
+        root = synth.long_tree(self)
+        folder = os.path.join(root, "w.")
+        os.makedirs(paths.fs_path(folder))
+        path = os.path.join(folder, "verified.csv")
+        self.assertNotEqual(paths.fs_path(path), path)
+        with self.assertRaises(ManifestError) as caught:
+            read_verified_list(path)
+        message = str(caught.exception)
+        self.assertIn(path, message)
+        self.assertNotIn("?\\", message)
 
     def test_a_stop_while_the_list_is_written_keeps_the_old_list(self):
         """GIVEN a written verified list and a second list with a different state
