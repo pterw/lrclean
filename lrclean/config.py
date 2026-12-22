@@ -50,10 +50,10 @@ def _valid(key: str, value) -> bool:
 def load_config(path: str) -> Config:
     """Load, type-check, and path-validate `config.json` at `path`, returning the validated `Config`."""
     try:
-        with open(path, encoding="utf-8-sig") as handle:
+        with open(paths.fs_path(path), encoding="utf-8-sig") as handle:
             data = json.load(handle)
     except (OSError, ValueError) as exc:
-        raise ConfigError(path, f"cannot read the configuration file ({exc})") from exc
+        raise ConfigError(path, f"cannot read the configuration file ({paths.error_text(exc)})") from exc
     if not isinstance(data, dict):
         raise ConfigError(path, "the configuration file is not a JSON object")
     for key in KEYS:

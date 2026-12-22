@@ -18,7 +18,10 @@
     {"name": "a stalled dry run names a journal it never wrote", "edits": [{"file": "lrclean/cli_mover.py", "old": "        _finished(ctx.batch, journal if apply else None, None, file=sys.stderr)", "new": "        _finished(ctx.batch, journal, None, file=sys.stderr)"}]},
     {"name": "a stalled stage goes on to its results", "edits": [{"file": "lrclean/cli_mover.py", "old": "        if outcome.stalled:", "new": "        if False:"}]},
     {"name": "a stalled purge goes on to its results", "edits": [{"file": "lrclean/cli_mover.py", "old": "        if ctx.stop.is_set():", "new": "        if False:"}]},
-    {"name": "a stopped command names a journal that was never written", "edits": [{"file": "lrclean/cli_mover.py", "old": "    if journal is None or not run.exists(journal):", "new": "    if journal is None:"}]},
+    {"name": "a stopped command names a journal that was never written", "edits": [
+      {"file": "lrclean/cli_mover.py",
+       "old": "    if journal is None or not run.exists(paths.fs_path(journal)):",
+       "new": "    if journal is None:"}]},
     {"name": "purge bypasses the mover guard", "edits": [{"file": "lrclean/cli_mover.py", "old": "        if not run.args.apply:", "new": "        if not run.args.apply or run.args.command == \"purge\":"}]},
     {"name": "the reservation does not reach the worker", "edits": [{"file": "lrclean/cli_mover.py", "old": "        run = run._replace(seams=run.seams._replace(reservation=reservation))", "new": ""}]}
   ]

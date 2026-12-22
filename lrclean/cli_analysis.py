@@ -91,7 +91,7 @@ def _verify(run: cli_common._Run) -> int:
 def _old_report_note(base: str) -> str:
     """Return a warning note if an existing `out/summary.md` predates a failed freshness check, else `''`."""
     summary = os.path.join(base, "out", "summary.md")
-    if not os.path.exists(summary):
+    if not os.path.exists(paths.fs_path(summary)):
         return ""
     generated = report.read_generated(summary)
     when = f"Generated: {generated}" if generated else "it carries no generation time"
@@ -116,7 +116,7 @@ def _report(run: cli_common._Run) -> int:
 def _old_rejects_note(base: str, name: str) -> str:
     """Return a warning note if an existing `out/<name>` summary predates a `StepMissing` refusal, else `''`."""
     summary = os.path.join(base, "out", name)
-    if not os.path.exists(summary):
+    if not os.path.exists(paths.fs_path(summary)):
         return ""
     generated = report.read_generated(summary)
     when = f"Generated: {generated}" if generated else "it carries no generation time"
@@ -240,7 +240,7 @@ def _copies_run(run: cli_common._Run) -> int:
         list_path = copy_out.write_outputs(pro.out_dir, built, roots=len(pro.roots), summary=pro.summary,
                                            unhashed=unhashed)[0]
         print(f"copies written to {pro.out_dir}: {len(built.rows)} rows")
-        with open(list_path, "rb") as handle:
+        with open(paths.fs_path(list_path), "rb") as handle:
             print(f"SHA-256 of the list: {mover_list.list_sha256(handle.read())}")
         if unhashed:
             print(copy_out.unhashed_line(unhashed))

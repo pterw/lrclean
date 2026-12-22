@@ -145,16 +145,16 @@ def link_refusal(base: str, is_link, listdir) -> Refusal | None:
     folders = (base, work, snapshots, os.path.join(work, "staging"), os.path.join(work, "journal"),
                os.path.join(base, "out"))
     entries = []
-    linked = next((folder for folder in folders if is_link(folder)), "")
+    linked = next((folder for folder in folders if is_link(paths.fs_path(folder))), "")
     if not linked:
         try:
-            entries = [os.path.join(snapshots, name) for name in listdir(snapshots)]
+            entries = [os.path.join(snapshots, name) for name in listdir(paths.fs_path(snapshots))]
         except (FileNotFoundError, NotADirectoryError):
             pass
         except OSError as exc:
-            return Refusal(2, f"{snapshots} cannot be listed ({exc}): its snapshot folders cannot be checked "
-                              "for links")
-        linked = next((folder for folder in entries if is_link(folder)), "")
+            return Refusal(2, f"{snapshots} cannot be listed ({paths.error_text(exc)}): its snapshot folders cannot "
+                              "be checked for links")
+        linked = next((folder for folder in entries if is_link(paths.fs_path(folder))), "")
     if not linked:
         return None
     if linked in entries:

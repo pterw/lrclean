@@ -35,7 +35,7 @@ class Seams(NamedTuple):
 
 def append(path: str, data: bytes) -> None:
     """Append `data` to `path` and flush and fsync to disk; returns None."""
-    with open(path, "ab") as handle:
+    with open(paths.fs_path(path), "ab") as handle:
         handle.write(data)
         handle.flush()
         os.fsync(handle.fileno())
@@ -43,13 +43,14 @@ def append(path: str, data: bytes) -> None:
 
 def write(path: str, data: bytes) -> None:
     """Atomically write `data` to `path` via a sibling temp file, fsync, and replace; returns None."""
-    fd, temp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(path)), suffix=".tmp")
+    target = paths.fs_path(os.path.abspath(path))
+    fd, temp = tempfile.mkstemp(dir=os.path.dirname(target), suffix=".tmp")
     try:
         with os.fdopen(fd, "wb") as handle:
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(temp, path)
+        os.replace(temp, target)
     except BaseException:
         with contextlib.suppress(OSError):
             os.remove(temp)

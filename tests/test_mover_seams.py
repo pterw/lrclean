@@ -1,4 +1,5 @@
 import contextlib
+import json
 import os
 import subprocess
 import sys
@@ -442,6 +443,71 @@ class WriterTests(unittest.TestCase):
                 mock.patch.object(mover_seams.os, "replace", side_effect=replace):
             mover_seams.write(os.path.join(self.dir, "out.csv"), b"x")
         self.assertEqual(calls, ["fsync", "replace"])
+
+
+class PathRuleWriterTests(unittest.TestCase):
+    def test_append_reaches_a_folder_whose_name_ends_in_a_dot(self):
+        """GIVEN a journal path in a folder whose name ends in a dot and a plain neighbour of the stripped name,
+        WHEN mover_seams.append writes bytes,
+        THEN they land in the literal dotted folder and not in the stripped neighbour (#21)."""
+        root = synth.long_tree(self)
+        folder = os.path.join(root, "w.")
+        path = os.path.join(folder, "journal.jsonl")
+        os.makedirs(paths.fs_path(folder))
+        os.makedirs(os.path.join(root, "w"))
+        self.assertNotEqual(os.path.abspath(path), path)
+        mover_seams.append(path, b"one\n")
+        with open(paths.fs_path(path), "rb") as handle:
+            self.assertEqual(handle.read(), b"one\n")
+        self.assertEqual(os.listdir(os.path.join(root, "w")), [])
+
+    def test_write_reaches_a_long_folder(self):
+        """GIVEN a results path in a folder longer than 247 characters,
+        WHEN mover_seams.write replaces its file,
+        THEN the bytes reach the target through the path rule (#21)."""
+        root = synth.long_tree(self)
+        folder = os.path.join(root, *["d" * 40] * 6)
+        path = os.path.join(folder, "results.csv")
+        self.assertGreater(len(path), 260)
+        os.makedirs(paths.fs_path(folder))
+        mover_seams.write(path, b"old")
+        mover_seams.write(path, b"new")
+        with open(paths.fs_path(path), "rb") as handle:
+            self.assertEqual(handle.read(), b"new")
+        self.assertEqual(os.listdir(paths.fs_path(folder)), ["results.csv"])
+
+
+class JournalPrepareTests(unittest.TestCase):
+    def test_prepare_makedirs_the_prefixed_journal_folder_and_events_keep_the_plain_folder(self):
+        """GIVEN a synthetic journal path under a base whose name ends in a dot and recording seams,
+        WHEN Journal.write prepares and writes its first event,
+        THEN makedirs gets the prefixed folder while the journal is read and written under its plain path
+        (the opener and append seams receive the plain journal path, #21)."""
+        root = "C:\\shoot-a"
+        base = os.path.join(root, "w.")
+        folder = os.path.join(base, "work", "journal")
+        path = os.path.join(folder, f"mover-{BATCH}.jsonl")
+        self.assertNotEqual(paths.fs_path(folder), folder)
+        calls = {"makedirs": [], "append": [], "opener": []}
+
+        def makedirs(target, exist_ok=False):
+            calls["makedirs"].append((target, exist_ok))
+
+        def opener(target):
+            calls["opener"].append(target)
+            raise FileNotFoundError(target)
+
+        def append(target, data):
+            calls["append"].append((target, data))
+
+        seams = mover_seams.REAL._replace(makedirs=makedirs, opener=opener, append=append)
+        ctx = mover_seams.new_ctx(seams, mover_seams.Folders(base, root), base, BATCH)
+        journal = mover_journal.Journal(path, ctx)
+        journal.write("start", op="stage", batch=BATCH)
+        self.assertEqual(calls["makedirs"], [(paths.fs_path(folder), True)])
+        self.assertEqual(calls["opener"], [path])
+        self.assertEqual([target for target, _ in calls["append"]], [path])
+        self.assertEqual(json.loads(calls["append"][0][1].decode())["event"], "start")
 
 
 class RealSeamsTests(unittest.TestCase):

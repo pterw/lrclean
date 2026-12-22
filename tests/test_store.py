@@ -9,7 +9,8 @@ import unittest
 from datetime import datetime, timezone
 from unittest import mock
 
-from lrclean import store
+import synth
+from lrclean import paths, store
 
 SCHEMA = {
     "scan": ["id", "root", "kind", "started", "finished", "status"],
@@ -279,6 +280,27 @@ class StoreTests(unittest.TestCase):
         self.assertLess(gap, 5)
 
 
+class ConnectTests(unittest.TestCase):
+    def test_connect_and_open_existing_use_the_database_in_a_long_folder(self):
+        """GIVEN a work database in a folder whose path is longer than 247 characters,
+        WHEN store.connect creates it and store.open_existing opens it read-only,
+        THEN both reach the same database through the path rule (Rule 4, #21)."""
+        root = synth.long_tree(self)
+        folder = os.path.join(root, *["d" * 40] * 6)
+        path = os.path.join(folder, "work.db")
+        self.assertGreater(len(folder), 247)
+        conn = store.connect(path)
+        try:
+            store.begin_scan(conn, "C:\\shoot-a", "catalogs", now=lambda: "t")
+        finally:
+            conn.close()
+        existing = store.open_existing(path, read_only=True)
+        try:
+            self.assertEqual(existing.execute('SELECT root FROM "scan"').fetchone()[0], "C:\\shoot-a")
+        finally:
+            existing.close()
+
+
 class _SpyConn:
     """Connection proxy that records close calls while forwarding all other operations."""
 
@@ -297,7 +319,22 @@ class _SpyConn:
         self._inner.close()
 
 
+def _plain_long(target) -> bool:
+    """True for a path that Windows cannot open with long paths off: no prefix, and 260 characters or more."""
+    return isinstance(target, str) and not target.startswith("\\\\?\\") and len(target) >= 260
+
+
 class OpenExistingTests(unittest.TestCase):
+    def long_database(self, *suffixes) -> str:
+        """Make an empty file for the database and each suffix, all over 260 characters; return the database path."""
+        path = os.path.join(synth.long_tree(self), *["d" * 40] * 6, "work.db")
+        self.assertGreater(len(path), 260)
+        os.makedirs(paths.fs_path(os.path.dirname(path)))
+        for suffix in ("", *suffixes):
+            with open(paths.fs_path(path + suffix), "wb"):
+                pass
+        return path
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -478,6 +515,46 @@ class OpenExistingTests(unittest.TestCase):
             with self.assertRaises(store.NotReady):
                 store.open_existing(older, read_only=True)
         self.assertEqual(closed, [True])
+
+    def test_long_stat_distinguishes_sqlite_cantopen_from_a_missing_database(self):
+        """GIVEN an existing database at a path over 260 characters where SQLite reports SQLITE_CANTOPEN and
+        only an unprefixed stat fails,
+        WHEN store._connect_existing opens it,
+        THEN it raises SQLite's error instead of reporting the database missing (#21)."""
+        path = self.long_database()
+        error = sqlite3.OperationalError("synthetic connect failure")
+        error.sqlite_errorcode = sqlite3.SQLITE_CANTOPEN
+        real_stat = os.stat
+
+        def stat(target, *args, **kwargs):
+            if _plain_long(target):
+                raise FileNotFoundError(target)
+            return real_stat(target, *args, **kwargs)
+
+        with mock.patch.object(store.sqlite3, "connect", side_effect=error), \
+                mock.patch.object(store.os, "stat", side_effect=stat):
+            with self.assertRaises(sqlite3.OperationalError) as caught:
+                store._connect_existing(path)
+        self.assertIs(caught.exception, error)
+
+    def test_long_read_only_open_detects_the_wal_before_connecting(self):
+        """GIVEN a database and its -wal file at paths over 260 characters, where an unprefixed existence check
+        sees nothing,
+        WHEN store.open_existing opens it read_only,
+        THEN the -wal is found through the path rule and SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE is set once (#21)."""
+        path = self.long_database("-wal")
+        conn = mock.MagicMock()
+        real_exists = os.path.exists
+
+        def exists(target):
+            return not _plain_long(target) and real_exists(target)
+
+        with mock.patch.object(store, "TABLES", {}), \
+                mock.patch.object(store.sqlite3, "connect", return_value=conn), \
+                mock.patch.object(store.os.path, "exists", side_effect=exists):
+            opened = store.open_existing(path, read_only=True)
+        self.assertIs(opened, conn)
+        conn.setconfig.assert_called_once_with(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, True)
 
 
 if __name__ == "__main__":

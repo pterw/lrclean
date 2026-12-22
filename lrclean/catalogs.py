@@ -114,15 +114,17 @@ def neighbour_stat(source: str, suffix: str, stat=os.stat) -> os.stat_result | N
 def snapshot_catalog(source: str, work_dir: str, processes=running_processes, stat=os.stat) -> str:
     """Copy `source` and its `-wal`/`-shm` neighbours into `work_dir/catalogs` safely and return the snapshot path."""
     _refuse_if_running(processes)
+    source_dir = paths.fs_path(os.path.dirname(source))
     work = paths.norm(os.path.abspath(work_dir))
-    home = paths.norm(os.path.abspath(os.path.dirname(source)))
+    home = paths.norm(source_dir)
     if work == home or work.startswith(home.rstrip("/") + "/"):
         raise ValueError("the work folder is inside the catalog's folder")
     for suffix in _SUFFIXES:
         try:
             found = neighbour_stat(source, suffix, stat)
         except OSError as exc:
-            raise ValueError(f"the attributes of {source + suffix} cannot be read: {exc}") from exc
+            raise ValueError(f"the attributes of {source + suffix} cannot be read: "
+                             f"{paths.error_text(exc)}") from exc
         if paths.is_placeholder(getattr(found, "st_file_attributes", 0)):
             raise ValueError(f"{source + suffix} is an online-only placeholder: refusing to copy it")
     name = os.path.basename(source)
@@ -131,7 +133,8 @@ def snapshot_catalog(source: str, work_dir: str, processes=running_processes, st
     while paths.name_units(f"{stem}-{digest}") > paths.NAME_LIMIT:
         stem = stem[:-1]
     folder = os.path.join(work_dir, "catalogs", f"{stem}-{digest}")
-    real_folder, real_home = (paths.norm(os.path.realpath(p)) for p in (folder, os.path.dirname(source)))
+    real_folder, real_home = (paths.norm(os.path.realpath(p))
+                              for p in (paths.fs_path(folder), source_dir))
     if real_folder == real_home or real_folder.startswith(real_home.rstrip("/") + "/"):
         raise ValueError("the snapshot folder, with links resolved, is inside the catalog's folder")
     os.makedirs(paths.fs_path(folder), exist_ok=True)
@@ -364,7 +367,7 @@ def _store_catalog(conn, scan_id, source, role, processes, work_dir, stat=os.sta
     try:
         found = stat(paths.fs_path(source))
     except OSError as exc:
-        reason = f"the attributes of {source} cannot be read: {exc}"
+        reason = f"the attributes of {source} cannot be read: {paths.error_text(exc)}"
     else:
         size, mtime_ns = found.st_size, found.st_mtime_ns
         _refuse_if_running(processes)
@@ -372,14 +375,15 @@ def _store_catalog(conn, scan_id, source, role, processes, work_dir, stat=os.sta
             try:
                 wal = neighbour_stat(source, "-wal", stat)
             except OSError as exc:
-                raise ValueError(f"the attributes of {source}-wal cannot be read: {exc}") from exc
+                raise ValueError(f"the attributes of {source}-wal cannot be read: "
+                                 f"{paths.error_text(exc)}") from exc
             wal_bytes = wal.st_size if wal else 0
             snapshot = snapshot_catalog(source, work_dir, processes, stat)
             result = read_snapshot(snapshot, source)
         except ValueError as exc:
             reason = str(exc)
         except OSError as exc:
-            reason = f"copying the catalog failed: {exc}"
+            reason = f"copying the catalog failed: {paths.error_text(exc)}"
     catalog_id = store.insert_row(
         conn, "catalog", scan_id=scan_id, source_path=source, snapshot_path=snapshot,
         role=role, status=result.status, size=size, mtime_ns=mtime_ns,

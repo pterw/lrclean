@@ -16,6 +16,8 @@ NAME_LIMIT = 255
 _EXT_PREFIX = "\\\\?\\"
 _EXT_UNC_PREFIX = "\\\\?\\UNC\\"
 _SEPARATORS = re.compile(r"[\\/]")
+_ESCAPED_PREFIX = _EXT_PREFIX.replace("\\", "\\\\")
+_ESCAPED_UNC_PREFIX = _EXT_UNC_PREFIX.replace("\\", "\\\\")
 
 
 def _strip_prefix(path: str) -> str:
@@ -25,6 +27,13 @@ def _strip_prefix(path: str) -> str:
     if path.startswith(_EXT_PREFIX):
         return path[len(_EXT_PREFIX):]
     return path
+
+
+def error_text(exc: Exception) -> str:
+    """Return `str(exc)` for any exception, with the escaped form of an extended path prefix removed and nothing
+    else changed."""
+    text = str(exc)
+    return text.replace(_ESCAPED_UNC_PREFIX, "\\\\\\\\").replace(_ESCAPED_PREFIX, "")
 
 
 def norm(path: str) -> str:

@@ -135,7 +135,7 @@ def _coverage_block(coverage: Mapping) -> list[str]:
 def read_generated(summary_path: str) -> str | None:
     """The `Generated:` time of a written summary.md, or None when it has no such line or cannot be read."""
     try:
-        with open(summary_path, encoding="utf-8") as handle:
+        with open(paths.fs_path(summary_path), encoding="utf-8") as handle:
             for line in handle:
                 if line.startswith(GENERATED):
                     return line[len(GENERATED):].strip()

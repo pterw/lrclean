@@ -202,6 +202,46 @@ class StageCommandTests(MoverCase):
         before = self.tree()
         self.assertEqual((self.stage(apply=False)[0], self.tree()), (2, before))
 
+    def test_rule32_stage_reads_the_list_itself_for_each_accepted_spelling(self):
+        """GIVEN the official removal list, a second file with the literal dotted name beside it holding other
+        bytes, and the list spelled plainly, with a trailing dot and with a trailing space,
+        WHEN stage dry-runs with each spelling and then with an opener that raises for a trailing-dot spelling,
+        THEN each accepted spelling exits 0 with the same output and no run reads the dotted file, while the
+        unreadable one exits 2 naming the plain list path without the extended prefix (Rule 32, #21)."""
+        literal = self.list_path + "."
+        with open(paths.fs_path(literal), "wb") as handle:
+            handle.write(b"other bytes\n")
+        self.addCleanup(os.remove, paths.fs_path(literal))
+        self.assertNotEqual(os.path.abspath(literal), literal)
+        spellings = [self.list_path, literal, self.list_path + " "]
+        opened = []
+        real_opener = self.w.opener
+
+        def opener(path):
+            opened.append(path)
+            return real_opener(path)
+
+        outputs = []
+        for spelling in spellings:
+            opened.clear()
+            with self.subTest(spelling=spelling), self.keywords(opener=opener):
+                code, out, err = self.stage(list_path=spelling, apply=False)
+            self.assertEqual((code, err), (0, ""))
+            self.assertIn(self.list_path, opened)
+            self.assertNotIn(literal, opened)
+            self.assertNotIn(self.list_path + " ", opened)
+            outputs.append(out)
+        self.assertEqual(len(set(outputs)), 1)
+
+        def denied(path):
+            raise PermissionError(13, "denied", "\\\\?\\" + path)
+
+        with self.keywords(opener=denied):
+            code, _out, err = self.stage(list_path=literal, apply=False)
+        self.assertEqual(code, 2)
+        self.assertIn(self.list_path, err)
+        self.assertNotIn("?\\", err)
+
     def test_rule32_only_is_repeatable_and_picks_rows_and_an_unknown_name_is_exit_2(self):
         """GIVEN repeatable --only source paths or an unknown path
         WHEN stage runs
@@ -1528,6 +1568,34 @@ class MoverSeamsTests(MoverCase):
             for field in mover_seams.Seams._fields[:14]:
                 with self.subTest(seam=field):
                     self.assertEqual(getattr(seams, field), getattr(self.w.seams(), field))
+
+
+class LongJournalMessageTests(unittest.TestCase):
+    def test_io_stop_names_the_existing_long_journal_under_legacy_path_handling(self):
+        """GIVEN an existing journal at a path over 260 characters where an unprefixed existence check fails,
+        WHEN cli_mover._io_stop formats an OSError carrying the prefixed name,
+        THEN it names the plain journal and does not claim nothing moved, with no prefix in the text (#21)."""
+        root = synth.long_tree(self)
+        folder = os.path.join(root, *["j" * 40] * 6)
+        journal = os.path.join(folder, f"mover-{BATCH}.jsonl")
+        self.assertGreater(len(journal), 260)
+        os.makedirs(paths.fs_path(folder))
+        with open(paths.fs_path(journal), "wb") as handle:
+            handle.write(b"")
+        real_exists = os.path.exists
+
+        def exists(target):
+            if isinstance(target, str) and not target.startswith("\\\\?\\") and len(target) >= 260:
+                return False
+            return real_exists(target)
+        run = SimpleNamespace(args=SimpleNamespace(command="stage"), journals=[journal], exists=exists)
+        exc = OSError(2, "synthetic failure", "\\\\?\\" + journal)
+        message = cli_mover._io_stop(run, exc)
+        self.assertIn(journal, message)
+        self.assertIn("holds the state", message)
+        self.assertNotIn("nothing moved", message)
+        self.assertNotIn("?\\", message)
+
 
 EXTENDED = "\\\\?\\"
 FILE_LIMIT, FOLDER_LIMIT = 260, 248  # an unprefixed path this long fails on a machine without long-path support

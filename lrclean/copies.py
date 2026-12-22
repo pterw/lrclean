@@ -50,10 +50,10 @@ class Built(NamedTuple):
 def _purged_rows(path: str):
     """Yield (bytes, sha256) pairs for purged reject rows in a purge result CSV, raising PurgeResultError if malformed."""
     try:
-        with open(path, newline="", encoding="utf-8-sig") as handle:
+        with open(paths.fs_path(path), newline="", encoding="utf-8-sig") as handle:
             table = list(csv.reader(handle))
     except (OSError, UnicodeError, csv.Error) as error:
-        raise PurgeResultError(f"{path}: {error}") from error
+        raise PurgeResultError(f"{path}: {paths.error_text(error)}") from error
     if not table or tuple(table[0]) != mover_journal.COLUMNS:
         raise PurgeResultError(f"{path}: the header is not {', '.join(mover_journal.COLUMNS)}")
     for row in (r for r in table[1:] if r):
@@ -69,12 +69,12 @@ def _purged_rows(path: str):
 def read_purged(out_dir: str) -> Purged:
     """Read all purge-<batch>.csv files in out_dir and return a Purged summary indexed by file size."""
     try:
-        names = sorted(n for n in os.listdir(out_dir) if n.startswith("purge-") and n.endswith(".csv")
+        names = sorted(n for n in os.listdir(paths.fs_path(out_dir)) if n.startswith("purge-") and n.endswith(".csv")
                        and mover_files.valid_batch(n[len("purge-"):-len(".csv")]))
     except FileNotFoundError:
         return Purged({}, 0, 0)
     except OSError as error:
-        raise PurgeResultError(f"{out_dir}: {error}") from error
+        raise PurgeResultError(f"{out_dir}: {paths.error_text(error)}") from error
     by_size: dict[int, set[str]] = {}
     counted = 0
     for name in names:

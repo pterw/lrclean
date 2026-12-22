@@ -206,6 +206,29 @@ class ConfigTests(CliCase):
                 except config.ConfigError as exc:
                     self.fail(f"refused: {exc}")
 
+    def test_load_config_reads_a_config_in_a_folder_whose_name_ends_in_a_dot(self):
+        """GIVEN a valid config.json and a missing config.json in folders whose names end in a dot,
+        WHEN config.load_config reads each,
+        THEN the first loads the configuration through the path rule and the second raises ConfigError naming the
+        plain path without the extended prefix (#21)."""
+        root = synth.long_tree(self)
+        folder = os.path.join(root, "w.")
+        path = os.path.join(folder, "config.json")
+        os.makedirs(paths.fs_path(folder))
+        with open(paths.fs_path(path), "w", encoding="utf-8", newline="\n") as handle:
+            json.dump(self.config, handle)
+        self.assertNotEqual(os.path.abspath(path), path)
+        cfg = config.load_config(path)
+        self.assertEqual(cfg.photo_root, self.config["photo_root"])
+        empty = os.path.join(root, "empty.")
+        os.makedirs(paths.fs_path(empty))
+        missing = os.path.join(empty, "config.json")
+        with self.assertRaises(config.ConfigError) as caught:
+            config.load_config(missing)
+        message = str(caught.exception)
+        self.assertTrue(message.startswith(missing), message)
+        self.assertNotIn("?\\", message)
+
     def test_every_key_is_required_and_named(self):
         """GIVEN a config missing any required key,
         WHEN catalogs runs,

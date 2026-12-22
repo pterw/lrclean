@@ -197,6 +197,57 @@ class LinkRefusalTest(unittest.TestCase):
                 self.assertEqual(refusal.code, 2)
                 self.assertIn(folder, refusal.message)
 
+    def test_link_refusal_tests_the_prefixed_path_of_each_folder(self):
+        """GIVEN a tool folder whose base ends in a dot and recording is_link and listdir seams,
+        WHEN link_refusal checks the tool folders and snapshot folders,
+        THEN every seam receives paths.fs_path of its folder while the refusal names the plain folder (#21)."""
+        base = os.path.join(os.path.abspath(os.sep), "tool.")
+        work = os.path.join(base, "work")
+        snapshots = os.path.join(work, "catalogs")
+        folders = [base, work, snapshots, os.path.join(work, "staging"), os.path.join(work, "journal"),
+                   os.path.join(base, "out")]
+        snapshot = os.path.join(snapshots, "shoot-a-x")
+        self.assertNotEqual(os.path.abspath(base), base)
+        for linked in (folders[-1], snapshot):
+            with self.subTest(linked=linked):
+                is_link_calls, listdir_calls = [], []
+
+                def is_link(path, linked=linked):
+                    is_link_calls.append(path)
+                    return path == paths.fs_path(linked)
+
+                def listdir(path):
+                    listdir_calls.append(path)
+                    return ["shoot-a-x"]
+
+                refusal = link_refusal(base, is_link, listdir)
+                self.assertEqual(refusal.code, 2)
+                if linked == snapshot:
+                    self.assertEqual(listdir_calls, [paths.fs_path(snapshots)])
+                    self.assertEqual(is_link_calls, [paths.fs_path(f) for f in (*folders, snapshot)])
+                else:
+                    self.assertEqual(listdir_calls, [])
+                    self.assertEqual(is_link_calls, [paths.fs_path(f) for f in folders])
+                self.assertIn(linked, refusal.message)
+                self.assertNotIn("?\\", refusal.message)
+        with self.subTest("unlistable snapshots"):
+            is_link_calls, listdir_calls = [], []
+
+            def is_link(path):
+                is_link_calls.append(path)
+                return False
+
+            def unlistable(path):
+                listdir_calls.append(path)
+                raise PermissionError(13, "denied", path)
+
+            refusal = link_refusal(base, is_link, unlistable)
+            self.assertEqual(refusal.code, 2)
+            self.assertEqual(listdir_calls, [paths.fs_path(snapshots)])
+            self.assertEqual(is_link_calls, [paths.fs_path(folder) for folder in folders])
+            self.assertTrue(refusal.message.startswith(snapshots), refusal.message)
+            self.assertNotIn("?\\", refusal.message)
+
 
 class LinkMessageTest(unittest.TestCase):
     """Exit 2 names where a link points, and a catalog's snapshot folder gets its own sentence."""

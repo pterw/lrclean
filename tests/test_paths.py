@@ -151,6 +151,38 @@ class FsPathTests(unittest.TestCase):
             self.assertEqual(handle.read(), b"raw")
 
 
+class ErrorTextTests(unittest.TestCase):
+    def test_error_text_removes_the_escaped_extended_prefix_from_any_exception_and_keeps_the_rest(self):
+        """GIVEN a prefixed drive name, a prefixed UNC name, a two-name os.replace error with both names prefixed,
+        a plain name, an unnamed error and a ValueError,
+        WHEN paths.error_text formats each,
+        THEN each result equals the whole expected text, with only the escaped prefix removed (#21)."""
+        drive = "C:\\shoot-a\\IMG_0001.ARW"
+        unc = "\\\\srv\\share\\a"
+        second = "C:\\shoot-a\\IMG_0002.ARW"
+        prefixed_drive = "\\\\?\\" + drive
+        prefixed_unc = "\\\\?\\UNC\\" + unc[2:]
+        prefixed_second = "\\\\?\\" + second
+        two_names = OSError(13, "denied", prefixed_drive, None, prefixed_second)
+        self.assertEqual((two_names.filename, two_names.filename2), (prefixed_drive, prefixed_second))
+        cases = (
+            ("prefixed drive name", OSError(2, "No such file or directory", prefixed_drive),
+             str(OSError(2, "No such file or directory", drive))),
+            ("prefixed UNC name", OSError(2, "No such file or directory", prefixed_unc),
+             str(OSError(2, "No such file or directory", unc))),
+            ("two names as os.replace raises them", two_names,
+             str(OSError(13, "denied", drive, None, second))),
+            ("plain name", OSError(2, "No such file or directory", drive),
+             str(OSError(2, "No such file or directory", drive))),
+            ("error without a name", OSError(2, "No such file or directory"),
+             str(OSError(2, "No such file or directory"))),
+            ("ValueError", ValueError("bad value"), "bad value"),
+        )
+        for label, error, expected in cases:
+            with self.subTest(label):
+                self.assertEqual(paths.error_text(error), expected)
+
+
 class BadPartTests(unittest.TestCase):
     def test_a_name_ending_in_a_dot_or_a_space_is_named_and_others_pass(self):
         """GIVEN paths with names ending in a dot or a space, dot parts and ordinary names,

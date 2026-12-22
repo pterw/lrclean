@@ -8,7 +8,7 @@ import unittest
 from unittest import mock
 
 import synth
-from lrclean import cli_common, paths, store
+from lrclean import cli_analysis, cli_common, paths, store
 from test_cli import NOW, CliCase, fresh_cli
 
 
@@ -563,6 +563,33 @@ class VerifyFolderTests(CliCase):
             self.assertIn(lib2, err)
             self.assertNotIn("device numbers", err)
             self.assertEqual(reads, [])
+
+
+class OldNoteTests(unittest.TestCase):
+    def test_old_report_and_rejects_notes_reach_a_dotted_out_folder_and_name_it_plain(self):
+        """GIVEN a tool folder whose name ends in a dot and an out folder holding each summary with a Generated line,
+        WHEN cli_analysis._old_report_note and _old_rejects_note format the note,
+        THEN each note is not empty, holds the generation time, and names the plain out folder (#21)."""
+        root = synth.long_tree(self)
+        base = os.path.join(root, "w.")
+        out = os.path.join(base, "out")
+        os.makedirs(paths.fs_path(out))
+        self.assertNotEqual(paths.fs_path(out), out)
+        cases = (
+            ("report", "summary.md", "2026-01-02T03:04:05Z",
+             lambda base: cli_analysis._old_report_note(base)),
+            ("rejects", "rejects-summary.md", "2026-01-03T04:05:06Z",
+             lambda base: cli_analysis._old_rejects_note(base, "rejects-summary.md")),
+        )
+        for label, name, generated, note_of in cases:
+            with self.subTest(label):
+                summary = os.path.join(out, name)
+                with open(paths.fs_path(summary), "w", encoding="utf-8", newline="\n") as handle:
+                    handle.write(f"# Summary\n\nGenerated: {generated}\n")
+                note = note_of(base)
+                self.assertTrue(note, label)
+                self.assertIn(generated, note)
+                self.assertIn(out, note)
 
 
 if __name__ == "__main__":

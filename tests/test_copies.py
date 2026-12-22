@@ -4,7 +4,9 @@ import tempfile
 import types
 import unittest
 from collections import Counter
+from unittest import mock
 
+import synth
 from lrclean import copies, paths, reject_archive, reject_twin
 from lrclean.backup_plan import Row
 from lrclean.classify import Coverage
@@ -486,6 +488,42 @@ class PurgedTest(unittest.TestCase):
             purged = copies.read_purged(out)
         self.assertEqual(dict(purged.by_size), {10: frozenset({self.SHA}), 20: frozenset({"cd" * 32})})
         self.assertEqual((purged.results, purged.rejects), (2, 2))
+
+    def test_read_purged_lists_a_folder_whose_name_ends_in_a_dot(self):
+        """GIVEN a purge result CSV in an out folder whose name ends in a dot,
+        WHEN copies.read_purged reads it, reads a wrong-header CSV, or listdir raises,
+        THEN it finds the valid file through the path rule and names the plain out folder without the prefix (#21)."""
+        root = synth.long_tree(self)
+        out = os.path.join(root, "w.")
+        path = os.path.join(out, "purge-20260101T000000Z.csv")
+        os.makedirs(paths.fs_path(out))
+        with open(paths.fs_path(path), "w", encoding="utf-8-sig", newline="") as handle:
+            writer = csv.writer(handle)
+            writer.writerow(COLUMNS)
+            writer.writerow(self.row())
+        self.assertNotEqual(os.path.abspath(path), path)
+        purged = copies.read_purged(out)
+        self.assertEqual(dict(purged.by_size), {10: frozenset({self.SHA})})
+        self.assertEqual((purged.results, purged.rejects), (1, 1))
+
+        bad = os.path.join(out, "purge-20260102T000000Z.csv")
+        with open(paths.fs_path(bad), "w", encoding="utf-8-sig", newline="") as handle:
+            writer = csv.writer(handle)
+            writer.writerow(("junk",))
+        with self.assertRaises(copies.PurgeResultError) as caught:
+            copies.read_purged(out)
+        self.assertIn(bad, str(caught.exception))
+        self.assertNotIn("?\\", str(caught.exception))
+
+        def denied_listdir(received):
+            raise PermissionError(13, "denied", received)
+
+        with mock.patch.object(copies.os, "listdir", denied_listdir), \
+                self.assertRaises(copies.PurgeResultError) as caught:
+            copies.read_purged(out)
+        message = str(caught.exception)
+        self.assertTrue(message.startswith(out), message)
+        self.assertNotIn("?\\", message)
 
     def test_no_result_file_gives_nothing(self):
         """GIVEN an output directory with no purge result CSV files

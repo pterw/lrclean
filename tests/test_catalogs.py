@@ -182,6 +182,52 @@ class TestSnapshot(Tmp):
             self.assertTrue(os.path.exists(snap + "-wal"))
             self.assertTrue(os.path.exists(snap + "-shm"))
 
+    def test_a_tool_folder_below_the_neighbour_of_a_dotted_folder_does_not_refuse_the_catalog(self):
+        """GIVEN a catalog in a folder named Shoot. with a plain folder Shoot beside it, a work folder below the
+        plain folder, and later a work folder inside Shoot.,
+        WHEN snapshot_catalog runs for each,
+        THEN the first makes the snapshot while the second is still refused as inside the catalog's folder (#21)."""
+        root = synth.long_tree(self)
+        dotted = os.path.join(root, "Shoot.")
+        plain = os.path.join(root, "Shoot")
+        os.makedirs(paths.fs_path(dotted))
+        os.makedirs(plain)
+        seed = os.path.join(root, "seed.lrcat")
+        synth.make_catalog(seed, [])
+        source = os.path.join(dotted, "main.lrcat")
+        shutil.copyfile(seed, paths.fs_path(source))
+        self.assertNotEqual(os.path.abspath(source), source)
+        work = os.path.join(plain, "tool", "work")
+        os.makedirs(paths.fs_path(work))
+        snapshot = catalogs.snapshot_catalog(source, work, NONE_RUNNING)
+        self.assertTrue(os.path.exists(paths.fs_path(snapshot)))
+        inside = os.path.join(dotted, "tool", "work")
+        os.makedirs(paths.fs_path(inside))
+        with self.assertRaisesRegex(ValueError, "inside the catalog's folder"):
+            catalogs.snapshot_catalog(source, inside, NONE_RUNNING)
+
+    def test_a_stat_failure_for_a_catalog_in_a_dotted_folder_names_the_plain_catalog(self):
+        """GIVEN a catalog in a folder named Shoot. and a stat that raises PermissionError for the path it receives,
+        WHEN snapshot_catalog runs,
+        THEN ValueError names the plain catalog path without the extended prefix (#21)."""
+        root = synth.long_tree(self)
+        folder = os.path.join(root, "Shoot.")
+        source = os.path.join(folder, "main.lrcat")
+        os.makedirs(paths.fs_path(folder))
+        self.assertNotEqual(paths.fs_path(source), source)
+        seen = []
+
+        def denied(path):
+            seen.append(path)
+            raise PermissionError(13, "denied", path)
+
+        with self.assertRaises(ValueError) as caught:
+            catalogs.snapshot_catalog(source, self.work, NONE_RUNNING, stat=denied)
+        self.assertEqual(seen, [paths.fs_path(source)])
+        message = str(caught.exception)
+        self.assertIn(source, message)
+        self.assertNotIn("?\\", message)
+
     def test_earlier_snapshot_files_are_replaced_and_nothing_else_deleted_rule_6(self):
         """GIVEN an earlier snapshot with -wal/-shm and unrelated neighbour files,
         WHEN source -wal/-shm are removed and snapshot_catalog re-runs,
@@ -752,7 +798,7 @@ class TestUnreadableReasons(Tmp):
             source, extra = self.build(name)
             sources[name] = source
             if name == "copy_failed":
-                with mock.patch("shutil.copyfile", side_effect=OSError("disk full")):
+                with mock.patch("shutil.copyfile", side_effect=OSError(28, "disk full", "\\\\?\\" + source)):
                     ids = self.scan(conn, [os.path.dirname(source)], **extra)
             else:
                 ids = self.scan(conn, [os.path.dirname(source)], **extra)
@@ -776,6 +822,7 @@ class TestUnreadableReasons(Tmp):
                 reason = rows[source]["reason"]
                 self.assertEqual(rows[source]["status"], "unreadable")
                 self.assertIn(UNREADABLE_REASONS[name], reason)
+                self.assertNotIn("?\\", reason)
                 self.assertIn("\n", DENIED_TEXT)
                 self.assertNotIn("\n", reason)  # one line, though the error text holds a newline
                 if name.startswith("attributes"):

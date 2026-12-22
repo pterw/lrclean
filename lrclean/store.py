@@ -54,7 +54,7 @@ class NotReady(Exception):
 
 def _connect_existing(db_path: str) -> sqlite3.Connection:
     """Open the given path without creation, reporting missing only for confirmed disappearance."""
-    path = db_path.replace(os.sep, "/")
+    path = paths.fs_path(db_path).replace(os.sep, "/")
     # A UNC or extended path keeps both leading slashes after an empty URI authority.
     prefix = "file://" if path.startswith("//") else "file:"
     try:
@@ -62,7 +62,7 @@ def _connect_existing(db_path: str) -> sqlite3.Connection:
     except sqlite3.OperationalError as exc:
         if getattr(exc, "sqlite_errorcode", 0) & 0xff == sqlite3.SQLITE_CANTOPEN:
             try:
-                os.stat(db_path)
+                os.stat(paths.fs_path(db_path))
             except FileNotFoundError:
                 raise NotReady("missing") from exc
             except OSError:
@@ -76,9 +76,9 @@ def open_existing(db_path: str, *, read_only: bool) -> sqlite3.Connection:
     Raises `NotReady("missing")` when nothing exists at `db_path`, or `NotReady("older")` when any
     column of `TABLES` is absent. Never creates, migrates, changes journal mode, or commits.
     """
-    if not os.path.exists(db_path):
+    if not os.path.exists(paths.fs_path(db_path)):
         raise NotReady("missing")
-    has_wal = os.path.exists(db_path + "-wal")
+    has_wal = os.path.exists(paths.fs_path(db_path + "-wal"))
     conn = _connect_existing(db_path)
     try:
         if read_only and has_wal:
@@ -99,8 +99,8 @@ def connect(db_path: str) -> sqlite3.Connection:
     """Open or create the SQLite work database at `db_path`, migrate schema, and return the connection."""
     folder = os.path.dirname(db_path)
     if folder:
-        os.makedirs(folder, exist_ok=True)
-    conn = sqlite3.connect(db_path)
+        os.makedirs(paths.fs_path(folder), exist_ok=True)
+    conn = sqlite3.connect(paths.fs_path(db_path))
     try:
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL")

@@ -50,20 +50,21 @@ def _busy_stop(run: cli_common._Run, exc: Exception) -> str:
 
 def _reserve_stop(run: cli_common._Run, exc: OSError) -> str:
     """Format the failure to establish the work-folder reservation, naming its cause."""
-    return f"{run.args.command} cannot reserve its work folder ({exc}); nothing was done"
+    return f"{run.args.command} cannot reserve its work folder ({paths.error_text(exc)}); nothing was done"
 
 
 def _close_stop(run: cli_common._Run, exc: OSError) -> str:
     """Format the failure to close the work-folder reservation after the command ran."""
-    return (f"{run.args.command} ran, but its work-folder reservation could not be closed ({exc}); "
+    return (f"{run.args.command} ran, but its work-folder reservation could not be closed "
+            f"({paths.error_text(exc)}); "
             "the command's effects stand, so check the batch and the journal before trying again")
 
 
 def _io_stop(run: cli_common._Run, exc: OSError) -> str:
     """Format the error message for an OSError, naming the active journal path if one exists."""
-    head = f"{run.args.command} stopped on an error ({exc})"
+    head = f"{run.args.command} stopped on an error ({paths.error_text(exc)})"
     journal = next(iter(run.journals), None)
-    if journal is None or not run.exists(journal):
+    if journal is None or not run.exists(paths.fs_path(journal)):
         return f"{head}: no journal was written and nothing moved"
     return f"{head}: the journal {journal} holds the state; the next undo or purge reads it"
 
@@ -86,7 +87,7 @@ def _read_bytes(run: cli_common._Run, path: str) -> bytes:
         with run.opener(path) as handle:
             return handle.read()
     except OSError as exc:
-        raise config.ConfigError(path, f"cannot be read ({exc})") from exc
+        raise config.ConfigError(path, f"cannot be read ({paths.error_text(exc)})") from exc
 
 
 _REASONS = {
@@ -186,7 +187,7 @@ def _load_journal(run: cli_common._Run):
     try:
         lines = mover_journal.read_journal(journal.path, ctx)
     except OSError as exc:
-        raise config.ConfigError(journal.path, f"the journal cannot be read ({exc})") from exc
+        raise config.ConfigError(journal.path, f"the journal cannot be read ({paths.error_text(exc)})") from exc
     if not any(line["event"] == "start" for line in lines):
         raise config.ConfigError(journal.path, "the journal has no start line")
     return ctx, journal, mover_journal.entries(lines)
@@ -220,7 +221,7 @@ def _prepare_stage_selection(run: cli_common._Run) -> tuple[mover_list.ListKind,
     """Read, approve, and select rows from the removal list; return `(listing, computed, roots, shared, chosen)`."""
     args = run.args
     listing = mover_list.check_list_path(args.list, run.base)
-    data = _read_bytes(run, args.list)
+    data = _read_bytes(run, os.path.join(run.base, "out", listing.name))
     computed = mover_list.list_sha256(data)
     cli_common._refuse(mover_gate.list_approved(computed, args.approved_sha256))
     roots = cli_common._require_archive_roots(run)
@@ -288,7 +289,8 @@ def _show_stopped_stage(run: cli_common._Run, outcome, batch: str, ctx, journal)
             mover_journal.write_results(results_path, "stage", lines, ctx)
             wrote_results = True
         except OSError as exc:
-            print(f"stage stopped: results file could not be written ({exc}); read {journal.path}", file=sys.stderr)
+            print(f"stage stopped: results file could not be written ({paths.error_text(exc)}); "
+                  f"read {journal.path}", file=sys.stderr)
     _finished(batch, journal, results_path if wrote_results else None)
     if wrote_results:
         print(f"results written to out/stage-{batch}.csv", file=sys.stderr)
