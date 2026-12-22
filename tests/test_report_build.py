@@ -1,6 +1,7 @@
 import ast
 import contextlib
 import copy
+import dataclasses
 import importlib
 import importlib.util
 import io
@@ -16,6 +17,7 @@ from unittest import mock
 import synth
 from lrclean import (catalog_views, catalogs, classify, cli, hashing, inventory, paths, report,
                      report_build, scan_state, store)
+from lrclean.config import Config
 
 NOW = "2026-02-03T04:05:06Z"
 
@@ -90,21 +92,9 @@ def _make_world(top: str, *, include_second_lib: bool = False):
     }
 
 
-def _report_config(world: dict) -> report_build.ReportConfig:
-    """Build a `ReportConfig` from a synthetic `world` dict."""
-    cfg = world["config"]
-    return report_build.ReportConfig(
-        library_roots=cfg["library_roots"],
-        backup_roots=cfg["backup_roots"],
-        catalog_roots=cfg["catalog_roots"],
-        photo_root=cfg["photo_root"],
-        group_depth=cfg["group_depth"],
-        exclude=cfg["exclude"],
-        own_dir=world["base"],
-        live_catalog=cfg["live_catalog"],
-        old_states=cfg["old_states"],
-        excluded_catalogs=cfg["excluded_catalogs"],
-    )
+def _report_config(world: dict) -> Config:
+    """Build a `Config` from a synthetic `world` dict."""
+    return Config(**world["config"], archive_roots=None)
 
 
 def _populate_db(world: dict, *, do_inventory: bool = True, do_hash: bool = True):
@@ -178,6 +168,7 @@ class ReportBuildTests(unittest.TestCase):
             result = report_build.build_report(
                 conn,
                 _report_config(world),
+                world["base"],
                 stat=os.stat,
                 exists=exists,
                 scandir=os.scandir,
@@ -269,6 +260,7 @@ class ReportBuildTests(unittest.TestCase):
             result = report_build.build_report(
                 conn,
                 _report_config(world),
+                world["base"],
                 stat=os.stat,
                 exists=rec_exists,
                 scandir=os.scandir,
@@ -315,6 +307,7 @@ class ReportBuildTests(unittest.TestCase):
         result = report_build.build_report(
             conn,
             _report_config(world),
+            world["base"],
             stat=os.stat,
             exists=exists,
             scandir=os.scandir,
@@ -352,7 +345,7 @@ class ReportBuildTests(unittest.TestCase):
             conn = _populate_db(world, do_inventory=False)
             self.addCleanup(conn.close)
             with self.assertRaises(report_build.ReportNotFresh) as ctx:
-                report_build.build_report(conn, _report_config(world), now=lambda: NOW)
+                report_build.build_report(conn, _report_config(world), world["base"], now=lambda: NOW)
             self.assertIs(ctx.exception.note_old_report, False)
             self.assertIn("run inventory first", str(ctx.exception))
             self.assertIn(world["lib"], str(ctx.exception))
@@ -383,7 +376,7 @@ class ReportBuildTests(unittest.TestCase):
             conn.commit()
             self.assertTrue(conn.execute('SELECT 1 FROM "file" WHERE device IS NULL LIMIT 1').fetchone())
             with self.assertRaises(report_build.ReportNotFresh) as ctx:
-                report_build.build_report(conn, _report_config(world), now=lambda: NOW)
+                report_build.build_report(conn, _report_config(world), world["base"], now=lambda: NOW)
             self.assertIs(ctx.exception.note_old_report, True)
             self.assertIn("catalogs were scanned after the files", str(ctx.exception))
             self.assertNotIn("must not be acted on", str(ctx.exception))
@@ -399,7 +392,7 @@ class ReportBuildTests(unittest.TestCase):
             scan_id = store.begin_scan(conn, world["lib"], "files", now=lambda: NOW)
             store.finish_scan(conn, scan_id, "complete", now=lambda: NOW)
             with self.assertRaises(report_build.ReportNotFresh) as ctx:
-                report_build.build_report(conn, _report_config(world), now=lambda: NOW)
+                report_build.build_report(conn, _report_config(world), world["base"], now=lambda: NOW)
             self.assertIs(ctx.exception.note_old_report, True)
             self.assertIn("was last scanned by an earlier inventory run", str(ctx.exception))
             self.assertIn(lib2, str(ctx.exception))
@@ -410,9 +403,9 @@ class ReportBuildTests(unittest.TestCase):
             conn = _populate_db(world)
             self.addCleanup(conn.close)
             missing_live = os.path.join(world["cats"], "missing-live.lrcat")
-            bad_cfg = report_build.ReportConfig(**{**_report_config(world).__dict__, "live_catalog": missing_live})
+            bad_cfg = dataclasses.replace(_report_config(world), live_catalog=missing_live)
             with self.assertRaises(report_build.ReportNotFresh) as ctx:
-                report_build.build_report(conn, bad_cfg, now=lambda: NOW)
+                report_build.build_report(conn, bad_cfg, world["base"], now=lambda: NOW)
             self.assertIs(ctx.exception.note_old_report, True)
             self.assertIn("live_catalog", str(ctx.exception))
             self.assertIn(missing_live, str(ctx.exception))
@@ -423,9 +416,9 @@ class ReportBuildTests(unittest.TestCase):
             conn = _populate_db(world)
             self.addCleanup(conn.close)
             missing_old = os.path.join(world["cats"], "missing-old.lrcat")
-            bad_cfg = report_build.ReportConfig(**{**_report_config(world).__dict__, "old_states": [missing_old]})
+            bad_cfg = dataclasses.replace(_report_config(world), old_states=[missing_old])
             with self.assertRaises(report_build.ReportNotFresh) as ctx:
-                report_build.build_report(conn, bad_cfg, now=lambda: NOW)
+                report_build.build_report(conn, bad_cfg, world["base"], now=lambda: NOW)
             self.assertIs(ctx.exception.note_old_report, True)
             self.assertIn("old_states", str(ctx.exception))
             self.assertIn(missing_old, str(ctx.exception))
@@ -444,7 +437,7 @@ class ReportBuildTests(unittest.TestCase):
             conn.commit()
             self.assertTrue(conn.execute('SELECT 1 FROM "file" WHERE device IS NULL LIMIT 1').fetchone())
             with self.assertRaises(report_build.ReportNotFresh) as ctx:
-                report_build.build_report(conn, _report_config(world), now=lambda: NOW)
+                report_build.build_report(conn, _report_config(world), world["base"], now=lambda: NOW)
             self.assertIs(ctx.exception.note_old_report, True)
             self.assertTrue(str(ctx.exception).startswith("run inventory again, then hash:"), str(ctx.exception))
             self.assertIn(world["backup"], str(ctx.exception))
@@ -456,6 +449,9 @@ class ReportBuildTests(unittest.TestCase):
         THEN summary.md and all 11 CSV files are byte-identical."""
         world = _make_world(self.top)
         base = world["base"]
+        world["config"]["catalog_roots"] = [self.top]
+        with open(os.path.join(base, "work", "config.json"), "w", encoding="utf-8", newline="\n") as handle:
+            json.dump(world["config"], handle)
         for cmd in ("catalogs", "inventory", "hash"):
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
                 code = cli.main(
@@ -480,7 +476,8 @@ class ReportBuildTests(unittest.TestCase):
         out_direct = os.path.join(self.top, "out_direct")
         conn = store.connect(os.path.join(base, "work", "lrclean.sqlite"))
         self.addCleanup(conn.close)
-        result = report_build.build_report(conn, _report_config(world), now=lambda: NOW)
+        result = report_build.build_report(conn, _report_config(world), world["base"], now=lambda: NOW)
+        self.assertEqual(result.coverage["limiting"], [])
         report.write_report(out_direct, result.sections, result.coverage, result.limits)
         direct_bytes = _snapshot_dir(out_direct)
 

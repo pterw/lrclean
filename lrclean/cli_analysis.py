@@ -101,22 +101,9 @@ def _old_report_note(base: str) -> str:
 
 def _report(run: cli_common._Run) -> int:
     """Execute the `report` subcommand, write all 11 report sections to `out/`, and return `OK`."""
-    cfg = run.cfg
-    config = report_build.ReportConfig(
-        library_roots=cfg.library_roots,
-        backup_roots=cfg.backup_roots,
-        catalog_roots=cfg.catalog_roots,
-        photo_root=cfg.photo_root,
-        group_depth=cfg.group_depth,
-        exclude=cfg.exclude,
-        own_dir=run.base,
-        live_catalog=cfg.live_catalog,
-        old_states=cfg.old_states,
-        excluded_catalogs=cfg.excluded_catalogs,
-    )
     try:
         result = report_build.build_report(
-            run.conn, config, stat=run.stat, exists=run.exists, scandir=run.scandir, now=run.now,
+            run.conn, run.cfg, run.base, stat=run.stat, exists=run.exists, scandir=run.scandir, now=run.now,
         )
     except report_build.ReportNotFresh as exc:
         message = f"{exc}{_old_report_note(run.base)}" if exc.note_old_report else str(exc)
