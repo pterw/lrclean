@@ -142,6 +142,10 @@ from the per-shoot catalogs by id, each write proved by counts before and after.
 
 - `purge` cannot be undone: only the two archive copies remain.
 - A sync client deletes the cloud copy of a file that is moved out of a synced folder.
+- At most one `stage --apply`, `undo --apply` or `purge --apply` runs in one tool folder on this computer at a
+  time. A second mover apply is refused with exit 6 and changes nothing: let the active run finish and check the
+  batch before trying again. Dry runs do not reserve the folder; older versions, other computers, separate tool
+  folders on the same library and external programs are not coordinated.
 - Windows only.
 - `stage` (dry-run and `--apply`) requires an NTFS volume only for the resolved `photo_root` source and
   tool/staging volumes (exFAT, FAT32 and unidentified volumes are refused with exit 2 before opening the work

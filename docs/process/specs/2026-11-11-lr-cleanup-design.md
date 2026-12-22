@@ -778,12 +778,21 @@ to 27, 29 and 30) are not repeated here; B2 checks their result again but does n
     `.lock` (3) and incomplete coverage (4, read from the latest `catalogs` scan as `stage` reads it); it
     skips the freshness test of rule 34 and nothing else of it, and its sources for the path tests are the original
     paths its journal records. `undo` makes none of the whole-run ones and checks no configured root so a staged batch
-    can always go back, keeping only the link test of rule 38 (rule 40). A
-    refusal changes nothing, in `out/` included, and says what to run. The configuration refusals, with the link
-    check of the four required roots, run before the tool-folder link test of rule 38, which comes before every
-    refusal above (a linked `archive_roots` is refused with the archive roots), and, for `stage` and `purge`,
-    every refusal that needs no database (approval, archive roots, configuration, Lightroom) runs before the work
-    database is opened.
+    can always go back, keeping only the link test of rule 38 (rule 40) and, for `undo --apply`, the reservation below,
+    which refuses it while another mover apply runs in the tool folder. A refusal changes nothing, in `out/` included,
+    and says what to run. The configuration refusals, with the link check of the four required roots, run before the
+    tool-folder link test of rule 38, which comes before every refusal above (a linked `archive_roots` is refused with
+    the archive roots), and, for `stage` and `purge`, every refusal that needs no database (approval, archive roots,
+    configuration, Lightroom) runs before the work database is opened. After those configuration and link checks, and
+    before a mover command reads its list or journal or decides from either, an `--apply` run of `stage`, `undo` or
+    `purge` reserves the tool folder's `work` directory (rule 38). The reservation spans the whole command, including
+    the last journal and results writes, pruning and error recovery, and is released on return, error or process
+    termination, except while a worker started by `watch` still runs (rule 38). Contention is exit 6, names the command
+    and advises letting the other mover finish and checking the batch before retrying, and changes nothing; it takes
+    precedence over an invalid approval or a missing journal, which are refused with exit 2 only once the reservation is
+    held. Inability to establish the guard (the work directory cannot be stat-ed, its file index is zero, or the system
+    gives no mutex) is exit 6 naming the cause and has no command effects. A dry run bypasses the reservation and may
+    see a changing state.
 34. **Fresh evidence (rule 25 again).** A run is stale when the removal list was made from scans that are not the
     latest ones. `stage` therefore requires `out/rejects-summary.md` to exist (the reject check removes it before it
     replaces the list, so a run that stopped half way leaves none) and the scans it names (kind, id) to be exactly
@@ -862,6 +871,16 @@ to 27, 29 and 30) are not repeated here; B2 checks their result again but does n
     The six folders (these five and `work/catalogs`, rule 6) are tested for a link before `work/catalogs` is
     listed, so a link is named as a link even when its target cannot be listed; a folder that is no link and
     cannot be listed is refused as in rule 6.
+    B2 creates no lock file: the reservation of rule 33 is a Windows named mutex
+    `Global\lrclean-mover-<volume>-<file index>` for the existing `work` directory, identified by its `st_dev` and
+    full `st_ino` as plain decimal integers and never by path spelling, batch, user or command. Only the creator
+    proceeds; an existing name is refused after closing the contender's handle, and a third party holding the name
+    can cause a refusal. The command and every worker `watch` starts share the reservation: a worker retains its
+    reference before its thread starts and releases it in its `finally`; a `RuntimeError` from thread start means
+    no thread runs and releases that reference, while any other launch error keeps it, preferring refusal through
+    process exit to releasing early. The last release closes the handle once, including on early returns and
+    exceptions. A stalled watcher that returns or unwinds does not admit a contender while its worker could still
+    write; rule 43 still aborts at once and no stalled thread is joined indefinitely.
 39. **Journal.** `work/journal/mover-<batch>.jsonl` is created when `stage --apply` starts, never rewritten, only
     appended, and each line is flushed to disk before the step it announces (the writer of rule 21). Its first line
     records the batch, the list's SHA-256 and the approved one, the scan ids of rule 34 and the start time. Per file
@@ -881,7 +900,9 @@ to 27, 29 and 30) are not repeated here; B2 checks their result again but does n
     any other invalid line, and any line whose event is unknown, stops the command that reads it, exit 2. That is
     the only journal fault that ends a command: a `begin` with no `end` that cannot be placed (rule 40) holds or
     refuses its row (`unplaced`, exit 6, rule 44) and the command goes on with the other rows. `purge` and `undo`
-    read the journal and nothing else of `stage`: they trust no earlier output.
+    read the journal and nothing else of `stage`: they trust no earlier output. An apply run holds the reservation of
+    rule 33 before it reads or appends a journal, so two such runs cannot interleave lines; dry runs, older versions
+    and other computers are not covered (rule 33 gives the order and the advice).
 40. **Undo.** `undo <batch>` reads the journal and replays it backwards, newest file first, row by row. A row is
     restored only when every one of its files is still staged: the staged file exists with the journal's size, time
     and file index, and its original path does not exist (nothing is ever overwritten); otherwise the whole row is
@@ -961,8 +982,10 @@ to 27, 29 and 30) are not repeated here; B2 checks their result again but does n
     CSV write, and announces the results file only when created), or stopped on a file-system error during `--apply`
     (a rename, a removal or a journal
     line that fails: the output names the journal that holds the state, or says that none was written and nothing
-    moved; the next `undo` or `purge` places an open step by looking, rule 40). A held row is expected and is not
-    a fault of the tool: the owner reads it before the next step.
+    moved; the next `undo` or `purge` places an open step by looking, rule 40). The reservation's contention and
+    acquisition refusals are exit 6 as rule 33 says; a close error is exit 6 after a command that returned, while
+    when the command raised, its own exit code stands. A command error is never reported as a lock error. A held
+    row is expected and is not a fault of the tool: the owner reads it before the next step.
 45. **Paired JPEGs (R7) are not in this phase.** B2 moves only the rows of the reject check's list and their
     sidecars (a JPEG that Lightroom records as a raw's sidecar travels with that raw only through rule 29). It
     infers no pairing, and the paired-JPEG list that R7's note asks for is a separate list, with its own plan,
@@ -1077,8 +1100,17 @@ to 27, 29 and 30) are not repeated here; B2 checks their result again but does n
   that sets the time back, is not seen; the staged file is hashed again by `purge`, which is where it is seen.
 - **Time of check at `purge`.** A change made between the `stat` taken right before a row's deletions (rule 41)
   and a deletion is not seen.
-- **Several runs.** Two runs on one list are safe by construction (a rename and a delete of a file already gone are
-  refused, never repeated), but they are not meant to run together; each batch is started by hand, once.
+- **Several runs.** On one Windows computer, at most one cooperating `stage --apply`, `undo --apply` or
+  `purge --apply` may run in a given work directory at a time, across batches, command names and sessions. The
+  directory is identified by volume and file index (rules 33 and 38), and the guard spans the decision and the work,
+  including publication of the results. A contender is refused immediately with exit 6 and no file change; let the
+  active run finish and check the batch before trying again. If the watcher unwinds first, the guard stays until its
+  last writer finishes or the process exits; rule 43 still aborts a stalled process immediately. There is no
+  persistent lock file, and the handling of invalid journals is unchanged. Dry runs do not reserve the folder and
+  may see a changing state. This protection does not coordinate older versions of `lrclean`, other computers, the
+  same tool folder reached under two volume numbers (for example directly and through a share that reports another
+  number), replacement of the work directory during a run, separate work folders on the same library, or external
+  programs.
 - **No record of who flagged.** B2 reads the list and nothing of the flags (rule 24): the owner's approval is of
   the file.
 

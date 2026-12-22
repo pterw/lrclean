@@ -57,7 +57,8 @@ catalog on purpose.
 The first nine keys (all but `archive_roots`) are required by every command. `archive_roots` is read only by
 `backup-plan`, `backup-run`, `backup-verify`, `rejects`, `copies`, `stage` and `purge`; add it before `backup-plan`.
 The report (`catalogs`, `inventory`, `hash`, `report`) runs without it. `undo` checks no configured root so a staged
-batch can always go back.
+batch can always go back. While another mover apply runs in the tool folder, `undo --apply` is refused (exit 6): let
+it finish, check the batch, then run it again.
 
 Every command checks the configuration before it runs and names the key on refusal (exit 2). Every command except
 `undo` refuses (exit 2) when any configured root it reads is itself a junction, symbolic link or mount point, naming
@@ -106,7 +107,7 @@ for that long ends the run with exit 5.
 | 3 | Lightroom is running, the list of processes cannot be read, or a lock file lies beside a catalog that is read |
 | 4 | Evidence is stale or incomplete, or the work database is missing or older: the message says what to run again (`catalogs`, `inventory`, `hash`, `rejects`, `copies`) |
 | 5 | A drive stalled; `stage` and `purge` print the batch and the journal that says where the run stopped (on stderr), `backup-run` the row it stopped on |
-| 6 | Finished, but at least one row was held or refused (each named with its reason), or a file-system or work database error stopped a command (the message names the file when the system reports one) |
+| 6 | Finished, but at least one row was held or refused (each named with its reason), a file-system or work database error stopped a command (the message names the file when the system reports one), or another mover holds the work folder, or its reservation cannot be held or closed |
 
 ## The process, end to end
 
@@ -236,6 +237,8 @@ the full text.
   where it is and the other rows go on; read the named file and reason. The line under a held row names that file;
   for a `purge` row held on a file in staging (`family_incomplete`, for example) it is the staged path, while the row
   keeps its original path as its name.
+- **Exit 6, another mover is running in this tool folder**: a `stage --apply`, `undo --apply` or `purge --apply`
+  already holds the work folder. Wait for it to finish, check its batch and journal, then run the command again.
 - **A photo you expected on the list is kept**: `out/rejects.csv` says which catalog keeps it and why. Develop
   settings changed in Lightroom (even by opening a photo in Develop) can end a twin's match.
 
@@ -286,6 +289,14 @@ the full text.
   when the resolved volume of `photo_root` or the tool/staging folder is non-NTFS (such as exFAT or FAT32) or
   cannot be identified. This NTFS requirement applies only to source and staging volumes; existing archive
   availability, distinct-volume, and content-verification requirements still apply.
+- **One mover writer per work folder.** On this computer, at most one `stage --apply`, `undo --apply` or
+  `purge --apply` can run in one tool folder at a time, across batches and command names. A second one is refused
+  with exit 6 and changes nothing; let the active run finish and check the batch before trying again. A mover run
+  by another Windows account can be refused with `cannot reserve its work folder` and Windows error 5 instead of
+  the busy text; the advice is the same. Dry runs do not reserve the folder and may see a changing state. This
+  protection does not coordinate older versions of `lrclean`, other computers, the same tool folder reached under two
+  volume numbers (for example directly and through a share that reports another number), a replaced work folder
+  during a run, separate tool folders on the same library, or external programs.
 - **Windows only.** See [Requirements](#requirements).
 - **Lightroom's catalog format is private.** A future version could change the tables the tool reads. What the
   tool cannot read it reports as unreadable or unknown, and an unknown develop state keeps the photo.

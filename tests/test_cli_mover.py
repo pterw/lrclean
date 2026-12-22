@@ -6,15 +6,20 @@ import re
 import shutil
 import sqlite3
 import stat as stat_module
+import sys
 import tempfile
+import threading
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
 import synth
 from lrclean import cli, cli_mover, mover_files, mover_journal, mover_purge, mover_seams, paths, store
-from mover_world import BATCH, LINKABLE, MTIME, ListRow, MoverFixture, fresh_batch, staged_batch
+from mover_world import BATCH, LINKABLE, MTIME, ListRow, MoverFixture, World, fresh_batch, staged_batch
+from test_mover_seams import (CHILD_WAIT, _close_child, _end_child_after, _expect_child_line,
+                              _read_child_line, _start_child)
 
 
 class MoverCase(MoverFixture, unittest.TestCase):
@@ -1519,8 +1524,8 @@ class MoverSeamsTests(MoverCase):
             self.assertEqual(self.w.main("purge", BATCH, "--apply", "--approved-sha256", sha)[0], 0)
         self.assertEqual(used, set(names))
         self.assertTrue(built)
-        for seams in built:  # all 14 fields are the World's (the wrapped ones included)
-            for field in mover_seams.Seams._fields:
+        for seams in built:  # the 14 keyword fields are the World's; reservation is set by the guard
+            for field in mover_seams.Seams._fields[:14]:
                 with self.subTest(seam=field):
                     self.assertEqual(getattr(seams, field), getattr(self.w.seams(), field))
 
@@ -1613,6 +1618,502 @@ class LongPathTests(MoverCase):
             self.assertEqual(self.w.main("purge", BATCH, "--apply", "--approved-sha256", self.purge_sha())[0], 0)
         self.assertFalse(os.path.exists(staged))
         self.assertTrue(os.path.isdir(os.path.dirname(staged)))
+
+
+NEXT_NOW = "2026-01-01T00:00:01Z"
+NEXT_BATCH = "20260101T000001Z"
+
+
+def _world_from_spec(spec):
+    """Rebuild the parent's World from the JSON spec without creating files."""
+    world = World.__new__(World)
+    world.tmp = spec["tmp"]
+    world.base = spec["base"]
+    world.photo_root = spec["photo_root"]
+    world.archive_roots = list(spec["archive_roots"])
+    world.links = set()
+    world.ids = {}
+    world.filesystems = {}
+    world.attrs = {}
+    world.aborted = []
+    world.ticks = 0
+    world._archived = []
+    world.append = mover_seams.append
+    world.write = mover_seams.write
+    return world
+
+
+def _child_spec(fx, argv, **extra):
+    """The JSON spec a child process rebuilds the parent's World from, with `argv` and `extra` fields."""
+    return {"tmp": fx.w.tmp, "base": fx.w.base, "photo_root": fx.w.photo_root,
+            "archive_roots": list(fx.w.archive_roots), "argv": list(argv), **extra}
+
+
+def _child_mover():
+    """Child process entry: rebuild the parent's World from the JSON spec in argv[1] without creating files,
+    wrap the named seam to pause at its first call for a ready/release handshake, and run World.main."""
+    spec = json.loads(sys.argv[1])
+    world = _world_from_spec(spec)
+    seam = spec["pause"]
+    real = getattr(world, seam)
+    paused = []
+
+    def pause(path, data):
+        if not paused:
+            paused.append(True)
+            sys.__stdout__.write("ready\n")
+            sys.__stdout__.flush()
+            if sys.stdin.readline().strip() != "release":
+                raise RuntimeError("child: release was not signalled")
+        return real(path, data)
+    setattr(world, seam, pause)
+    code, _out, err = world.main(*spec["argv"])
+    if err:
+        sys.__stderr__.write(err)
+        sys.__stderr__.flush()
+    sys.exit(code)
+
+
+def _stalled_child():
+    """Child entry: block the watch worker in a read, run World.main with a small stall limit, print `returned
+    <code>` or `raised <error>` after cli.main ends, and print `closed` when the reservation handle closes."""
+    spec = json.loads(sys.argv[1])
+    world = _world_from_spec(spec)
+    blocked, release = threading.Event(), threading.Event()
+    real_opener = world.opener
+
+    def opener(path):
+        if threading.current_thread() is not threading.main_thread() and not blocked.is_set():
+            blocked.set()
+            if not release.wait(CHILD_WAIT):
+                raise RuntimeError("the test did not release the worker")
+        return real_opener(path)
+    world.opener = opener
+    real_clock = world.clock
+
+    def clock():
+        value = real_clock()
+        return value if blocked.is_set() else 0.0
+    world.clock = clock
+    real_abort = world.abort
+
+    def abort(code):
+        real_abort(code)
+        if spec["abort_raises"]:
+            raise RuntimeError("abort raised")
+    world.abort = abort
+    real_close = mover_seams._close_handle
+
+    def close(handle):
+        real_close(handle)
+        sys.__stdout__.write("closed\n")
+        sys.__stdout__.flush()
+    mover_seams._close_handle = close
+    try:
+        code, _out, _err = world.main(*spec["argv"])
+    except BaseException as exc:
+        sys.__stdout__.write(f"raised {exc}\n")
+        sys.__stdout__.flush()
+    else:
+        sys.__stdout__.write(f"returned {code}\n")
+        sys.__stdout__.flush()
+    sys.stdin.readline()  # the parent lets the blocked worker go on
+    release.set()
+    sys.stdin.readline()  # stay alive until the parent is done
+
+
+class _PausedChild:
+    """A mover child process paused at the first call of its append or write seam, signalled by ready/release lines."""
+
+    def __init__(self, fx, argv, pause="append"):
+        self.spec = _child_spec(fx, argv, pause=pause)
+        self.proc = None
+        self.ending = None
+
+    def __enter__(self):
+        code = "import test_cli_mover as m; m._child_mover()"
+        self.proc = _start_child(code, json.dumps(self.spec))
+        line = _read_child_line(self.proc.stdout)
+        if line != "ready\n":
+            self._fail_before_ready(line)
+        self.ending = contextlib.ExitStack()
+        self.ending.enter_context(_end_child_after(self.proc))
+        return self
+
+    def _fail_before_ready(self, line):
+        if self.proc.poll() is None:
+            self.proc.kill()
+        self.proc.wait(CHILD_WAIT)
+        stderr = self.proc.stderr.read()
+        _close_child(self.proc)
+        raise AssertionError(f"child did not reach the barrier (line {line!r}); stderr:\n{stderr}")
+
+    def release(self):
+        self.proc.stdin.write("release\n")
+        self.proc.stdin.flush()
+
+    def finish(self):
+        """Wait for the child to exit and return `(exit_code, stderr)`."""
+        code = self.proc.wait(CHILD_WAIT)
+        return code, self.proc.stderr.read()
+
+    def __exit__(self, *exc):
+        if self.ending is not None:
+            self.ending.close()
+        if self.proc is not None:
+            _close_child(self.proc)
+
+
+@contextmanager
+def _body_spy(command):
+    """Replace `cli._COMMANDS[command]` with a production `_mover` wrapper around a spy that records entry and then
+    calls the real command."""
+    entered = []
+    real = cli._COMMANDS[command]
+
+    def spy(run):
+        entered.append(run.args.command)
+        return real(run)
+    with mock.patch.dict(cli._COMMANDS, {command: cli_mover._mover(spy)}):
+        yield entered
+
+
+def _apply_argv(fx, command, sha):
+    """The CLI apply argv of `command` on the fixture, with its valid approval."""
+    if command == "stage":
+        return ["stage", fx.list_path, "--approved-sha256", fx.sha, "--apply"]
+    if command == "undo":
+        return ["undo", BATCH, "--apply"]
+    return ["purge", BATCH, "--apply", "--approved-sha256", sha]
+
+
+def _assert_busy(test, err, command):
+    """Assert `err` is the busy diagnosis naming `command` and the advice to let the other mover finish and check
+    the batch."""
+    test.assertIn(command, err)
+    lowered = err.lower()
+    test.assertIn("finish", lowered)
+    test.assertIn("batch", lowered)
+
+
+def _assert_journal_complete(test, fx, state, batch=BATCH):
+    """Assert every journal line is a complete JSON record, the journal reads back whole, and each entry has `state`."""
+    path = fx.journal(batch)
+    with open(path, "rb") as handle:
+        raw = handle.read()
+    test.assertTrue(raw.endswith(b"\n"))
+    lines = [json.loads(line) for line in raw.decode("utf-8").splitlines()]
+    test.assertTrue(all(isinstance(line, dict) and "event" in line and "at" in line for line in lines))
+    test.assertEqual(mover_journal.read_journal(path, fx.w.ctx()), lines)
+    test.assertEqual({entry.state for entry in mover_journal.entries(lines)}, {state})
+    return lines
+
+
+class OneMoverWriterTests(unittest.TestCase):
+    def _assert_holder_effects(self, fx, holder_cmd, before):
+        """Assert the holder's journal records, endpoints, results and hashes after its release."""
+        lines = _assert_journal_complete(self, fx, {"stage": "staged", "purge": "purged",
+                                                     "undo": "restored"}[holder_cmd])
+        starts = [line for line in lines if line["event"] == "start"]
+        self.assertEqual((lines[0]["event"], starts[-1]["op"]), ("start", holder_cmd))
+        files = (fx.first.source, *fx.first.sidecars, fx.second.source)
+        staged = [fx.staged(path) for path in files]
+        for path in before:
+            if any(paths.is_inside(path, root) for root in fx.w.archive_roots):
+                self.assertTrue(os.path.exists(path))
+                if before[path] is not None:
+                    self.assertEqual(Path(path).read_bytes(), before[path])
+        if holder_cmd == "stage":
+            for original, moved in zip(files, staged):
+                self.assertFalse(os.path.exists(original))
+                self.assertTrue(os.path.exists(moved))
+                self.assertEqual(Path(moved).read_bytes(), before[original])
+            self.assertEqual([row["state"] for row in fx.csv_rows(f"stage-{BATCH}.csv")], ["staged"] * 3)
+        elif holder_cmd == "purge":
+            for original, moved in zip(files, staged):
+                self.assertFalse(os.path.exists(original))
+                self.assertFalse(os.path.exists(moved))
+            self.assertEqual([row["state"] for row in fx.csv_rows(f"purge-{BATCH}.csv")], ["purged"] * 3)
+        else:
+            for original, moved in zip(files, staged):
+                self.assertTrue(os.path.exists(original))
+                self.assertFalse(os.path.exists(moved))
+                self.assertEqual(Path(original).read_bytes(), before[moved])
+        if holder_cmd == "stage":
+            code, out, err = fx.w.main("purge", BATCH)
+            self.assertEqual((code, err), (0, ""))
+            self.assertEqual(fx.rows_in(out, "would_purge"), 2)
+        elif holder_cmd == "purge":
+            code, out, err = fx.w.main("undo", BATCH)
+            self.assertEqual(code, 6)
+            self.assertIn("purged", out)
+        else:
+            code, out, err = fx.w.main("purge", BATCH)
+            self.assertEqual((code, err), (0, ""))
+            self.assertIn("nothing to purge", out)
+
+    def _retry_and_recover(self, fx, holder_cmd, contender_cmd):
+        """Retry the contender with fresh evidence after release and exercise the recovery path."""
+        files = (fx.first.source, *fx.first.sidecars, fx.second.source)
+        if holder_cmd == "stage":
+            code, out, err = fx.w.main("undo", BATCH, "--apply")
+            self.assertEqual((code, err), (0, ""))
+            self.assertTrue(all(os.path.exists(path) for path in files))
+            self.assertTrue(all(not os.path.exists(fx.staged(path)) for path in files))
+            with fx.keywords(now=lambda: NEXT_NOW):
+                code, out, err = fx.w.main("stage", fx.list_path, "--approved-sha256", fx.sha, "--apply")
+            self.assertEqual((code, err), (0, ""))
+            for path in files:
+                self.assertFalse(os.path.exists(path))
+                self.assertTrue(os.path.exists(mover_files.staged_path(fx.w.base, NEXT_BATCH, path)))
+            _assert_journal_complete(self, fx, "staged", NEXT_BATCH)
+            return
+        if contender_cmd == "undo":
+            code, out, err = fx.w.main("undo", BATCH, "--apply")
+            self.assertEqual(code, 6)
+            self.assertIn("purged", out)
+            self.assertNotIn("finish", err.lower())
+            return
+        fresh_sha = fx.purge_sha()
+        code, out, err = fx.w.main("purge", BATCH, "--apply", "--approved-sha256", fresh_sha)
+        self.assertEqual((code, err), (0, ""))
+
+    def test_one_mover_writer_ordered_pairs_refuse_the_contender_until_the_holder_releases(self):
+        """GIVEN a holder mover apply paused just before its first journal append, for purge/purge, purge/undo,
+        undo/purge and stage/stage with another batch time
+        WHEN the second mover apply runs in the same work folder
+        THEN it finishes before release with exit 6 and the busy diagnosis without entering its body or changing any
+        file, and after release the holder succeeds with complete journal records and expected endpoints and hashes,
+        so two movers cannot interleave journal lines or change files under each other (One mover writer)."""
+        for holder_cmd, contender_cmd in (("purge", "purge"), ("purge", "undo"), ("undo", "purge"), ("stage", "stage")):
+            with self.subTest(holder=holder_cmd, contender=contender_cmd):
+                fixture = fresh_batch() if holder_cmd == "stage" else staged_batch()
+                with fixture as fx:
+                    sha = fx.purge_sha() if "purge" in (holder_cmd, contender_cmd) else None
+                    with _PausedChild(fx, _apply_argv(fx, holder_cmd, sha)) as holder:
+                        self.assertIsNone(holder.proc.poll())
+                        before = fx.tree()
+                        with _body_spy(contender_cmd) as entered:
+                            if contender_cmd == "stage":
+                                with fx.keywords(now=lambda: NEXT_NOW):
+                                    code, out, err = fx.w.main(*_apply_argv(fx, contender_cmd, sha))
+                            else:
+                                code, out, err = fx.w.main(*_apply_argv(fx, contender_cmd, sha))
+                        self.assertEqual(code, 6, err)
+                        self.assertEqual(entered, [])
+                        _assert_busy(self, err, contender_cmd)
+                        self.assertEqual(out, "")
+                        self.assertEqual(fx.tree(), before)
+                        self.assertIsNone(holder.proc.poll())
+                        holder.release()
+                        self.assertEqual(holder.finish(), (0, ""))
+                    self._assert_holder_effects(fx, holder_cmd, before)
+                    self._retry_and_recover(fx, holder_cmd, contender_cmd)
+
+    def test_one_mover_writer_busy_refusal_precedes_an_invalid_approval_or_a_missing_journal(self):
+        """GIVEN a holder mover apply paused at its first journal append
+        WHEN a stage --apply with a wrong approval or an undo --apply for a missing batch runs while busy, then again
+        after release
+        THEN busy exits 6 before the normal exit 2 without entering the body or changing a file, and the retry after
+        release exits 2 normally, so contention takes precedence and a refused contender has no effects
+        (One mover writer)."""
+        with fresh_batch() as fx:
+            wrong = "cd" * 32
+            self.assertNotEqual(wrong, fx.sha)
+            with _PausedChild(fx, _apply_argv(fx, "stage", None)) as holder:
+                before = fx.tree()
+                with _body_spy("stage") as entered:
+                    code, out, err = fx.w.main("stage", fx.list_path, "--approved-sha256", wrong, "--apply")
+                self.assertEqual((code, entered), (6, []), err)
+                _assert_busy(self, err, "stage")
+                self.assertEqual(fx.tree(), before)
+                self.assertIsNone(holder.proc.poll())
+                holder.release()
+                self.assertEqual(holder.finish(), (0, ""))
+            code, out, err = fx.w.main("stage", fx.list_path, "--approved-sha256", wrong, "--apply")
+            self.assertEqual(code, 2)
+            self.assertIn(fx.sha, err)
+            self.assertNotIn("finish", err.lower())
+        with staged_batch() as fx:
+            sha = fx.purge_sha()
+            missing = "20260102T000000Z"
+            self.assertNotEqual(missing, BATCH)
+            self.assertFalse(os.path.exists(fx.journal(missing)))
+            with _PausedChild(fx, _apply_argv(fx, "purge", sha)) as holder:
+                before = fx.tree()
+                with _body_spy("undo") as entered:
+                    code, out, err = fx.w.main("undo", missing, "--apply")
+                self.assertEqual((code, entered), (6, []), err)
+                _assert_busy(self, err, "undo")
+                self.assertEqual(fx.tree(), before)
+                self.assertIsNone(holder.proc.poll())
+                holder.release()
+                self.assertEqual(holder.finish(), (0, ""))
+            code, out, err = fx.w.main("undo", missing, "--apply")
+            self.assertEqual(code, 2)
+            self.assertIn("journal", err)
+            self.assertNotIn("finish", err.lower())
+
+    def test_one_mover_writer_a_junction_spelling_of_one_base_stays_busy_and_another_work_directory_proceeds(self):
+        """GIVEN a holder purge --apply paused at its first journal append in one work folder
+        WHEN a contender purge --apply reaches the same base through a junction on its parent folder, and another
+        work folder runs purge --apply
+        THEN the junction spelling is refused busy with no changes, while the other work folder proceeds, because
+        the reservation is keyed by the work folder's volume and file index and not by its path spelling
+        (One mover writer)."""
+        with staged_batch() as fx:
+            sha = fx.purge_sha()
+            with _PausedChild(fx, _apply_argv(fx, "purge", sha)) as holder:
+                self.assertIsNone(holder.proc.poll())
+                before = fx.tree()
+                parent_link = os.path.join(fx.w.tmp, "parent-link")
+                synth.make_junction(self, parent_link, fx.w.tmp)
+                through_junction = os.path.join(parent_link, "base")
+                self.assertNotEqual(os.path.normcase(os.path.abspath(through_junction)),
+                                    os.path.normcase(os.path.abspath(fx.w.base)))
+                try:
+                    with _body_spy("purge") as entered:
+                        code, out, err = fx.w.main("--base", through_junction, "purge", BATCH, "--apply",
+                                                   "--approved-sha256", sha)
+                    self.assertEqual((code, entered), (6, []), err)
+                    _assert_busy(self, err, "purge")
+                    self.assertIsNone(holder.proc.poll())
+                    with staged_batch() as other:
+                        other_sha = other.purge_sha()
+                        code, out, err = other.w.main("purge", BATCH, "--apply", "--approved-sha256", other_sha)
+                        self.assertEqual((code, err), (0, ""))
+                        self.assertFalse(os.path.exists(other.staged(other.first.source)))
+                    self.assertIsNone(holder.proc.poll())
+                finally:
+                    os.rmdir(parent_link)
+                self.assertEqual(fx.tree(), before)
+                holder.release()
+                self.assertEqual(holder.finish(), (0, ""))
+            _assert_journal_complete(self, fx, "purged")
+
+    def test_one_mover_writer_results_write_holds_the_guard_for_stage_and_purge(self):
+        """GIVEN a holder stage --apply or purge --apply paused at its results write
+        WHEN a contender mover apply runs in the same work folder
+        THEN it is refused busy without entering its body or changing any file, and after release the holder writes
+        its results and the retry with fresh evidence succeeds, because the guard spans the results publication
+        (One mover writer)."""
+        cases = (
+            ("stage", fresh_batch, "staged", "purge"),
+            ("purge", staged_batch, "purged", "undo"),
+        )
+        for holder_cmd, fixture, state, contender_cmd in cases:
+            with self.subTest(holder=holder_cmd), fixture() as fx:
+                sha = fx.purge_sha() if holder_cmd == "purge" else None
+                with _PausedChild(fx, _apply_argv(fx, holder_cmd, sha), pause="write") as holder:
+                    self.assertIsNone(holder.proc.poll())
+                    self.assertEqual({entry.state for entry in mover_journal.entries(journal_lines(fx))}, {state})
+                    self.assertFalse(os.path.exists(os.path.join(fx.out, f"{holder_cmd}-{BATCH}.csv")))
+                    if holder_cmd == "purge":
+                        self.assertFalse(os.path.exists(fx.staged(fx.first.source)))
+                    contender_sha = fx.purge_sha() if contender_cmd == "purge" else None
+                    before = fx.tree()
+                    with _body_spy(contender_cmd) as entered:
+                        code, out, err = fx.w.main(*_apply_argv(fx, contender_cmd, contender_sha))
+                    self.assertEqual((code, entered), (6, []), err)
+                    _assert_busy(self, err, contender_cmd)
+                    self.assertEqual(fx.tree(), before)
+                    self.assertIsNone(holder.proc.poll())
+                    holder.release()
+                    self.assertEqual(holder.finish(), (0, ""))
+                self.assertTrue(os.path.exists(os.path.join(fx.out, f"{holder_cmd}-{BATCH}.csv")))
+                self.assertEqual([row["state"] for row in fx.csv_rows(f"{holder_cmd}-{BATCH}.csv")],
+                                 [state] * 3)
+                _assert_journal_complete(self, fx, state)
+                if holder_cmd == "stage":
+                    fresh_sha = fx.purge_sha()
+                    code, out, err = fx.w.main("purge", BATCH, "--apply", "--approved-sha256", fresh_sha)
+                    self.assertEqual((code, err), (0, ""))
+                    self.assertFalse(os.path.exists(fx.staged(fx.first.source)))
+                    self.assertEqual([row["state"] for row in fx.csv_rows(f"purge-{BATCH}.csv")],
+                                     ["purged"] * 3)
+                else:
+                    code, out, err = fx.w.main("undo", BATCH, "--apply")
+                    self.assertEqual(code, 6)
+                    self.assertIn("purged", out)
+                    self.assertNotIn("finish", err.lower())
+                    fresh_sha = fx.purge_sha()
+                    code, out, err = fx.w.main("purge", BATCH, "--apply", "--approved-sha256", fresh_sha)
+                    self.assertEqual((code, err), (0, ""))
+
+    def test_one_mover_writer_body_spy_fires_on_a_dry_run_without_a_guard(self):
+        """GIVEN no holder and a mover command without --apply, which takes no guard
+        WHEN the command runs with the body spy in cli._COMMANDS
+        THEN the spy records the command entry, proving the spy detects body entry when the guard does not refuse
+        (One mover writer)."""
+        with fresh_batch() as fx:
+            with _body_spy("stage") as entered:
+                code, out, err = fx.w.main("stage", fx.list_path, "--approved-sha256", fx.sha)
+            self.assertEqual((code, entered), (0, ["stage"]), err)
+        with staged_batch() as fx:
+            for argv in (["undo", BATCH], ["purge", BATCH]):
+                with self.subTest(command=argv[0]), _body_spy(argv[0]) as entered:
+                    code, out, err = fx.w.main(*argv)
+                    self.assertEqual((code, entered), (0, [argv[0]]), err)
+
+    def test_one_mover_writer_each_apply_succeeds_alone_without_contention(self):
+        """GIVEN no holder and a fresh or staged tree
+        WHEN stage, undo or purge --apply runs alone
+        THEN it exits 0 and writes its journal start line and expected endpoints, the control for the contention tests
+        (One mover writer)."""
+        with fresh_batch() as fx:
+            code, out, err = fx.stage()
+            self.assertEqual((code, err), (0, ""))
+            self.assertEqual(journal_lines(fx)[0]["op"], "stage")
+            self.assertTrue(os.path.exists(fx.staged(fx.first.source)))
+        with staged_batch() as fx:
+            code, out, err = fx.w.main("undo", BATCH, "--apply")
+            self.assertEqual((code, err), (0, ""))
+            self.assertEqual([line["op"] for line in journal_lines(fx) if line["event"] == "start"],
+                             ["stage", "undo"])
+            self.assertTrue(os.path.exists(fx.first.source))
+        with staged_batch() as fx:
+            sha = fx.purge_sha()
+            code, out, err = fx.w.main("purge", BATCH, "--apply", "--approved-sha256", sha)
+            self.assertEqual((code, err), (0, ""))
+            self.assertEqual([line["op"] for line in journal_lines(fx) if line["event"] == "start"],
+                             ["stage", "purge"])
+            self.assertFalse(os.path.exists(fx.staged(fx.first.source)))
+
+    def test_one_mover_writer_a_stalled_cli_worker_keeps_the_reservation_until_it_finishes(self):
+        """GIVEN a stage or purge --apply child process whose worker blocks in a read past --stall-seconds while the
+        watcher unwinds by an abort that returns or raises
+        WHEN a contender tries to reserve the work folder before and after the worker finishes
+        THEN the contender is refused until the worker releases and the handle closes, and then acquires, because
+        the command line must keep the reservation on its seams so a stalled watcher never admits a contender
+        while the worker could still write (One mover writer)."""
+        for command in ("stage", "purge"):
+            for abort_raises in (False, True):
+                with self.subTest(command=command, abort_raises=abort_raises):
+                    fixture = fresh_batch() if command == "stage" else staged_batch()
+                    with fixture as fx:
+                        sha = fx.purge_sha() if command == "purge" else None
+                        spec = _child_spec(fx, [*_apply_argv(fx, command, sha), "--stall-seconds", "0.5"],
+                                           abort_raises=abort_raises)
+                        proc = _start_child("import test_cli_mover as m; m._stalled_child()", json.dumps(spec))
+                        try:
+                            expected = "raised abort raised\n" if abort_raises else "returned 5\n"
+                            _expect_child_line(self, proc, expected)
+                            self.assertIsNone(proc.poll())
+                            with _end_child_after(proc), self.assertRaises(mover_seams.Busy):
+                                mover_seams.reserve(fx.w.base)
+                            proc.stdin.write("release\n")
+                            proc.stdin.flush()
+                            _expect_child_line(self, proc, "closed\n")
+                            self.assertIsNone(proc.poll())
+                            with _end_child_after(proc):
+                                reservation = mover_seams.reserve(fx.w.base)
+                                reservation.release()
+                            proc.stdin.write("quit\n")
+                            proc.stdin.flush()
+                            self.assertEqual(proc.wait(CHILD_WAIT), 0)
+                            self.assertEqual(proc.stderr.read(), "")
+                        finally:
+                            _close_child(proc)
 
 
 if __name__ == "__main__":

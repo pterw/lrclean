@@ -10,16 +10,53 @@ from lrclean import (backup_plan, cli_common, config, mover_files, mover_gate, m
 
 def _mover(command):
     """A refusal of the B2 mover gives its own code; any other `ValueError` (a list, a journal) is exit 2;
-    an `OSError` (a rename, a remove, a journal append, the results file) is exit 6 and names the journal."""
+    an `OSError` (a rename, a remove, a journal append, the results file) is exit 6 and names the journal.
+    An `--apply` run reserves the work folder first: contention or a failed reservation is exit 6, and a failed
+    close is exit 6 only after a command that returned."""
     def guarded(run: cli_common._Run) -> int:
-        """Run command, mapping ValueError to ConfigError and OSError to HELD."""
+        """Run command under the work-folder reservation for an apply run, mapping errors to exit codes."""
+        if not run.args.apply:
+            return _command(run, command)
         try:
-            return command(run)
-        except ValueError as exc:
-            raise config.ConfigError(run.args.command, str(exc)) from exc
+            reservation = mover_seams.reserve(run.base)
+        except mover_seams.Busy as exc:
+            return cli_common._fail(cli_common.HELD, _busy_stop(run, exc))
         except OSError as exc:
-            return cli_common._fail(cli_common.HELD, _io_stop(run, exc))
+            return cli_common._fail(cli_common.HELD, _reserve_stop(run, exc))
+        run = run._replace(seams=run.seams._replace(reservation=reservation))
+        try:
+            with reservation:
+                return _command(run, command)
+        except OSError as exc:
+            return cli_common._fail(cli_common.HELD, _close_stop(run, exc))
     return guarded
+
+
+def _command(run: cli_common._Run, command) -> int:
+    """Run command, mapping ValueError to ConfigError and OSError to HELD with the journal text."""
+    try:
+        return command(run)
+    except ValueError as exc:
+        raise config.ConfigError(run.args.command, str(exc)) from exc
+    except OSError as exc:
+        return cli_common._fail(cli_common.HELD, _io_stop(run, exc))
+
+
+def _busy_stop(run: cli_common._Run, exc: Exception) -> str:
+    """Format the refusal when another mover holds the work folder."""
+    return (f"{run.args.command} cannot start: {exc}; let the other mover finish and check the batch "
+            "before trying again")
+
+
+def _reserve_stop(run: cli_common._Run, exc: OSError) -> str:
+    """Format the failure to establish the work-folder reservation, naming its cause."""
+    return f"{run.args.command} cannot reserve its work folder ({exc}); nothing was done"
+
+
+def _close_stop(run: cli_common._Run, exc: OSError) -> str:
+    """Format the failure to close the work-folder reservation after the command ran."""
+    return (f"{run.args.command} ran, but its work-folder reservation could not be closed ({exc}); "
+            "the command's effects stand, so check the batch and the journal before trying again")
 
 
 def _io_stop(run: cli_common._Run, exc: OSError) -> str:
