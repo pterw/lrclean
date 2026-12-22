@@ -96,3 +96,15 @@ def coverage_of(
         gone_roots=gone,
         non_dir_roots=non_dir,
     )
+
+
+def coverage_now(conn, *, catalog_roots: list[str], excluded_catalogs: list[str], own_dir: str,
+                 exclude: list[str], stale: list[str], scandir=os.scandir, stat=os.stat) -> classify.Coverage:
+    """Walk the catalog roots for catalogs that appeared, then decide coverage (rule 5) with `stale`."""
+    unseen, unlisted = unseen_catalogs(
+        conn, catalog_roots=catalog_roots, own_dir=own_dir, exclude=exclude, scandir=scandir,
+    )
+    return coverage_of(
+        conn, catalog_roots=catalog_roots, excluded_catalogs=excluded_catalogs,
+        stale=stale, unseen=unseen, unlisted=unlisted, stat=stat,
+    )

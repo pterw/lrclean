@@ -141,20 +141,14 @@ def build_report(
     """Verify scan freshness, observe current disk state via seams, classify verdicts, and return a ReportResult."""
     _check_fresh(conn, config)
     stale = scan_state.stale_catalogs(conn, stat=stat)
-    unseen, unlisted = scan_state.unseen_catalogs(
-        conn,
-        catalog_roots=config.catalog_roots,
-        own_dir=own_dir,
-        exclude=[*config.exclude, own_dir],
-        scandir=scandir,
-    )
-    cov = scan_state.coverage_of(
+    cov = scan_state.coverage_now(
         conn,
         catalog_roots=config.catalog_roots,
         excluded_catalogs=config.excluded_catalogs,
+        own_dir=own_dir,
+        exclude=[*config.exclude, own_dir],
         stale=stale,
-        unseen=unseen,
-        unlisted=unlisted,
+        scandir=scandir,
         stat=stat,
     )
     coverage = _coverage(conn, config, stale, cov, now=now)

@@ -168,13 +168,10 @@ def _prologue(run: cli_common._Run, roots: list[str]) -> _Prologue:
                             live_stale_kind=live_kind)
     except rejects.StaleFlags as exc:
         raise cli_common.StepMissing(str(exc)) from exc
-    unseen, unlisted = scan_state.unseen_catalogs(
-        run.conn, catalog_roots=cfg.catalog_roots, own_dir=run.base,
-        exclude=cli_common._exclude(run), scandir=run.scandir,
-    )
-    cov = scan_state.coverage_of(
+    cov = scan_state.coverage_now(
         run.conn, catalog_roots=cfg.catalog_roots, excluded_catalogs=cfg.excluded_catalogs,
-        stale=stale, unseen=unseen, unlisted=unlisted, stat=run.stat,
+        own_dir=run.base, exclude=cli_common._exclude(run), stale=stale,
+        scandir=run.scandir, stat=run.stat,
     )
     out_dir = os.path.join(run.base, "out")
     try:

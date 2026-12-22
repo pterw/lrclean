@@ -291,6 +291,60 @@ class ReportBuildTests(unittest.TestCase):
         by_cat = {r["catalog"]: r for r in result.sections[2]}
         self.assertIn(f"{shoot_root_path}=missing", by_cat[world["shoot_cat"]]["root_folders"])
 
+    def test_coverage_now_passes_every_argument_on(self):
+        """GIVEN patched unseen_catalogs and coverage_of returning a sentinel,
+        WHEN scan_state.coverage_now runs with a distinct value for each argument,
+        THEN the sentinel returns and each call receives exactly its arguments in order, so no argument
+        (notably stat) can be dropped without failing a test."""
+        sentinel = object()
+        conn, scandir, stat = object(), object(), object()
+        catalog_roots = ["cats-a"]
+        excluded_catalogs = ["excluded-a"]
+        own_dir = "own-a"
+        exclude = ["exclude-a"]
+        stale = ["stale-a"]
+        self.assertEqual(
+            len({catalog_roots[0], excluded_catalogs[0], own_dir, exclude[0], stale[0]}), 5
+        )
+        order = []
+
+        def unseen_side_effect(*args, **kwargs):
+            order.append("unseen")
+            return ["u"], ["l"]
+
+        def coverage_side_effect(*args, **kwargs):
+            order.append("coverage_of")
+            return sentinel
+
+        with (
+            mock.patch.object(scan_state, "unseen_catalogs", side_effect=unseen_side_effect) as unseen,
+            mock.patch.object(scan_state, "coverage_of", side_effect=coverage_side_effect) as coverage,
+        ):
+            got = scan_state.coverage_now(
+                conn,
+                catalog_roots=catalog_roots,
+                excluded_catalogs=excluded_catalogs,
+                own_dir=own_dir,
+                exclude=exclude,
+                stale=stale,
+                scandir=scandir,
+                stat=stat,
+            )
+        self.assertIs(got, sentinel)
+        unseen.assert_called_once_with(
+            conn, catalog_roots=catalog_roots, own_dir=own_dir, exclude=exclude, scandir=scandir
+        )
+        coverage.assert_called_once_with(
+            conn,
+            catalog_roots=catalog_roots,
+            excluded_catalogs=excluded_catalogs,
+            stale=stale,
+            unseen=["u"],
+            unlisted=["l"],
+            stat=stat,
+        )
+        self.assertEqual(order, ["unseen", "coverage_of"])
+
     def test_build_report_materializes_data_eagerly(self):
         """GIVEN a ReportResult returned by build_report,
         WHEN the shoot root, candidate files, and catalogs are deleted or modified on disk afterward,

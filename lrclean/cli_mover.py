@@ -168,14 +168,11 @@ def _refusals_phase2(run: cli_common._Run, op: str, ctx, list_sha256: str | None
                      listing=mover_list.REJECTS) -> None:
     """Gather phase 2 mover gate facts (requiring the work database) and raise the first Refusal, if any."""
     stale = scan_state.stale_catalogs(run.conn, stat=run.stat)
-    unseen, unlisted = scan_state.unseen_catalogs(
-        run.conn, catalog_roots=run.cfg.catalog_roots, own_dir=run.base,
-        exclude=cli_common._exclude(run), scandir=run.scandir,
-    )
-    coverage = scan_state.coverage_of(
+    coverage = scan_state.coverage_now(
         run.conn, catalog_roots=run.cfg.catalog_roots,
         excluded_catalogs=run.cfg.excluded_catalogs,
-        stale=stale, unseen=unseen, unlisted=unlisted, stat=run.stat,
+        own_dir=run.base, exclude=cli_common._exclude(run), stale=stale,
+        scandir=run.scandir, stat=run.stat,
     )
     facts = mover_gate.gather_phase2(op, cfg=run.cfg, ctx=ctx, conn=run.conn, stale=stale,
                                      coverage=coverage, list_sha256=list_sha256, listing=listing)
