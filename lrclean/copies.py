@@ -12,7 +12,7 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import NamedTuple
 
-from lrclean import backup_plan, classify, hashing, mover_files, mover_journal, paths, reject_archive, reject_twin, rejects
+from lrclean import classify, hashing, mover_files, mover_journal, paths, reject_archive, reject_twin, rejects
 
 REASONS = ("outside_photo_root", "placeholder", "recorded", "work", "sidecar", "twin_rejected", "changed",
            "no_archive_copy", "no_keeper")
@@ -195,7 +195,7 @@ def _archive(c: _Cand, w: _World) -> list[tuple[str, str]]:
 
 
 _HOLDS = {
-    "outside_photo_root": lambda c, w: not backup_plan.is_inside(c.path, w.photo_root, below_only=True),
+    "outside_photo_root": lambda c, w: not paths.is_inside(c.path, w.photo_root, below_only=True),
     "placeholder": lambda c, w: c.flagged or _placeholder(c, w),
     "recorded": lambda c, w: any(c.pn in v.photos or c.pn in v.sidecars for v in w.recording),
     "work": lambda c, w: any(rejects.work_of(v, c.pn) for v in w.views),

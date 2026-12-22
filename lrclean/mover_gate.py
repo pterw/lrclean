@@ -4,7 +4,7 @@ import os
 import stat as stat_module
 from typing import NamedTuple
 
-from lrclean import backup_plan, catalogs, classify, list_proof, mover_files, mover_list, paths, store
+from lrclean import catalogs, classify, list_proof, mover_files, mover_list, paths, store
 from lrclean.config import Config
 
 _RERUN = "run catalogs and {command} again: the list is older than the latest scans and must not be acted on"
@@ -48,10 +48,10 @@ def _is_dir(path: str, stat) -> bool:
 def _source_problem(sources, *, photo_root: str, keep_out: list[str]) -> str:
     """Check that every source is below photo_root and outside keep_out roots; return problem text or ''."""
     for source in sources:
-        if not backup_plan.is_inside(source, photo_root, below_only=True):
+        if not paths.is_inside(source, photo_root, below_only=True):
             return f"{source} lies outside photo_root"
         for root in keep_out:
-            if backup_plan.is_inside(source, root):
+            if paths.is_inside(source, root):
                 return f"{source} lies inside {root}"
     return ""
 

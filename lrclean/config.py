@@ -4,7 +4,7 @@ import json
 import ntpath
 from dataclasses import dataclass
 
-from lrclean import backup_plan
+from lrclean import paths
 
 LIST_KEYS = ("library_roots", "backup_roots", "catalog_roots", "exclude", "old_states",
              "excluded_catalogs", "archive_roots")
@@ -104,7 +104,7 @@ def _check_spelling(key: str, item: str) -> None:
 
 def _overlap(first: str, second: str) -> bool:
     """Return True when either path is inside or equal to the other."""
-    return backup_plan.is_inside(first, second) or backup_plan.is_inside(second, first)
+    return paths.is_inside(first, second) or paths.is_inside(second, first)
 
 
 def _check_overlaps(cfg: dict) -> None:

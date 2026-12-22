@@ -139,6 +139,24 @@ class SplitTests(unittest.TestCase):
         self.assertIsNone(paths.split_container(""))
 
 
+class IsInsideTest(unittest.TestCase):
+    def test_boundary_case_and_below_only(self):
+        """GIVEN paths with differing case, slashes, prefix similarity, dotdot escapes, and equality,
+        WHEN is_inside checks containment with and without below_only=True,
+        THEN case and slashes normalize, escapes and sibling prefixes fail, and below_only rejects equality (Rule 3, Rule 16)."""
+        self.assertTrue(paths.is_inside("c:/a/b/c", "C:\\A\\B"))
+        self.assertTrue(paths.is_inside("c:/a/b", "c:/a/b"))
+        self.assertFalse(paths.is_inside("c:/a/b", "c:/a/b", below_only=True))
+        self.assertFalse(paths.is_inside("c:/a/bc", "c:/a/b"))
+        self.assertFalse(paths.is_inside("c:/a/b/../x", "c:/a/b"))
+
+    def test_drive_root_as_outer_folder(self):
+        """GIVEN a path under a drive and the drive root C:\\ as outer folder,
+        WHEN is_inside checks containment,
+        THEN it returns True (Rule 16)."""
+        self.assertTrue(paths.is_inside("c:/arc", "C:\\"))
+
+
 class PlaceholderTests(unittest.TestCase):
     def test_rule7_each_bit_alone_and_together(self):
         """GIVEN placeholder attributes 0x1000, 0x40000, 0x400000 alone or combined,

@@ -131,13 +131,13 @@ class World:
     def _inside(self, path) -> str:
         # by spelling and by where a link leads (a junction inside the tree to a folder outside it)
         for form in (os.path.abspath, os.path.realpath):
-            if not backup_plan.is_inside(form(path), form(self.tmp)):
+            if not paths.is_inside(form(path), form(self.tmp)):
                 raise Outside(f"outside the synthetic tree: {path}")
         return path
 
     def _dev(self, path: str) -> int:
         for dev, root in enumerate(self.archive_roots, start=TREE_DEV + 1):
-            if backup_plan.is_inside(os.path.abspath(path), root):
+            if paths.is_inside(os.path.abspath(path), root):
                 return dev
         return TREE_DEV
 

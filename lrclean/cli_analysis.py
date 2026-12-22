@@ -78,7 +78,7 @@ def _verify(run: cli_common._Run) -> int:
             backup_roots=run.cfg.backup_roots, stat=run.stat, now=run.now)
     except backups.NoRawUnder as exc:
         related = [root for root in run.cfg.library_roots
-                   if backup_plan.is_inside(folder, root) or backup_plan.is_inside(root, folder)]
+                   if paths.is_inside(folder, root) or paths.is_inside(root, folder)]
         partial = cli_common._partial_lines(run, related)
         if partial:
             why = f"verify stopped: no raw file under {folder} is in the latest files scans."
@@ -207,7 +207,7 @@ def _unhashed(conn, files, hashes, photo_root: str) -> int:
     missing = set()
     for r in files:
         if (r["ext"] not in paths.PHOTO_EXTS or r["placeholder"]
-                or not backup_plan.is_inside(r["path_orig"], photo_root, below_only=True)):
+                or not paths.is_inside(r["path_orig"], photo_root, below_only=True)):
             continue
         h = rows.get(r["id"])
         if h and h["sample"] and hashing.stored_hash_matches_file(

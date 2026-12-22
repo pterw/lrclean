@@ -6,7 +6,6 @@ from typing import NamedTuple
 
 from lrclean import paths
 from lrclean.backup import ticked
-from lrclean.backup_plan import is_inside
 from lrclean.hashing import full_hash
 from lrclean.mover_files import distinct, other_volume, resolve
 from lrclean.mover_list import MAIN_KINDS, ListRow
@@ -109,7 +108,7 @@ def _verify(path, size, dests, twin, *, expect, roots, ctx, tick, hash_content, 
         sha = digest(path)
         if expect and sha != expect:
             return "staged_changed", path
-        stray = next((d for d, r in zip(dests, roots) if not is_inside(d, r, below_only=True)), "")
+        stray = next((d for d, r in zip(dests, roots) if not paths.is_inside(d, r, below_only=True)), "")
         if len(dests) != len(roots) or stray:
             return "archive_mismatch", stray or path
         copies = []

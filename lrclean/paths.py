@@ -1,5 +1,6 @@
 """Shared path helpers: normalisation, long-path access, file kinds."""
 
+import os
 import unicodedata
 
 RAW_EXTS = frozenset("arw cr2 cr3 dng nef nrw orf pef raf rw2 srw".split())
@@ -34,6 +35,14 @@ def norm(path: str) -> str:
     if not is_drive_root:
         text = text.rstrip("/") or "/"
     return text
+
+
+def is_inside(path: str, root: str, *, below_only: bool = False) -> bool:
+    """Return True if `path` is inside `root` (or strictly below when `below_only` is True)."""
+    inner, outer = norm(os.path.normpath(path)), norm(os.path.normpath(root))
+    if inner == outer:
+        return not below_only
+    return inner.startswith(outer.rstrip("/") + "/")
 
 
 def fs_path(path: str) -> str:

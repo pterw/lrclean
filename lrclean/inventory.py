@@ -32,12 +32,6 @@ class _Ctx:
     complete: bool = True
 
 
-def _inside(path_norm: str, base_norm: str) -> bool:
-    """Return True when path_norm equals base_norm or is inside it."""
-    base = base_norm.rstrip("/")
-    return path_norm == base_norm or path_norm.startswith(base + "/")
-
-
 def _check_inputs(conn, roots, catalog_roots):
     """Verify every catalog root was scanned and no root overlaps an earlier one, raising on failure."""
     scanned = {paths.norm(row["root"]) for row in store.latest_scans(conn, "catalogs")}
@@ -46,10 +40,9 @@ def _check_inputs(conn, roots, catalog_roots):
             raise NoCatalogScan(f"no catalogs scan for root: {root}")
     seen: list[str] = []
     for root in roots:
-        norm = paths.norm(root)
-        if any(_inside(norm, earlier) for earlier in seen):
+        if any(paths.is_inside(root, earlier) for earlier in seen):
             raise ValueError(f"root equal to or inside an earlier root: {root}")
-        seen.append(norm)
+        seen.append(root)
 
 
 def _row(ctx, path, ext, size, mtime_ns, attrs, container, file_index, nlink, device):

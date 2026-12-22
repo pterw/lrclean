@@ -66,9 +66,9 @@ def _check_base_outside_roots(cfg: config.Config, base: str) -> None:
     """Refuse configured roots that lie inside or equal the tool folder `base`."""
     for key in ("library_roots", "backup_roots", "catalog_roots"):
         for root in getattr(cfg, key):
-            if backup_plan.is_inside(root, base):
+            if paths.is_inside(root, base):
                 raise config.ConfigError(key, f"root {root} is the tool folder or lies inside it ({base})")
-    if backup_plan.is_inside(cfg.photo_root, base):
+    if paths.is_inside(cfg.photo_root, base):
         raise config.ConfigError(
             "photo_root",
             f"{cfg.photo_root!r} is the tool folder or lies inside it; move the tool folder "

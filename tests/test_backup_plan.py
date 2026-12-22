@@ -4,7 +4,7 @@ import tempfile
 import unittest
 
 from lrclean import backup_plan
-from lrclean.backup_plan import ManifestError, Row, archive_index, check_archive_roots, is_inside
+from lrclean.backup_plan import ManifestError, Row, archive_index, check_archive_roots
 
 
 class ManifestIoTest(unittest.TestCase):
@@ -234,24 +234,6 @@ class ArchiveIndexTest(unittest.TestCase):
             with self.subTest(name):
                 with self.assertRaises(ManifestError):
                     archive_index(rows, roots)
-
-
-class IsInsideTest(unittest.TestCase):
-    def test_boundary_case_and_below_only(self):
-        """GIVEN paths with differing case, slashes, prefix similarity, dotdot escapes, and equality,
-        WHEN is_inside checks containment with and without below_only=True,
-        THEN case and slashes normalize, escapes and sibling prefixes fail, and below_only rejects equality (Rule 3, Rule 16)."""
-        self.assertTrue(is_inside("c:/a/b/c", "C:\\A\\B"))
-        self.assertTrue(is_inside("c:/a/b", "c:/a/b"))
-        self.assertFalse(is_inside("c:/a/b", "c:/a/b", below_only=True))
-        self.assertFalse(is_inside("c:/a/bc", "c:/a/b"))
-        self.assertFalse(is_inside("c:/a/b/../x", "c:/a/b"))
-
-    def test_drive_root_as_outer_folder(self):
-        """GIVEN a path under a drive and the drive root C:\\ as outer folder,
-        WHEN is_inside checks containment,
-        THEN it returns True (Rule 16)."""
-        self.assertTrue(is_inside("c:/arc", "C:\\"))
 
 
 class FreeSpaceTest(unittest.TestCase):

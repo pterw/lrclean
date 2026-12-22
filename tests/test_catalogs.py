@@ -863,6 +863,24 @@ class TestFind(Tmp):
         self.assertFalse(banned & set(asked))
         self.assertIn(paths.norm(os.path.join(root, "x2")), asked)
 
+    def test_an_excluded_drive_root_does_not_stop_the_walk_below_it_rule_14(self):
+        """GIVEN C:\\Photos holding one catalog main.lrcat and C:\\ in exclude,
+        WHEN find_catalogs walks C:\\Photos with a fake scandir,
+        THEN the catalog is returned and no folder is unlisted, because s + "/" is c:// so C:\\Photos
+        is still walked; with is_inside it would be skipped, no catalog found, and coverage read complete (Rule 14)."""
+        self.assertTrue(paths.is_inside("C:\\Photos", "C:\\"))
+        entry = SimpleNamespace(
+            name="main.lrcat",
+            is_symlink=lambda: False,
+            is_junction=lambda: False,
+            is_dir=lambda follow_symlinks=False: False,
+            is_file=lambda follow_symlinks=False: True,
+        )
+        found, unlisted = catalogs.find_catalogs(
+            "C:\\Photos", "", ["C:\\"], lambda path: contextlib.nullcontext([entry]))
+        self.assertEqual(found, [os.path.join("C:\\Photos", "main.lrcat")])
+        self.assertEqual(unlisted, [])
+
     def test_a_directory_link_is_not_entered_rule_14(self):
         """GIVEN a directory junction alongside a real folder holding a catalog,
         WHEN find_catalogs walks the root,

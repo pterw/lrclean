@@ -67,6 +67,8 @@ def find_catalogs(root: str, own_dir: str, exclude: list[str],
     while stack:
         folder = stack.pop()
         here = paths.norm(folder)
+        # Keep this test, not paths.is_inside: with C:\ in exclude, s + "/" is c://, so C:\Photos is walked
+        # and its catalog found; is_inside would skip it, find no catalog, and read coverage as complete.
         if any(here == s or here.startswith(s + "/") for s in skipped):
             continue
         try:

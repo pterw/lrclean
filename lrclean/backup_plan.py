@@ -88,14 +88,6 @@ def _key(path: str) -> str:
     return paths.norm(os.path.normpath(path))
 
 
-def is_inside(path: str, root: str, *, below_only: bool = False) -> bool:
-    """Return True if `path` is inside `root` (or strictly below when `below_only` is True)."""
-    inner, outer = _key(path), _key(root)
-    if inner == outer:
-        return not below_only
-    return inner.startswith(outer.rstrip("/") + "/")
-
-
 def check_archive_roots(
     archive_roots: list[str],
     *,
@@ -114,7 +106,7 @@ def check_archive_roots(
         if any(part.endswith((".", " ")) for part in _SEPARATORS.split(os.path.normpath(root))):
             raise ValueError(f"archive root has a segment ending in a dot or space: {root}")
         for protected in (*library_roots, own_dir):
-            if is_inside(root, protected) or is_inside(protected, root):
+            if paths.is_inside(root, protected) or paths.is_inside(protected, root):
                 raise ValueError(f"archive root is, holds or is in a protected folder: {root}")
         volume = volume_of(os.path.abspath(root))
         if not volume or volume in seen:
@@ -132,7 +124,7 @@ def archive_index(rows: Sequence[Row], archive_roots: list[str]) -> int:
             raise ManifestError(f"dest is not absolute: {row.dest}")
         holders = [
             n for n, root in enumerate(archive_roots, start=1)
-            if is_inside(row.dest, root, below_only=True)
+            if paths.is_inside(row.dest, root, below_only=True)
         ]
         if not holders:
             raise ManifestError(f"dest is in no archive root: {row.dest}")
@@ -316,7 +308,7 @@ def plan_manifests(
         r for r in classify.inventoried_files(conn, read, photos_only=True)
         if r["ext"] in paths.RAW_EXTS
     ]
-    outside = sum(not is_inside(r["path_orig"], photo_root) for r in raws)
+    outside = sum(not paths.is_inside(r["path_orig"], photo_root) for r in raws)
     pruned = frozenset(_key(p) for p in (own_dir, *exclude, *archive_roots))
     cataloged = store.latest_scans(conn, "catalogs")
     records = inventory._lrdata_records(conn, [s["id"] for s in cataloged]) if cataloged else None
