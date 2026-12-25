@@ -68,7 +68,7 @@ class PairTests(unittest.TestCase):
         s.file(f"{LIB}/shoot-a/img_0001.JPG", size=7)
         s.file(f"{LIB}/shoot-a/IMG_0002.jpg")
         s.file(f"{LIB}/shoot-b/IMG_0001.jpg")
-        s.file(f"{LIB}/shoot-c/IMG_0003.ARW.")
+        s.file(f"{LIB}/shoot-c/IMG_0003.ARW . ")
         s.file(f"{LIB}/shoot-c/IMG_0003.JPG ", size=9)
         s.file(f"{BAK}/shoot-a/IMG_0001.ARW", root=BAK)
         s.file(f"{BAK}/shoot-a/IMG_0001.jpg", root=BAK)
