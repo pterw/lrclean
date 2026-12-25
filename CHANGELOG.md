@@ -1,5 +1,36 @@
 # Changelog
 
+## Unreleased
+
+- Changed: the work database gains columns. After the upgrade, run `catalogs`, `inventory` and `hash` before
+  `report` or `verify`; until `catalogs` has run, a command that opens the database stops with exit 4.
+- Changed: `verify` and `report` refuse a files scan made by 0.1.6 or earlier with exit 4, because it holds no
+  device numbers; run `inventory` and `hash` again (#31).
+- Changed: `verify` ends its line with a new count, `not_compared`: the backup files of a matching size that it
+  could not sample. The file of such a copy was counted in `no_copy` without a word.
+- Fixed: the report lists a missing photo also when another folder of the same name holds a photo with the same
+  file name and capture time (#26).
+- Fixed: `verify` after a new `inventory` no longer counts a real backup copy as `no_copy`: it samples the copies
+  `hash` has not read yet (#113).
+- Fixed: a file reached through two spellings of one folder (a `subst` or mapped letter, a share) no longer becomes
+  a safe candidate of itself or its own verified backup copy in `report` and `verify` (#31).
+- Fixed: `backup-plan` and `backup-verify` replace their files only when the new ones are written whole. A
+  stopped run no longer leaves a cut manifest that `backup-run` accepts.
+- Fixed: a file or folder whose name ends in a dot or a space, or is a device name such as `NUL`, is opened under its
+  own name, not as its neighbour or the device; a path is measured in UTF-16 units (#32).
+- Fixed: photos and sidecars whose name ends in a dot or a space are now inventoried by their type, and a folder
+  that holds only such photos is selected for the backup. A sidecar holds its photo, and the report pairs a raw
+  with its JPEG, past the same ends (#32).
+- Fixed: a configured root or `--base` with a folder name ending in a dot or a space is refused (exit 2) instead of
+  naming another folder.
+- Fixed: `verify` answers for the folder as it is spelled and no longer for a neighbour without the dot or the space at
+  the end. A text that names no exact folder, such as one with a wildcard, is refused with exit 2, no longer exit 4.
+- Fixed: a second mover apply (`stage --apply`, `undo --apply` or `purge --apply`) in the same work folder on this
+  computer is refused with exit 6 until the first finishes; dry runs are not guarded, and older versions, other
+  computers and separate work folders are not coordinated.
+- Fixed: `report`, `undo` and the mover gate now reach the tool's own files in a tool folder with a long path (#21).
+- Fixed: an error message no longer shows the `\\?\` prefix that the tool puts before a long path.
+
 ## 0.1.6 - 2026-12-10
 
 - Fixed: if the work database vanishes during an existing-database open, the command reports it missing

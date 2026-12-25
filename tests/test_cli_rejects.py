@@ -228,6 +228,34 @@ class RejectsRefusalTests(RejectsCase):
                     self.assertIn(f"{want_key} names {want_entry}", err)
                     self.write_config(self.config)
 
+    def test_a_stale_refusal_walks_no_catalog_root(self):
+        """GIVEN a live catalog changed after the catalogs scan,
+        WHEN rejects runs with a scandir spy,
+        THEN it exits 4 and the spy records no path, because check_fresh refuses before the catalog-root walk;
+        the unchanged case records at least one path, so the spy is wired (find_catalogs turns every OSError
+        into an unlisted folder, so the exit code alone cannot show the order; Rule 34)."""
+        def spy(seen):
+            def record(path):
+                seen.append(path)
+                return os.scandir(path)
+            return record
+
+        for name, change, want_code, want_walk in (
+            ("unchanged", lambda: None, 0, True),
+            ("live catalog changed", lambda: self.append(self.live, b"x"), 4, False),
+        ):
+            with self.subTest(name):
+                self.steps()
+                self.assertEqual(self.go()[0], 0)
+                seen = []
+                change()
+                code, err = self.go(scandir=spy(seen))
+                self.assertEqual(code, want_code, err)
+                if want_walk:
+                    self.assertTrue(seen)
+                else:
+                    self.assertEqual(seen, [])
+
     def test_a_first_run_without_a_database_exits_four_and_leaves_no_row(self):
         """GIVEN a fresh work directory with no prior scans
         WHEN rejects runs

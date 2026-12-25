@@ -7,7 +7,7 @@
       "edits": [
         {
           "file": "lrclean/backup.py",
-          "old": "if any(backup_plan.is_inside(row.dest, library) for library in library_roots):",
+          "old": "if any(paths.is_inside(row.dest, library) for library in library_roots):",
           "new": "if False:"
         }
       ]
@@ -147,7 +147,7 @@
       "edits": [
         {
           "file": "lrclean/backup.py",
-          "old": "if not backup_plan.is_inside(real_dest, real_root) or any(backup_plan.is_inside(real_dest, library) for library in real_libraries):",
+          "old": "if not paths.is_inside(real_dest, real_root) or any(paths.is_inside(real_dest, library) for library in real_libraries):",
           "new": "if False:"
         }
       ]
@@ -179,6 +179,46 @@
           "file": "lrclean/backup.py",
           "old": "if paths.norm(real_dest) == paths.norm(real_root):",
           "new": "if False:"
+        }
+      ]
+    },
+    {
+      "name": "device dropped from the own-copy test",
+      "edits": [
+        {
+          "file": "lrclean/backups.py",
+          "old": "if (row[\"device\"], row[\"file_index\"]) != same]",
+          "new": "if row[\"file_index\"] != same[1]]"
+        }
+      ]
+    },
+    {
+      "name": "plan summary not removed before the manifests",
+      "edits": [
+        {
+          "file": "lrclean/backup_plan.py",
+          "old": "written = outputs.replace_all(out_dir, files, last=SUMMARY)",
+          "new": "written = outputs.replace_all(out_dir, files)"
+        }
+      ]
+    },
+    {
+      "name": "verified list written in place",
+      "edits": [
+        {
+          "file": "lrclean/backup_verify.py",
+          "old": "outputs.replace_all(os.path.dirname(path), {os.path.basename(path): outputs.csv_bytes(VERIFIED_COLUMNS, items)})",
+          "new": "open(path, \"wb\").write(outputs.csv_bytes(VERIFIED_COLUMNS, items))"
+        }
+      ]
+    },
+    {
+      "name": "backup file that cannot be sampled not counted",
+      "edits": [
+        {
+          "file": "lrclean/backups.py",
+          "old": "counts[\"not_compared\"] = sum(status != \"hashed\" for status in statuses)",
+          "new": "counts[\"not_compared\"] = 0"
         }
       ]
     }

@@ -52,10 +52,10 @@ def _match(lib_h, copy_h) -> str:
 
 
 def _candidates(lib_row, lib_h, index) -> list:
-    """Same size and sample, never the library raw itself (same volume and file index)."""
-    same = (lib_row["volume"], lib_row["file_index"])
+    """Same size and sample, never the library raw itself: same device and file index (rule 10)."""
+    same = (lib_row["device"], lib_row["file_index"])
     return [(root, row, h) for root, row, h in index.get((lib_row["size"], lib_h.sample), ())
-            if (row["volume"], row["file_index"]) != same]
+            if (row["device"], row["file_index"]) != same]
 
 
 def _best_per_root(lib_row, lib_h, index) -> dict[str, str]:
@@ -166,11 +166,21 @@ def external_copy_rows(conn, *, photo_root: str, group_depth: int, library_roots
     return sorted(rows, key=lambda r: (r["kind"], r["folder"], r["backup_roots"]))
 
 
+def _sample_backups(conn, back, sizes, hashes, *, opener, stat, now) -> list[str]:
+    """Sample size-matching backup raws lacking a valid sample (rule 9); return the `hash_one` status of each."""
+    return [hashing.hash_one(conn, row, want_full=False, opener=opener, stat=stat, now=now) for row in back
+            if row["size"] in sizes and not (row["id"] in hashes and hashes[row["id"]].sample)]
+
+
 def verify(conn, folder: str, *, library_roots: list[str], backup_roots: list[str],
            opener=hashing.open_binary, stat=os.stat, now=store.utc_now) -> dict:
-    """Full-hash library raws under `folder` and their backup candidates, returning status counts."""
+    """Full-hash library raws under `folder` and their backup candidates, returning status counts.
+
+    Samples size-matching backup raws that have no valid sample, so a copy found after `inventory` alone is not
+    counted as `no_copy`. One that cannot be sampled is counted in `not_compared`: it can still be a copy.
+    """
     counts = dict.fromkeys(("verified", "mismatch", "no_copy", "skipped_placeholder",
-                            "changed", "unreadable"), 0)
+                            "changed", "unreadable", "not_compared"), 0)
     status_of: dict[int, str] = {}
 
     def full_hash(row) -> bool:
@@ -189,14 +199,23 @@ def verify(conn, folder: str, *, library_roots: list[str], backup_roots: list[st
     lib = [r for r in lib if full_hash(r)]
     root_of = _complete_roots(conn, backup_roots)
     back = _raws(conn, backup_roots)
-    index = _index(back, classify._valid_hashes(conn, lib + back), root_of)
-    hashes = classify._valid_hashes(conn, lib)
+    sizes = {r["size"] for r in lib}
+    hashes = classify._valid_hashes(conn, lib + back)
+    statuses = _sample_backups(conn, back, sizes, hashes, opener=opener, stat=stat, now=now)
+    if statuses:
+        hashes = classify._valid_hashes(conn, lib + back)
+    counts["not_compared"] = sum(status != "hashed" for status in statuses)
+    index = _index(back, hashes, root_of)
     copies = {}
+    candidate_full_hashed = False
     for row in lib:
         h = hashes.get(row["id"])
-        copies[row["id"]] = [c for _r, c, _h in _candidates(row, h, index)
-                             if full_hash(c)] if h and h.sample else []
-    hashes = classify._valid_hashes(conn, lib + back)
+        candidates = [c for _r, c, _h in _candidates(row, h, index)] if h and h.sample else []
+        if candidates:
+            candidate_full_hashed = True
+        copies[row["id"]] = [c for c in candidates if full_hash(c)]
+    if candidate_full_hashed:
+        hashes = classify._valid_hashes(conn, lib + back)
     for row in lib:
         fulls = [hashes[c["id"]].full for c in copies[row["id"]] if c["id"] in hashes]
         fulls = [f for f in fulls if f]

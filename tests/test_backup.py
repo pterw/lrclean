@@ -8,7 +8,7 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from lrclean import backup_plan, paths
+from lrclean import paths
 from lrclean.backup import (
     PART_SUFFIX,
     Journal,
@@ -125,8 +125,8 @@ class CheckManifestTest(unittest.TestCase):
         # A link in the library leading out of it: only the path text puts this dest in the library.
         self._junction(os.path.join(self.lib, "jarc"), self.arc)
         dest = os.path.join(self.lib, "jarc", "IMG_0002.ARW")
-        self.assertTrue(backup_plan.is_inside(dest, self.lib))
-        self.assertFalse(backup_plan.is_inside(os.path.realpath(os.path.dirname(dest)), self.lib))
+        self.assertTrue(paths.is_inside(dest, self.lib))
+        self.assertFalse(paths.is_inside(os.path.realpath(os.path.dirname(dest)), self.lib))
         with self.assertRaises(ManifestError):
             self._check([self._row(dest)], archive_roots=[self.top])
 
@@ -153,14 +153,17 @@ class CheckManifestTest(unittest.TestCase):
         below_junction = os.path.join(self.arc, "jlib", "shoot-a", "IMG_0001.ARW")
         file_link = os.path.join(self.arc, "shoot-a", "IMG_0001.ARW")
         self._file_link(file_link, photo)
-        for name, dest in {"dest below a junction into the library": below_junction, "dest is a file link to a library photo": file_link}.items():
+        long_dest = os.path.join(self.arc, "jlib", *["d" * 50] * 5, "IMG_0001.ARW")
+        for name, dest in {"dest below a junction into the library": below_junction, "dest is a file link to a library photo": file_link,
+                           "dest over 260 characters below that junction": long_dest}.items():
             with self.subTest(name):
-                self.assertFalse(backup_plan.is_inside(dest, self.lib))  # the path text alone passes
+                self.assertFalse(paths.is_inside(dest, self.lib))  # the path text alone passes
                 lib_before, arc_before = _listing(self.lib), _listing(self.arc)
                 mtime_before = os.stat(photo).st_mtime_ns
                 with self.assertRaises(ManifestError) as caught:
                     self._check([self._row(dest)])
                 self.assertIn(dest, str(caught.exception))
+                self.assertNotIn("?\\", str(caught.exception))
                 self.assertEqual((_listing(self.lib), _listing(self.arc)), (lib_before, arc_before))
                 self.assertEqual(os.stat(photo).st_mtime_ns, mtime_before)
 
@@ -193,8 +196,8 @@ class CheckManifestTest(unittest.TestCase):
                 roots = [root] if root else None
                 libraries = [lib_link] if name == "library root is a link to the library" else None
                 # Only the resolved dest can decide: the path text of the dest is outside the library.
-                self.assertFalse(backup_plan.is_inside(dest, self.lib))
-                self.assertFalse(backup_plan.is_inside(dest, lib_link))
+                self.assertFalse(paths.is_inside(dest, self.lib))
+                self.assertFalse(paths.is_inside(dest, lib_link))
                 if refused:
                     with self.assertRaises(ManifestError) as caught:
                         self._check([self._row(dest)], archive_roots=roots, library_roots=libraries)
@@ -217,7 +220,7 @@ class CheckManifestTest(unittest.TestCase):
         with self.subTest("dest is a junction to its own archive root"):
             jroot = os.path.join(self.arc, "jroot")
             self._junction(jroot, self.arc)
-            self.assertTrue(backup_plan.is_inside(jroot, self.arc, below_only=True))
+            self.assertTrue(paths.is_inside(jroot, self.arc, below_only=True))
             self.assertNotEqual(norm(jroot), norm(self.arc))
             self.assertEqual(norm(os.path.realpath(jroot)), norm(os.path.realpath(self.arc)))
             before = sorted(os.listdir(self.arc))

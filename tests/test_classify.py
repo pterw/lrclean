@@ -34,15 +34,16 @@ class Scene:
         self.live = {}
 
     def file(self, path, content="A", size=100, mtime=5, index=None, placeholder=0,
-             container="", ext=None, scan=None, hashed=True, sample=None, full=None):
+             container="", ext=None, scan=None, hashed=True, sample=None, full=None,
+             device=1):
         name = path.rsplit("/", 1)[-1]
-        ext = ext if ext is not None else name.rpartition(".")[2].lower()
+        ext = ext if ext is not None else paths.file_type(name)
         index = next(self.index) if index is None else index
         fid = store.insert_row(
             self.conn, "file", scan_id=scan or self.files_scan, volume=paths.volume(path),
             path_norm=paths.norm(path), path_orig=path, ext=ext, size=size, mtime_ns=mtime,
             attrs=0, placeholder=placeholder, container=container, file_index=index,
-            nlink=1, checked_at="t")
+            nlink=1, checked_at="t", device=device)
         if hashed:
             store.put_hash(self.conn, file_id=fid, file_index=index, size=size, mtime_ns=mtime,
                            sample=sample if sample is not None else "s" + content,
@@ -542,17 +543,45 @@ class IdenticalTests(unittest.TestCase):
         self.assertEqual(scene.run()["IMG_0001.ARW@shoot-a"].klass, "not_compared")
 
     def test_rule10_two_names_with_one_file_index_are_one_file(self):
-        """GIVEN two paths sharing a nonzero file_index on the same volume
+        """GIVEN two paths sharing nonzero file_index 77 on one device, under two spellings, or on two devices
         WHEN verdicts run
-        THEN both receive klass=same_file and share the alias group (Rule 10)."""
-        scene = Scene()
-        scene.file(f"{LIB}/shoot-a/IMG_0001.ARW", index=77)
-        scene.file(f"{LIB}/shoot-b/IMG_0001.ARW", index=77)
-        scene.catalog(SHOOT, [f"{LIB}/shoot-b/IMG_0001.ARW"])
-        found = scene.run()
-        for v in found.values():
-            self.assertEqual((v.klass, v.group), ("same_file", "c::77"))
-        self.assertTrue(found["IMG_0001.ARW@shoot-b"].recorded)
+        THEN equal device and index give same_file in one volume:index group while another device
+        stays separate (Rule 10)."""
+        cases = [
+            ("hard link", f"{LIB}/shoot-a/IMG_0001.ARW", f"{LIB}/shoot-b/IMG_0001.ARW",
+             1, 1, "equal", True),
+            ("two spellings", f"{LIB}/shoot-a/IMG_0001.ARW", "W:/shoot-a/IMG_0001.ARW",
+             1, 1, "differ", True),
+            ("two devices", f"{LIB}/shoot-a/IMG_0001.ARW", f"{LIB}/shoot-b/IMG_0001.ARW",
+             1, 2, "equal", False),
+        ]
+        for name, first, second, first_device, second_device, volume_relation, aliased in cases:
+            with self.subTest(name):
+                scene = Scene()
+                scene.file(first, index=77, device=first_device)
+                scene.file(second, index=77, device=second_device)
+                scene.catalog(SHOOT, [second])
+                rows = {r["path_orig"]: r for r in scene.conn.execute('SELECT * FROM "file"')}
+                self.assertEqual((rows[first]["device"], rows[second]["device"]),
+                                 (first_device, second_device))
+                self.assertEqual((rows[first]["file_index"], rows[second]["file_index"]), (77, 77))
+                if volume_relation == "differ":
+                    self.assertNotEqual(rows[first]["volume"], rows[second]["volume"])
+                else:
+                    self.assertEqual(rows[first]["volume"], rows[second]["volume"])
+                cov = classify.coverage(scene.conn, catalog_roots=[CAT], excluded_catalogs=[])
+                found = {v.path_orig: v for v in classify.verdicts(
+                    scene.conn, library_roots=[LIB], excluded_catalogs=[],
+                    coverage=cov, stat=scene.stat)}
+                self.assertEqual(set(found), {first, second})
+                if aliased:
+                    for path in (first, second):
+                        self.assertEqual((found[path].klass, found[path].group),
+                                         ("same_file", "c::77"))
+                else:
+                    self.assertNotIn("same_file", (found[first].klass, found[second].klass))
+                    self.assertEqual(found[first].klass, "safe_candidate")
+                self.assertTrue(found[second].recorded)
 
     def test_rule10_file_index_zero_never_aliases(self):
         """GIVEN two paths both having file_index=0
@@ -698,24 +727,27 @@ class GroupTests(unittest.TestCase):
         self.assertEqual(found["shoot-b"].klass, "safe_candidate")
 
     def test_rule12_a_pair_never_changes_the_raws_verdict(self):
-        """GIVEN a raw paired with a same-stem JPEG (recorded or unrecorded) and an unpaired JPEG
+        """GIVEN a raw paired with a same-stem JPEG (recorded or unrecorded, plain names or a dot and a space at their
+        end) and an unpaired JPEG
         WHEN verdicts run
         THEN the raw verdict and how_decided are unchanged while only the paired JPEG notes paired JPEG (Rule 12)."""
-        for jpeg_recorded in [False, True]:
-            with self.subTest(jpeg_recorded=jpeg_recorded):
-                raw, jpg = f"{LIB}/shoot-a/IMG_0001.ARW", f"{LIB}/shoot-a/IMG_0001.JPG"
+        for raw_name, jpg_name, jpeg_recorded in [("IMG_0001.ARW", "IMG_0001.JPG", False),
+                                                  ("IMG_0001.ARW", "IMG_0001.JPG", True),
+                                                  ("IMG_0001.ARW.", "IMG_0001.JPG ", False)]:
+            with self.subTest(raw=raw_name, jpeg_recorded=jpeg_recorded):
+                raw, jpg = f"{LIB}/shoot-a/{raw_name}", f"{LIB}/shoot-a/{jpg_name}"
                 scene = Scene()
                 scene.file(raw, content="R")
-                alone = scene.run()["IMG_0001.ARW@shoot-a"]
+                alone = scene.run()[f"{raw_name}@shoot-a"]
                 scene.file(f"{LIB}/shoot-a/IMG_0002.JPG", content="L")
                 scene.file(jpg, content="J")
                 if jpeg_recorded:
                     scene.catalog(SHOOT, [jpg], sidecar=1)
                 found = scene.run()
                 self.assertNotIn("paired JPEG", found["IMG_0002.JPG@shoot-a"].how_decided)
-                raw_now = found["IMG_0001.ARW@shoot-a"]
+                raw_now = found[f"{raw_name}@shoot-a"]
                 self.assertEqual((raw_now.klass, raw_now.how_decided), (alone.klass, alone.how_decided))
-                self.assertIn("paired JPEG", found["IMG_0001.JPG@shoot-a"].how_decided)
+                self.assertIn("paired JPEG", found[f"{jpg_name}@shoot-a"].how_decided)
                 self.assertNotIn("paired JPEG", raw_now.how_decided)
 
     def test_rule12_a_jpeg_is_never_the_twin_of_a_raw(self):

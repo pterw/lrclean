@@ -7,8 +7,8 @@ import os
 from collections import defaultdict
 from collections.abc import Sequence
 
-from lrclean import list_proof
-from lrclean.reject_out import SummaryInput, write_csv
+from lrclean import list_proof, outputs
+from lrclean.reject_out import SummaryInput
 from lrclean.report import GENERATED
 
 LIST = "copy-removal-list.csv"
@@ -61,23 +61,10 @@ def write_outputs(out_dir: str, built, *, roots: int, summary: SummaryInput, unh
     """Atomically write copy-removal-list.csv and copies-summary.md into out_dir and return their paths."""
     if any(len(r.dests) != roots for r in built.rows):
         raise ValueError("a copy does not carry one destination per root")
-    targets = [os.path.join(out_dir, name) for name in (LIST, SUMMARY)]
-    os.makedirs(out_dir, exist_ok=True)
-    try:
-        write_csv(targets[0] + ".tmp", *_list_rows(built.rows, roots))
-        with open(targets[0] + ".tmp", "rb") as handle:
-            list_sha256 = hashlib.sha256(handle.read()).hexdigest()
-        with open(targets[1] + ".tmp", "w", encoding="utf-8", newline="\n") as handle:
-            handle.write(_summary(built, summary, list_sha256, unhashed))
-        if os.path.exists(targets[1]):
-            os.remove(targets[1])  # a folder without the summary is never taken for a finished run
-        for target in targets:
-            os.replace(target + ".tmp", target)
-    except OSError:
-        for target in targets:
-            try:
-                os.remove(target + ".tmp")
-            except OSError:
-                pass  # already replaced, never created, or a folder: the original error is raised
-        raise
-    return targets
+    list_bytes = outputs.csv_bytes(*_list_rows(built.rows, roots))
+    list_sha256 = hashlib.sha256(list_bytes).hexdigest()
+    files = {
+        LIST: list_bytes,
+        SUMMARY: _summary(built, summary, list_sha256, unhashed).encode("utf-8"),
+    }
+    return outputs.replace_all(out_dir, files, last=SUMMARY)

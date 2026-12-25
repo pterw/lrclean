@@ -44,7 +44,7 @@ def check_manifest(
     seen: set[str] = set()
     needed = 0
     for row in rows:
-        if any(backup_plan.is_inside(row.dest, library) for library in library_roots):
+        if any(paths.is_inside(row.dest, library) for library in library_roots):
             raise ManifestError(f"dest is in a library root: {row.dest}")
         name = os.path.basename(os.path.normpath(row.dest))
         # Windows drops a final dot or space and reads a colon as a stream: each can open the part file.
@@ -55,8 +55,8 @@ def check_manifest(
         # Non-strict `realpath` resolves the part that exists and keeps the rest,
         # so a file or folder `backup-run` creates later still counts as below its root.
         real_dest = os.path.realpath(paths.fs_path(os.path.normpath(row.dest)))
-        if not backup_plan.is_inside(real_dest, real_root) or any(backup_plan.is_inside(real_dest, library) for library in real_libraries):
-            raise ManifestError(f"dest leads through a link out of its archive root or into a library root: {row.dest} (resolves to {real_dest})")
+        if not paths.is_inside(real_dest, real_root) or any(paths.is_inside(real_dest, library) for library in real_libraries):
+            raise ManifestError(f"dest leads through a link out of its archive root or into a library root: {row.dest} (resolves to {paths.strip_prefix(real_dest)})")
         if paths.norm(real_dest) == paths.norm(real_root):
             raise ManifestError(f"dest resolves to its archive root: {row.dest}")
         if row.bytes < 0:
@@ -177,7 +177,8 @@ def _copy(row, part, tick, stat, attrs_of, open_, writer, rename, utime) -> tupl
                     raise OSError("it has other hard links")
                 utime(paths.fs_path(row.dest), ns=(row.mtime_ns, row.mtime_ns))
             except OSError as exc:
-                print(f"the modification time of {row.dest} could not be set: {exc}", file=sys.stderr)
+                print(f"the modification time of {row.dest} could not be set: {paths.error_text(exc)}",
+                      file=sys.stderr)
         return ALREADY_THERE, src_sha
     os.makedirs(paths.fs_path(os.path.dirname(row.dest)), exist_ok=True)
     digest = hashlib.sha256()

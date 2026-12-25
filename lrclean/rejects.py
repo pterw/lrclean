@@ -93,12 +93,8 @@ def _view(conn, cat, excluded: set[str]) -> CatalogView:
 
 def latest_views(conn, *, excluded_catalogs) -> list[CatalogView]:
     """Load and return `CatalogView` objects for all catalogs in the latest `catalogs` scans."""
-    ids = [s["id"] for s in store.latest_scans(conn, "catalogs")]
-    if not ids:
-        return []
     excluded = {paths.norm(p) for p in excluded_catalogs}
-    sql = f'SELECT * FROM "catalog" WHERE scan_id IN ({",".join("?" * len(ids))}) ORDER BY id'
-    return [_view(conn, cat, excluded) for cat in conn.execute(sql, ids).fetchall()]
+    return [_view(conn, cat, excluded) for cat in store.latest_catalogs(conn)]
 
 
 def is_rejected(view: CatalogView, path_norm: str) -> bool:
@@ -112,12 +108,15 @@ def is_rejected(view: CatalogView, path_norm: str) -> bool:
 
 
 def _keys(path_norm: str) -> tuple[tuple[str, str], ...]:
-    """The plain key `(folder, stem)`; a sidecar named after a whole photo name also gets the photo's key."""
+    """The plain key `(folder, stem)`; a sidecar named after a whole photo name also gets the photo's key.
+
+    Dots and spaces at the end of the name do not count, as for its type (`paths.file_type`).
+    """
     folder, name = paths.split_path(path_norm)
-    stem, ext = os.path.splitext(name)
+    stem = paths.base_name(name)
     keys = ((folder, stem),)
-    if ext[1:] in paths.SIDECAR_EXTS and os.path.splitext(stem)[1][1:] in paths.PHOTO_EXTS:
-        keys += ((folder, os.path.splitext(stem)[0]),)
+    if paths.file_type(name) in paths.SIDECAR_EXTS and paths.file_type(stem) in paths.PHOTO_EXTS:
+        keys += ((folder, paths.base_name(stem)),)
     return keys
 
 

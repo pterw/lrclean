@@ -2,19 +2,17 @@ import builtins
 import contextlib
 import os
 import subprocess
-import tempfile
 import unittest
 from unittest import mock
 
+import synth
 from lrclean import backup_plan, inventory, paths, store
 from lrclean.backup_plan import ManifestError, plan_manifests
 
 
 class Base(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.tmp = os.path.realpath(tmp.name)
+        self.tmp = os.path.realpath(synth.long_tree(self))
         self.lib = os.path.join(self.tmp, "lib")
         self.photos = os.path.join(self.lib, "photos")
         self.own = os.path.join(self.lib, "tool")
@@ -26,8 +24,8 @@ class Base(unittest.TestCase):
 
     def make(self, *parts, data=b"x"):
         path = os.path.join(self.photos, *parts)
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "wb") as handle:
+        os.makedirs(paths.fs_path(os.path.dirname(path)), exist_ok=True)
+        with open(paths.fs_path(path), "wb") as handle:
             handle.write(data)
         return path
 
@@ -223,6 +221,17 @@ class ExtensionTest(Base):
         self.assertIn("upper/IMG_0002.JPG", found)
         self.assertEqual(plan.roots[0].folders, len(DESIGN_EXTS) + 1)
         self.assertEqual(plan.not_selected, 0)
+
+    def test_issue32_a_raw_whose_name_ends_in_a_space_selects_its_folder(self):
+        """GIVEN a folder holding only a raw whose name ends in a space,
+        WHEN plan_manifests runs,
+        THEN the folder is selected, the row keeps the name with its space, and nothing is tallied as not
+        selected (#32)."""
+        self.make("shoot-a", "IMG_0001.ARW ")
+        self.scan()
+        plan = self.plan()
+        self.assertEqual([os.path.basename(r.source) for r in plan.roots[0].rows], ["IMG_0001.ARW "])
+        self.assertEqual((plan.roots[0].folders, plan.not_selected), (1, 0))
 
     def test_an_off_list_extension_selects_nothing_and_is_tallied(self):
         """GIVEN a folder holding only an off-list extension file

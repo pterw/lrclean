@@ -56,8 +56,10 @@ catalog on purpose.
 
 The first nine keys (all but `archive_roots`) are required by every command. `archive_roots` is read only by
 `backup-plan`, `backup-run`, `backup-verify`, `rejects`, `copies`, `stage` and `purge`; add it before `backup-plan`.
-The report (`catalogs`, `inventory`, `hash`, `report`) runs without it. `undo` checks no configured root so a staged
-batch can always go back.
+The report (`catalogs`, `inventory`, `hash`, `report`) runs without it. `undo` does not refuse a linked root at the
+start. It still refuses a row with a link on the way from `photo_root` down, `photo_root` included (`parent_link`), and
+a configuration that is spelled wrongly (exit 2): correct the spelling and run it again. While another mover apply runs
+in the tool folder, `undo --apply` is refused (exit 6): let it finish, check the batch, then run it again.
 
 Every command checks the configuration before it runs and names the key on refusal (exit 2). Every command except
 `undo` refuses (exit 2) when any configured root it reads is itself a junction, symbolic link or mount point, naming
@@ -65,6 +67,12 @@ the key, the link and its target (for a `\\?\Volume{...}` target, give the drive
 without `.` or `..` segments or control characters. Write each backslash twice in JSON or use forward slashes.
 Extended paths starting with `\\?\` require backslashes. Doubled separators are allowed only at the start of UNC and
 extended paths. A single trailing separator and another letter case are fine.
+
+A root (`library_roots`, `backup_roots`, `catalog_roots`, `archive_roots`, `photo_root`) and `--base` must not hold a
+folder name ending in a dot or a space: Windows can drop that ending and open another folder. If the folder on the disk
+has no such ending, take the ending out of the configuration. If it has, name the folder above it, or, when no batch is
+staged, rename the folder in Lightroom and run `catalogs` and `inventory` again. Files and folders found below a root
+keep their exact names.
 
 Within `library_roots`, `backup_roots` or `catalog_roots`, keep only the outer folder of an overlapping pair. Library
 and backup roots must be separate. A catalog root inside a library root is fine for a whole-drive layout. The tool
@@ -81,11 +89,11 @@ Every command that changes something is a dry run unless given `--apply`.
 | Phase | Command | Reads | Writes |
 |---|---|---|---|
 | Report | `catalogs` | Every `.lrcat` under `catalog_roots` (as copies) | Snapshots in `work/catalogs/`, rows in the work database |
-| Report | `inventory` | The files under `library_roots` and `backup_roots` | Rows in the work database |
+| Report | `inventory` | The raw, JPEG and sidecar (`xmp`, `acr`) files under `library_roots` and `backup_roots`. Dots and spaces at the end of a name do not count for its type | Rows in the work database |
 | Report | `hash` | Files that need a sample or full hash (resumable) | Rows in the work database |
 | Report | `report` | The work database | `out/01_catalogs.csv` to `out/11_not_read.csv` and `out/summary.md` |
-| Report | `verify <folder>` | The raw files of one folder (any spelling of it) and their copies on the backup roots, in full | Rows in the work database |
-| Backup | `backup-plan` | The tree under `photo_root` | `out/backup-manifest-<n>.csv` per archive root and a summary |
+| Report | `verify <folder>` | The raw files under the folder as you spell it, a dot or a space at its end included, and their copies on the backup roots, in full | Rows in the work database |
+| Backup | `backup-plan` | The tree under `photo_root` and the work database | `out/backup-manifest-<n>.csv` per archive root and `out/backup-summary.md` |
 | Backup | `backup-run <manifest> [--apply]` | The manifest you approved | Copies on the archive drive, a journal |
 | Backup | `backup-verify <manifest>` | Every source and copy, in full | `out/backup-verified-<n>.csv` |
 | Reject check | `rejects` | Fresh catalog snapshots, the verified backup lists | `out/rejects.csv`, `out/reject-removal-list.csv`, `out/rejects-summary.md` |
@@ -104,9 +112,9 @@ for that long ends the run with exit 5.
 | 0 | Done (or nothing to do) |
 | 2 | Configuration, list, journal or approval refused; nothing was changed |
 | 3 | Lightroom is running, the list of processes cannot be read, or a lock file lies beside a catalog that is read |
-| 4 | Evidence is stale or incomplete, or the work database is missing or older: the message says what to run again (`catalogs`, `inventory`, `rejects`, `copies`) |
+| 4 | Evidence is stale or incomplete, or the work database is missing or older: the message says what to run again (`catalogs`, `inventory`, `hash`, `rejects`, `copies`) |
 | 5 | A drive stalled; `stage` and `purge` print the batch and the journal that says where the run stopped (on stderr), `backup-run` the row it stopped on |
-| 6 | Finished, but at least one row was held or refused (each named with its reason), or a file-system or work database error stopped a command (the message names the file when the system reports one) |
+| 6 | Finished, but at least one row was held or refused (each named with its reason), a file-system or work database error stopped a command (the message names the file when the system reports one), or another mover holds the work folder, or its reservation cannot be held or closed |
 
 ## The process, end to end
 
@@ -116,13 +124,20 @@ again; see [Limits](#limits) for one example.
 
 1. **Report.** `catalogs`, `inventory`, `hash`, `report`. Read `out/summary.md` first: it opens with what could and
    could not be read. Nothing outside the tool folder is changed by this phase. `hash`, `verify` and the report's
-   verdicts skip file rows from partial scans. `verify` prints `mismatch` once for each backup copy that differs
-   from its file, so a file with an exact and a corrupted copy counts in `verified` and in `mismatch`.
+   verdicts skip file rows from partial scans. `verify` samples the backup copies it needs itself, so it can follow
+   a new `inventory` without `hash`. `not_compared` counts the backup files that have the size of a raw it read in
+   the folder, hold no sample hash and could not be sampled, for example because they are online-only, changed since
+   `inventory`, locked by another program or on a drive that has gone since. While it is not 0, a file counted in
+   `no_copy` can have its copy among them: connect the drive and make them readable, run `inventory` and then
+   `verify` again. A backup drive that was not connected, or not read completely, at `inventory` is not counted.
+   `verify` prints `mismatch` once for each backup copy that differs from its file, so a file with an exact and a
+   corrupted copy counts in `verified` and in `mismatch`.
 2. **Backup.** `backup-plan`, then read each manifest and approve it by reading it: `backup-run` refuses a manifest
    that breaks its rules but takes no SHA-256 of it. `backup-run <manifest>` as a dry run, then with `--apply`;
    then `backup-verify <manifest>`. A rerun copies only what is missing. Planning needs at least one complete
    library scan and walks `photo_root` directly. `backup-plan` refuses if any archive drive is missing.
-   `backup-run` refuses if its manifest's drive is missing.
+   `backup-run` refuses if its manifest's drive is missing. If `out/backup-summary.md` is missing, the last
+   `backup-plan` did not finish: run it again before you approve a manifest.
 3. **Cull.** In Lightroom, flag the photos you want gone as rejected, in the live catalog or in any shoot catalog.
    Then close Lightroom. Do not use "Delete Rejected Photos" and do not move or rename files yourself.
 4. **Reject check.** `catalogs`, then `rejects`. Read `out/rejects-summary.md`: the count per verdict, what each
@@ -145,13 +160,15 @@ again; see [Limits](#limits) for one example.
    `purge <batch> --approved-sha256 <hex> --apply`. After this, the two archive copies are the only copies.
 9. **Unrecorded copies.** `catalogs`, `inventory` and `hash` (a fresh `inventory` makes `hash` read every file
    again, which takes hours on a large library), then `copies`. Read `out/copies-summary.md`: the files examined
-   and held per reason, the copies per folder, and, as its last line, the SHA-256 of `out/copy-removal-list.csv`.
+   and held per reason, the copies per folder, any photos under `photo_root` not covered by `hash`, and, as its
+   last line, the SHA-256 of `out/copy-removal-list.csv`.
    Then steps 5 to 8 with that list. Do not edit `work/config.json` between `copies` and the last `stage` of its
    list; after an edit, run `copies` again.
 
 If a run is interrupted, run the same command again: the journal records every step before it happens, and
 `undo` and `purge` place an unfinished step by looking at the disk. `purge` never deletes a file whose `stage` or
-`restore` step did not finish and that is still in staging: it holds the row (exit 6) and says that `undo` places it.
+`restore` step did not finish and that is still in staging: it holds the row (exit 6) and directs you to run
+`undo` to check or restore it, or inspect the journal.
 
 ## Reject check verdicts
 
@@ -232,6 +249,8 @@ the full text.
   where it is and the other rows go on; read the named file and reason. The line under a held row names that file;
   for a `purge` row held on a file in staging (`family_incomplete`, for example) it is the staged path, while the row
   keeps its original path as its name.
+- **Exit 6, another mover is running in this tool folder**: a `stage --apply`, `undo --apply` or `purge --apply`
+  already holds the work folder. Wait for it to finish, check its batch and journal, then run the command again.
 - **A photo you expected on the list is kept**: `out/rejects.csv` says which catalog keeps it and why. Develop
   settings changed in Lightroom (even by opening a photo in Develop) can end a twin's match.
 
@@ -261,9 +280,20 @@ the full text.
 - **Time of check.** A change made in the moment between the last check and a rename or a delete is not seen.
 - **A crash-left `-wal` beside the work database.** A reading command leaves the work database and its `-wal` byte-identical; SQLite rewrites the `-shm` index, or creates it when it is missing.
 - **Links above a root, cloud-sync folders, and `subst` letters.** A link in a parent folder above a configured root,
-  a cloud-sync folder that is not a reparse point, and `subst` drive letters are not refused. For `subst`, `stage`
-  and `purge` hold the row as `archive_mismatch` because they compare volume device IDs; full volume identity of the
-  configured roots is deferred.
+  a cloud-sync folder that is not a reparse point, and `subst` drive letters are not refused. The report and
+  `verify` know one file under two spellings as one file. For `subst`, `stage` and `purge` hold the row as
+  `archive_mismatch` because they compare volume device IDs; full volume identity of the configured roots is
+  deferred.
+- **Shares and device numbers.** A share can report 0, or the number of another share, as its device. Two files with
+  equal file indexes on such shares then count as one file: the report holds them for a look, and neither counts as a
+  copy of the other. A sector copy (a clone) of the library's drive can carry the device number and the file indexes
+  of the original. Its files then count as the library files themselves, not as backups (#115).
+- **Upgrading from 0.1.6 or earlier.** The work database gains columns. Until `catalogs` has run once, every
+  command that opens the database stops with exit 4 and says so. Run `catalogs`, `inventory` and `hash` before
+  `report` or `verify`. `verify` and `report` refuse a files scan made before the upgrade and name its root
+  (exit 4). A removal list made before that `catalogs` run is out of date: run `rejects` or `copies` again before
+  `stage`. A batch that is already staged needs only `catalogs` before `purge`, and `undo` needs nothing,
+  unless a root in the configuration ends in a dot or a space: correct that first.
 - **Upgrading after configuring a root's real path.** Before replacing a linked root in `work/config.json` with its
   real path, purge or undo every staged batch, then run `backup-plan` and `backup-verify` again. Earlier manifests
   and journals keep the spelling they were made with, and a purge of an older batch holds `archive_mismatch`
@@ -273,6 +303,14 @@ the full text.
   when the resolved volume of `photo_root` or the tool/staging folder is non-NTFS (such as exFAT or FAT32) or
   cannot be identified. This NTFS requirement applies only to source and staging volumes; existing archive
   availability, distinct-volume, and content-verification requirements still apply.
+- **One mover writer per work folder.** On this computer, at most one `stage --apply`, `undo --apply` or
+  `purge --apply` can run in one tool folder at a time, across batches and command names. A second one is refused
+  with exit 6 and changes nothing; let the active run finish and check the batch before trying again. A mover run
+  by another Windows account can be refused with `cannot reserve its work folder` and Windows error 5 instead of
+  the busy text; the advice is the same. Dry runs do not reserve the folder and may see a changing state. This
+  protection does not coordinate older versions of `lrclean`, other computers, the same tool folder reached under two
+  volume numbers (for example directly and through a share that reports another number), a replaced work folder
+  during a run, separate tool folders on the same library, or external programs.
 - **Windows only.** See [Requirements](#requirements).
 - **Lightroom's catalog format is private.** A future version could change the tables the tool reads. What the
   tool cannot read it reports as unreadable or unknown, and an unknown develop state keeps the photo.

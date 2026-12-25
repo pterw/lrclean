@@ -82,6 +82,7 @@ class ReadListTest(unittest.TestCase):
             "the source before the row": [entry("C:/p/b.arw"), entry("C:/p/z.arw"),
                                           entry("C:/p/a.arw", twin="C:/p/b.arw")],
             "another spelling": [entry("C:/p/z.arw"), entry("C:/p/a.arw", twin="c:\\P\\B.ARW"), entry("C:/p/b.arw")],
+            "its own source": [entry("C:/p/z.arw"), entry("C:/p/a.arw", twin="C:/p/a.arw"), entry("C:/p/b.arw")],
         }
         for listing in mover_list.LISTS:
             for name, rows in cases.items():
@@ -162,13 +163,27 @@ class ReadListTest(unittest.TestCase):
     def test_rule32_source_that_is_another_rows_sidecar_refused_in_either_order(self):
         """GIVEN a source also listed as another row's sidecar
         WHEN read_list parses
-        THEN Rule 32 raises ListError."""
+        THEN Rule 32 raises ListError whose message names the row whose sidecar it is."""
         first, second = entry("C:/p/a.arw", "C:/p/a.xmp"), entry("C:/p/a.xmp")
+        message = "a sidecar of C:/p/a.arw is the source of another row"
         for rows in ([first, second], [second, first]):
-            with self.assertRaises(ListError):
+            with self.subTest(order=[r[0] for r in rows]), self.assertRaises(ListError) as caught:
                 read(rows)
-        with self.assertRaises(ListError):
+            self.assertEqual(str(caught.exception), message)
+        with self.assertRaises(ListError) as caught:
             read([entry("C:/p/z.arw"), entry("C:/p/a.arw", "c:/P/A.XMP;C:/p/q.xmp"), second, entry("C:/p/y.arw")])
+        self.assertEqual(str(caught.exception), message)
+        with self.assertRaises(ListError) as caught:
+            read([entry("C:/p/a.arw", "C:/p/a.arw;C:/p/b.arw", twin="C:/p/b.arw"), entry("C:/p/b.arw")])
+        self.assertEqual(str(caught.exception), message)
+
+    def test_rule32_only_another_rows_source_refuses_a_sidecar(self):
+        """GIVEN a row whose sidecar is its own source in another spelling, beside a second row
+        WHEN read_list parses
+        THEN Rule 32 returns two rows, since only another row's source refuses a sidecar."""
+        rows = read([entry("C:/p/a.arw", "c:\\P\\A.ARW"), entry("C:/p/b.arw")])
+        self.assertEqual([r.source for r in rows], ["C:/p/a.arw", "C:/p/b.arw"])
+        self.assertEqual(rows[0].sidecars, ("c:\\P\\A.ARW",))
 
     def test_rule32_bad_names_refused_in_every_path_column(self):
         """GIVEN trailing dots, trailing spaces, streams, or extra colons in any path column

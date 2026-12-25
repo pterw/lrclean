@@ -36,17 +36,14 @@ def _recorded_kinds(conn, excluded_catalogs: Collection[str]) -> tuple[set[str],
 
     Records of an owner-excluded catalog are left out.
     """
-    ids = [s["id"] for s in store.latest_scans(conn, "catalogs")]
+    excluded = {paths.norm(p) for p in excluded_catalogs}
+    ids = [c["id"] for c in store.latest_catalogs(conn) if paths.norm(c["source_path"]) not in excluded]
     sidecar, own = set(), set()
     if not ids:
         return sidecar, own
-    excluded = {paths.norm(p) for p in excluded_catalogs}
-    sql = ('SELECT r.path_norm, r.is_sidecar, c.source_path FROM "record" r '
-           'JOIN "catalog" c ON c.id = r.catalog_id '
-           f'WHERE c.scan_id IN ({",".join("?" * len(ids))})')
+    sql = f'SELECT path_norm, is_sidecar FROM "record" WHERE catalog_id IN ({",".join("?" * len(ids))})'
     for row in conn.execute(sql, ids):
-        if paths.norm(row["source_path"]) not in excluded:
-            (sidecar if row["is_sidecar"] else own).add(row["path_norm"])
+        (sidecar if row["is_sidecar"] else own).add(row["path_norm"])
     return sidecar, own
 
 
@@ -84,7 +81,7 @@ def pair_rows(conn, *, library_roots: list[str], excluded_catalogs: Collection[s
     raws, jpegs = defaultdict(list), defaultdict(list)
     for f in files:
         folder, name = paths.split_path(f["path_norm"])
-        key = (folder, name.rpartition(".")[0])
+        key = (folder, paths.base_name(name))
         if f["ext"] in paths.RAW_EXTS:
             raws[key].append(f)
         else:
@@ -105,12 +102,8 @@ def pair_rows(conn, *, library_roots: list[str], excluded_catalogs: Collection[s
 
 def _catalogs_by_parent(conn) -> dict[str, list]:
     """Group latest catalog rows by normalized parent folder, paired with each catalog's stem."""
-    ids = [s["id"] for s in store.latest_scans(conn, "catalogs")]
     by_parent = defaultdict(list)
-    if not ids:
-        return by_parent
-    sql = f'SELECT source_path, status FROM "catalog" WHERE scan_id IN ({",".join("?" * len(ids))})'
-    for c in conn.execute(sql, ids):
+    for c in store.latest_catalogs(conn):
         parent, name = paths.split_path(paths.norm(c["source_path"]))
         by_parent[parent].append((name.rpartition(".")[0], c))
     return by_parent

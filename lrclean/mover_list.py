@@ -99,11 +99,12 @@ def _row(cells: list[str], roots: int, kind: str) -> ListRow:
 
 def _check_paths(rows: list[ListRow]) -> None:
     """Validate uniqueness of sources and disjointness from sidecars and twins, raising ListError on conflict."""
-    sources = [paths.norm(r.source) for r in rows]
-    if len(set(sources)) != len(sources):
+    sources = {paths.norm(r.source) for r in rows}
+    if len(sources) != len(rows):
         raise ListError("a path appears twice as a source")
-    for i, row in enumerate(rows):
-        if any(paths.norm(s) in sources[:i] + sources[i + 1:] for s in row.sidecars):
+    for row in rows:
+        others = {paths.norm(s) for s in row.sidecars} - {paths.norm(row.source)}
+        if not sources.isdisjoint(others):
             raise ListError(f"a sidecar of {row.source} is the source of another row")
         if row.twin and paths.norm(row.twin) in sources:
             raise ListError(f"the twin of {row.source} is the source of a row")

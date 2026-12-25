@@ -2,7 +2,7 @@ import os
 import tempfile
 import unittest
 
-from lrclean import backups, hashing, paths, store
+from lrclean import backups, classify, hashing, inventory, paths, store
 
 BIG = 300_000
 
@@ -44,7 +44,8 @@ class Fixture(unittest.TestCase):
             self.conn, "file", scan_id=self.scans[root], volume=paths.volume(full),
             path_norm=paths.norm(full), path_orig=full, ext=full.rsplit(".", 1)[-1].lower(),
             size=st.st_size, mtime_ns=st.st_mtime_ns, attrs=0, placeholder=placeholder,
-            container="", file_index=paths.signed64(st.st_ino), nlink=1, checked_at="t")
+            container="", file_index=paths.signed64(st.st_ino), nlink=1, checked_at="t",
+            device=paths.signed64(st.st_dev))
         self.conn.commit()
         return full
 
@@ -212,11 +213,13 @@ class Verify(Fixture):
         self.assertEqual((counts["verified"], counts["mismatch"]), (1, 2))
 
     def test_same_file_is_never_its_own_copy_hard_link_and_root_on_both_sides(self):
-        """GIVEN a library raw hard-linked into a backup root or the same root passed on both sides
+        """GIVEN a library raw hard-linked into a backup root, the same root on both sides,
+        and a hard-linked row on another device
         WHEN external_copy_rows and backups.verify run
-        THEN a file never counts as its own copy (Rule 10 / Section 5)."""
+        THEN a file never counts as its own copy while an equal file index on another device
+        counts as a copy (Rule 10 / Section 5)."""
         lib_file = self.put("lib", "a/IMG_0001.ARW", blob(1))
-        self.put("bk", "x/IMG_0001.ARW", b"", link_to=lib_file)
+        bk_file = self.put("bk", "x/IMG_0001.ARW", b"", link_to=lib_file)
         self.hash_all([self.lib], [self.bk])
         year = self.rows([self.lib], [self.bk])[("year", "a")]
         self.assertEqual((year["copied_sampled"], year["copied_verified"], year["no_copy"]),
@@ -228,6 +231,24 @@ class Verify(Fixture):
         both = backups.verify(self.conn, os.path.join(self.lib, "a"), library_roots=[self.lib],
                               backup_roots=[self.lib])
         self.assertEqual((both["verified"], both["no_copy"]), (0, 1))
+        lib_norm, bk_norm = paths.norm(lib_file), paths.norm(bk_file)
+        rows = {r["path_norm"]: r for r in self.conn.execute(
+            'SELECT path_norm, device, file_index FROM "file" WHERE path_norm IN (?, ?)',
+            (lib_norm, bk_norm))}
+        self.assertEqual(rows[lib_norm]["file_index"], rows[bk_norm]["file_index"])
+        self.assertNotEqual(rows[lib_norm]["file_index"], 0)
+        self.assertEqual(rows[lib_norm]["device"], rows[bk_norm]["device"])
+        other_device = rows[lib_norm]["device"] + 1
+        self.assertNotEqual(other_device, rows[bk_norm]["device"])
+        updated = self.conn.execute('UPDATE "file" SET device = ? WHERE path_norm = ?',
+                                    (other_device, bk_norm))
+        self.assertEqual(updated.rowcount, 1)
+        self.conn.commit()
+        year = self.rows([self.lib], [self.bk])[("year", "a")]
+        self.assertEqual((year["copied_sampled"], year["copied_verified"], year["no_copy"]),
+                         (1, 0, 0))
+        counts = self.verify("a")
+        self.assertEqual((counts["verified"], counts["no_copy"]), (1, 0))
         lib_file = self.put("lib", "b/IMG_0007.ARW", blob(7))
         self.put("bk", "x/IMG_0007.ARW", b"", link_to=lib_file)
         real = self.put("bk", "y/IMG_0007.ARW", blob(7))
@@ -241,10 +262,47 @@ class Verify(Fixture):
         counts = self.verify("b", opener=deny_real)
         self.assertEqual((counts["verified"], counts["unreadable"]), (0, 1))
 
+    def test_a_backup_root_that_is_the_library_in_another_spelling_holds_no_copy(self):
+        """GIVEN one library raw scanned by drive letter and again through GLOBALROOT as a backup root
+        WHEN both spellings are hashed and backups.verify and external_copy_rows run
+        THEN both rows store equal valid samples under one device and file index and never count as each other's copy
+        (Rule 9 / Rule 10 / Section 5)."""
+        os.makedirs(paths.fs_path(os.path.join(self.lib, "a")), exist_ok=True)
+        with open(paths.fs_path(os.path.join(self.lib, "a", "IMG_0001.ARW")), "wb") as handle:
+            handle.write(blob(1))
+        global_root = "\\\\?\\GLOBALROOT\\??\\" + self.lib
+        inventory.scan_files(self.conn, [self.lib, global_root], catalog_roots=[],
+                             exclude=[], own_dir=os.path.join(self.tmp.name, "tool"))
+        rows = self.conn.execute('SELECT * FROM "file" ORDER BY id').fetchall()
+        self.assertEqual(len(rows), 2)
+        lib_row, other_row = rows
+        self.assertNotEqual(lib_row["id"], other_row["id"])
+        self.assertTrue(lib_row["path_orig"].startswith(self.lib))
+        self.assertTrue(other_row["path_orig"].startswith(global_root))
+        drive = os.path.splitdrive(self.tmp.name)[0].lower()
+        self.assertEqual((lib_row["volume"], other_row["volume"]), (drive, ""))
+        self.assertNotEqual(lib_row["volume"], other_row["volume"])
+        self.assertEqual(lib_row["file_index"], other_row["file_index"])
+        self.assertNotEqual(lib_row["file_index"], 0)
+        self.assertEqual(lib_row["device"], other_row["device"])
+        self.hash_all([self.lib], [global_root])
+        valid = classify._valid_hashes(self.conn, rows)
+        self.assertEqual(set(valid), {lib_row["id"], other_row["id"]})
+        samples = [valid[row["id"]].sample for row in (lib_row, other_row)]
+        self.assertTrue(all(samples))
+        self.assertEqual(samples[0], samples[1])
+        counts = backups.verify(self.conn, self.lib, library_roots=[self.lib],
+                                backup_roots=[global_root], opener=self.opener)
+        self.assertEqual((counts["no_copy"], counts["verified"]), (1, 0))
+        year = self.rows([self.lib], [global_root])[("year", "a")]
+        self.assertEqual((year["copied_verified"], year["copied_sampled"], year["no_copy"]),
+                         (0, 0, 1))
+
     def test_backup_file_changed_since_verify_no_longer_counts_as_copy(self):
         """GIVEN a verified backup copy overwritten on disk
-        WHEN backups.verify reruns
-        THEN changed is counted and external_copy_rows drops it to no_copy (Rule 9 / Section 5)."""
+        WHEN backups.verify reruns, and reruns again
+        THEN changed is counted and external_copy_rows drops it to no_copy, and the last run, which finds no stored
+        hash, counts the copy in not_compared (Rule 9 / Section 5)."""
         self.put("lib", "a/IMG_0001.ARW", blob(1))
         copy = self.put("bk", "x/IMG_0001.ARW", blob(1))
         self.hash_all([self.lib], [self.bk])
@@ -256,6 +314,51 @@ class Verify(Fixture):
         year = self.rows([self.lib], [self.bk])[("year", "a")]
         self.assertEqual((year["copied_sampled"], year["copied_verified"], year["no_copy"]),
                          (0, 0, 1))
+        self.assertEqual({k: n for k, n in self.verify("a").items() if n}, {"no_copy": 1, "not_compared": 1})
+
+    def test_copy_without_a_stored_sample_is_sampled_and_verified(self):
+        """GIVEN library and backup raws stored by inventory with no hash_all run
+        WHEN backups.verify runs on the library folder
+        THEN the uniquely named size-matching backup copy is opened, sampled and verified
+        while the other-size raw is not opened (Rule 9 / #113)."""
+        lib_file = self.put("lib", "a/IMG_0001.ARW", blob(1))
+        copy = self.put("bk", "x/BK_0001.ARW", blob(1))
+        other = self.put("bk", "x/IMG_0002.ARW", blob(2, size=BIG + 5))
+        self.assertEqual(len({os.path.basename(lib_file), os.path.basename(copy),
+                              os.path.basename(other)}), 3)
+        self.assertNotEqual(len(blob(1)), len(blob(2, size=BIG + 5)))
+        counts = self.verify("a")
+        self.assertEqual((counts["verified"], counts["no_copy"], counts["not_compared"]), (1, 0, 0))
+        self.assertIn(os.path.basename(copy), self.opened)
+        self.assertNotIn(os.path.basename(other), self.opened)
+
+    def test_a_backup_file_that_cannot_be_sampled_is_counted_as_not_compared(self):
+        """GIVEN a library raw whose only copies are online-only, changed since the scan or locked, and no stored hash
+        WHEN backups.verify runs, and runs again
+        THEN both runs count each copy in not_compared beside no_copy, so no_copy alone never hides it, and a locked
+        backup file of another size is not counted (Rule 9)."""
+        sizes = {"placeholder": BIG + 1, "changed": BIG + 2, "locked": BIG + 3}
+        denied = [self.put("bk", "x/IMG_0009.ARW", blob(9, size=BIG + 9))]
+        for n, (cause, size) in enumerate(sizes.items(), start=1):
+            self.put("lib", f"{cause}/IMG_000{n}.ARW", blob(n, size=size))
+            copy = self.put("bk", f"x/IMG_000{n}.ARW", blob(n, size=size), placeholder=int(cause == "placeholder"))
+            if cause == "changed":
+                with open(copy, "wb") as handle:
+                    handle.write(blob(n, size=BIG + 5))
+            if cause == "locked":
+                denied += [copy, self.put("bk", "y/IMG_0003.ARW", blob(n, size=size))]
+
+        def deny(path):
+            if path in denied:
+                raise OSError("denied")
+            return hashing.open_binary(path)
+
+        for cause in sizes:
+            for run in ("first", "second"):
+                with self.subTest(cause=cause, run=run):
+                    counts = self.verify(cause, opener=deny)
+                    self.assertEqual({k: n for k, n in counts.items() if n},
+                                     {"no_copy": 1, "not_compared": 2 if cause == "locked" else 1})
 
     def test_raw_without_sample_matched_copy_counts_no_copy(self):
         """GIVEN a library raw with no sample-matched backup copy

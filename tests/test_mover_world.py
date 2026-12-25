@@ -7,10 +7,11 @@ import tempfile
 import unittest
 from unittest import mock
 
-from lrclean import backup_plan, backup_verify, cli, cli_common, reject_archive, store
-from mover_world import Outside, World
+from lrclean import backup_plan, backup_verify, cli, cli_common, config, reject_archive, store
+from lrclean.mover_list import ListRow
+from mover_world import Outside, World, fresh_batch, staged_batch
 
-ROWS = [("IMG_0001.ARW", 3, 5, (), 0, ("D:/a/x", "E:/b/x"), "")]
+ROWS = [ListRow("IMG_0001.ARW", 3, 5, (), 0, ("D:/a/x", "E:/b/x"), "")]
 
 
 class WorldCase(unittest.TestCase):
@@ -256,7 +257,7 @@ class ArchiveTests(WorldCase):
 class MainTests(WorldCase):
     def run_values(self):
         w = self.world
-        return cli_common._Run(args=None, cfg=cli.load_config(os.path.join(w.base, "work", "config.json")),
+        return cli_common._Run(args=None, cfg=config.load_config(os.path.join(w.base, "work", "config.json")),
                         conn=None, base=w.base, processes=None, now=w.now, stat=w.stat,
                         attrs_of=w.attrs_of, exists=os.path.exists, volume_of=w.volume_of,
                         free_bytes=w.free_bytes, clock=w.clock, opener=w.opener, writer=None,
@@ -312,6 +313,45 @@ class MainTests(WorldCase):
         code, out, err = self.world.main("backup-verify", manifest)
         self.assertEqual((code, err), (0, ""))
         self.assertIn("backup-verified-1.csv", out)
+
+
+class FixtureTests(unittest.TestCase):
+    def test_a_batch_fixture_removes_its_tree_when_its_block_ends_or_raises(self):
+        """GIVEN fresh_batch or staged_batch
+        WHEN its block ends cleanly or raises an error
+        THEN the fixture's temporary tree is removed either way, so each scenario owns its clean-up."""
+        class Planted(Exception):
+            pass
+        for fixture, raises in ((fresh_batch, False), (fresh_batch, True),
+                                (staged_batch, False), (staged_batch, True)):
+            with self.subTest(fixture=fixture.__name__, raises=raises):
+                if raises:
+                    with self.assertRaises(Planted), fixture() as fx:
+                        tmp = fx.w.tmp
+                        self.assertTrue(os.path.exists(tmp))
+                        raise Planted
+                else:
+                    with fixture() as fx:
+                        tmp = fx.w.tmp
+                        self.assertTrue(os.path.exists(tmp))
+                self.assertFalse(os.path.exists(tmp))
+
+    def test_a_staged_batch_holds_both_rows_in_staging_and_a_fresh_one_holds_none(self):
+        """GIVEN a fresh_batch and a staged_batch
+        WHEN each fixture's two rows are inspected
+        THEN the rows have distinct sources; in the fresh fixture both are at their original paths and
+        absent from staging, in the staged fixture both are in staging and gone from their original
+        paths, and the staged fixture's listed snapshot matches its tree. Callers depend on these
+        distinct initial states so a test cannot silently exercise the wrong operation on an already
+        moved or unstaged batch."""
+        for fixture, staged in ((fresh_batch, False), (staged_batch, True)):
+            with self.subTest(fixture=fixture.__name__), fixture() as fx:
+                self.assertNotEqual(fx.first.source, fx.second.source)
+                for row in (fx.first, fx.second):
+                    self.assertIs(os.path.exists(fx.staged(row.source)), staged)
+                    self.assertIs(os.path.exists(row.source), not staged)
+                if staged:
+                    self.assertEqual(fx.listed, fx.w.listing())
 
 
 if __name__ == "__main__":

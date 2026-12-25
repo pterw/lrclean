@@ -9,7 +9,7 @@ import os
 from typing import NamedTuple
 
 from lrclean import paths
-from lrclean.backup_plan import ManifestError, Row, is_inside, read_manifest
+from lrclean.backup_plan import ManifestError, Row, read_manifest
 from lrclean.backup_verify import read_verified_list
 
 OK = "ok"
@@ -87,7 +87,7 @@ def archive_state(evidence: RootEvidence, path: str, st, *, stat=os.stat,
     if len(copies) != 1:
         return OUTSIDE_BACKUP, ""
     row = copies[0]
-    if not is_inside(row.dest, evidence.root, below_only=True):
+    if not paths.is_inside(row.dest, evidence.root, below_only=True):
         return OUTSIDE_BACKUP, ""
     if st is None:
         return CHANGED_SINCE_BACKUP, row.dest

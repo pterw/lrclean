@@ -4,7 +4,8 @@ import os
 import stat as stat_module
 from typing import NamedTuple
 
-from lrclean import backup_plan, catalogs, classify, list_proof, mover_files, mover_list, paths, store
+from lrclean import catalogs, classify, list_proof, mover_files, mover_list, paths, store
+from lrclean.config import Config
 
 _RERUN = "run catalogs and {command} again: the list is older than the latest scans and must not be acted on"
 
@@ -47,10 +48,10 @@ def _is_dir(path: str, stat) -> bool:
 def _source_problem(sources, *, photo_root: str, keep_out: list[str]) -> str:
     """Check that every source is below photo_root and outside keep_out roots; return problem text or ''."""
     for source in sources:
-        if not backup_plan.is_inside(source, photo_root, below_only=True):
+        if not paths.is_inside(source, photo_root, below_only=True):
             return f"{source} lies outside photo_root"
         for root in keep_out:
-            if backup_plan.is_inside(source, root):
+            if paths.is_inside(source, root):
                 return f"{source} lies inside {root}"
     return ""
 
@@ -69,20 +70,21 @@ def _root_problem(roots: list[str], photo_root: str, stat) -> str:
     return ""
 
 
-def _config_problem(cfg: dict, base: str, stat, sources, *, op: str, filesystem_of) -> str:
+def _config_problem(cfg: Config, archive_roots: list[str], base: str, stat, sources, *,
+                    op: str, filesystem_of) -> str:
     """Return the first configuration problem in rule 33 order, or ''."""
-    roots, photo_root = cfg.get("archive_roots") or [], cfg.get("photo_root") or ""
-    problem = _root_problem(roots, photo_root, stat)
+    photo_root = cfg.photo_root
+    problem = _root_problem(archive_roots, photo_root, stat)
     if not problem and op == "stage":
         problem = _stage_filesystem_problem(photo_root, base, filesystem_of)
     if problem:
         return problem
-    live = cfg.get("live_catalog")
-    excluded = {paths.norm(p) for p in cfg.get("excluded_catalogs") or []}
+    live = cfg.live_catalog
+    excluded = {paths.norm(p) for p in cfg.excluded_catalogs}
     if live and paths.norm(live) in excluded:
         return "the live catalog is named in excluded_catalogs"
     return _source_problem(sources, photo_root=photo_root,
-                           keep_out=[*roots, *(cfg.get("backup_roots") or []), base])
+                           keep_out=[*archive_roots, *cfg.backup_roots, base])
 
 
 def _lightroom(processes) -> str:
@@ -91,15 +93,8 @@ def _lightroom(processes) -> str:
         names = processes()
     except RuntimeError as exc:
         return f"the process list cannot be read, so Lightroom may run: {exc}"
-    running = next((name for name in names if name.lower().startswith("lightroom")), "")
+    running = catalogs.lightroom_process(names)
     return f"Lightroom is running ({running}): close it and run the command again" if running else ""
-
-
-def _latest_catalogs(conn) -> list:
-    """Return catalog rows from the latest catalogs scans."""
-    ids = [s["id"] for s in store.latest_scans(conn, "catalogs")]
-    sql = f'SELECT * FROM "catalog" WHERE scan_id IN ({",".join("?" * len(ids))}) ORDER BY id'
-    return conn.execute(sql, ids).fetchall() if ids else []
 
 
 def _has_lock(source: str, stat) -> bool:
@@ -150,16 +145,16 @@ def link_refusal(base: str, is_link, listdir) -> Refusal | None:
     folders = (base, work, snapshots, os.path.join(work, "staging"), os.path.join(work, "journal"),
                os.path.join(base, "out"))
     entries = []
-    linked = next((folder for folder in folders if is_link(folder)), "")
+    linked = next((folder for folder in folders if is_link(paths.fs_path(folder))), "")
     if not linked:
         try:
-            entries = [os.path.join(snapshots, name) for name in listdir(snapshots)]
+            entries = [os.path.join(snapshots, name) for name in listdir(paths.fs_path(snapshots))]
         except (FileNotFoundError, NotADirectoryError):
             pass
         except OSError as exc:
-            return Refusal(2, f"{snapshots} cannot be listed ({exc}): its snapshot folders cannot be checked "
-                              "for links")
-        linked = next((folder for folder in entries if is_link(folder)), "")
+            return Refusal(2, f"{snapshots} cannot be listed ({paths.error_text(exc)}): its snapshot folders cannot "
+                              "be checked for links")
+        linked = next((folder for folder in entries if is_link(paths.fs_path(folder))), "")
     if not linked:
         return None
     if linked in entries:
@@ -177,11 +172,11 @@ def _summary_text(ctx, listing) -> str | None:
         return None
 
 
-def _unexplained_stale(cfg: dict, ctx, conn, active_stale: list[str], coverage) -> list[str]:
+def _unexplained_stale(cfg: Config, ctx, conn, active_stale: list[str], coverage) -> list[str]:
     """Return active stale catalogs not already explained by delegated coverage causes."""
     if not active_stale:
         return []
-    catalog_roots = cfg.get("catalog_roots") or []
+    catalog_roots = cfg.catalog_roots
     gone, non_dir = classify.absent_catalog_roots(catalog_roots, stat=ctx.seams.stat)
     causes = classify.stale_causes(
         conn, active_stale, catalog_roots=catalog_roots,
@@ -196,11 +191,11 @@ def _unexplained_stale(cfg: dict, ctx, conn, active_stale: list[str], coverage) 
     ]
 
 
-def _freshness(cfg: dict, ctx, conn, cats, stale, list_sha256, listing, excluded, coverage) -> str:
+def _freshness(cfg: Config, ctx, conn, cats, stale, list_sha256, listing, excluded, coverage) -> str:
     """Verify list summary freshness, SHA-256 match, catalog roles, and staleness (rule 34); return refusal text or ''."""
     named, listed = list_proof.parse(_summary_text(ctx, listing))
     latest = {("catalogs", s["id"]) for s in store.latest_scans(conn, "catalogs")}
-    live, old = cfg.get("live_catalog"), cfg.get("old_states") or []
+    live, old = cfg.live_catalog, cfg.old_states
     changed = next((c["source_path"] for c in cats
                     if c["role"] != catalogs.role_of(c["source_path"], live, old)), "")
     active_stale = [s for s in stale if paths.norm(s) not in excluded]
@@ -240,19 +235,19 @@ def _stage_filesystem_problem(photo_root: str, base: str, filesystem_of) -> str:
     return ""
 
 
-def gather_phase1(cfg: dict, base: str, stat, processes, sources, *,
+def gather_phase1(cfg: Config, archive_roots: list[str], base: str, stat, processes, sources, *,
                   op: str = "stage", filesystem_of=mover_files.filesystem_of) -> RunFacts:
     """Read the phase 1 facts of rule 33 that need no work database: configuration and Lightroom."""
-    config = _config_problem(cfg, base, stat, sources, op=op, filesystem_of=filesystem_of)
+    config = _config_problem(cfg, archive_roots, base, stat, sources, op=op, filesystem_of=filesystem_of)
     return RunFacts(config, _lightroom(processes), "", "", "")
 
 
-def gather_phase2(op: str, *, cfg: dict, ctx, conn, stale, coverage, list_sha256=None,
+def gather_phase2(op: str, *, cfg: Config, ctx, conn, stale, coverage, list_sha256=None,
                   listing=mover_list.REJECTS) -> RunFacts:
     """Read the phase 2 facts of rules 33 and 34 from the work database: lock, freshness, and coverage."""
-    cats = _latest_catalogs(conn)
+    cats = store.latest_catalogs(conn)
     stat = ctx.seams.stat
-    excluded = {paths.norm(p) for p in cfg.get("excluded_catalogs") or []}
+    excluded = {paths.norm(p) for p in cfg.excluded_catalogs}
     fresh = "" if op == "purge" else _freshness(cfg, ctx, conn, cats, stale, list_sha256, listing, excluded, coverage)
     limits = "; ".join(coverage.limiting) or "unknown"
     return RunFacts(
@@ -260,10 +255,11 @@ def gather_phase2(op: str, *, cfg: dict, ctx, conn, stale, coverage, list_sha256
         "" if coverage.complete else f"catalog coverage is incomplete ({limits}): {classify.cure(coverage)}")
 
 
-def gather(op: str, *, cfg: dict, ctx, conn, processes, stale, coverage, sources, list_sha256,
-           listing=mover_list.REJECTS, filesystem_of=mover_files.filesystem_of) -> RunFacts:
+def gather(op: str, *, cfg: Config, archive_roots: list[str], ctx, conn, processes, stale, coverage, sources,
+           list_sha256, listing=mover_list.REJECTS, filesystem_of=mover_files.filesystem_of) -> RunFacts:
     """Read the facts of rules 33 and 34; `purge` skips the freshness test (rule 34) and gets ''."""
-    phase1 = gather_phase1(cfg, ctx.base, ctx.seams.stat, processes, sources, op=op, filesystem_of=filesystem_of)
+    phase1 = gather_phase1(cfg, archive_roots, ctx.base, ctx.seams.stat, processes, sources, op=op,
+                           filesystem_of=filesystem_of)
     phase2 = gather_phase2(op, cfg=cfg, ctx=ctx, conn=conn, stale=stale, coverage=coverage,
                            list_sha256=list_sha256, listing=listing)
     return RunFacts(phase1.config, phase1.lightroom, phase2.lock, phase2.freshness, phase2.coverage)

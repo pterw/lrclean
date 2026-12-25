@@ -12,7 +12,7 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import NamedTuple
 
-from lrclean import backup_plan, classify, hashing, mover_files, mover_journal, paths, reject_archive, reject_twin, rejects
+from lrclean import classify, hashing, mover_files, mover_journal, paths, reject_archive, reject_twin, rejects
 
 REASONS = ("outside_photo_root", "placeholder", "recorded", "work", "sidecar", "twin_rejected", "changed",
            "no_archive_copy", "no_keeper")
@@ -50,10 +50,10 @@ class Built(NamedTuple):
 def _purged_rows(path: str):
     """Yield (bytes, sha256) pairs for purged reject rows in a purge result CSV, raising PurgeResultError if malformed."""
     try:
-        with open(path, newline="", encoding="utf-8-sig") as handle:
+        with open(paths.fs_path(path), newline="", encoding="utf-8-sig") as handle:
             table = list(csv.reader(handle))
     except (OSError, UnicodeError, csv.Error) as error:
-        raise PurgeResultError(f"{path}: {error}") from error
+        raise PurgeResultError(f"{path}: {paths.error_text(error)}") from error
     if not table or tuple(table[0]) != mover_journal.COLUMNS:
         raise PurgeResultError(f"{path}: the header is not {', '.join(mover_journal.COLUMNS)}")
     for row in (r for r in table[1:] if r):
@@ -69,12 +69,12 @@ def _purged_rows(path: str):
 def read_purged(out_dir: str) -> Purged:
     """Read all purge-<batch>.csv files in out_dir and return a Purged summary indexed by file size."""
     try:
-        names = sorted(n for n in os.listdir(out_dir) if n.startswith("purge-") and n.endswith(".csv")
+        names = sorted(n for n in os.listdir(paths.fs_path(out_dir)) if n.startswith("purge-") and n.endswith(".csv")
                        and mover_files.valid_batch(n[len("purge-"):-len(".csv")]))
     except FileNotFoundError:
         return Purged({}, 0, 0)
     except OSError as error:
-        raise PurgeResultError(f"{out_dir}: {error}") from error
+        raise PurgeResultError(f"{out_dir}: {paths.error_text(error)}") from error
     by_size: dict[int, set[str]] = {}
     counted = 0
     for name in names:
@@ -195,7 +195,7 @@ def _archive(c: _Cand, w: _World) -> list[tuple[str, str]]:
 
 
 _HOLDS = {
-    "outside_photo_root": lambda c, w: not backup_plan.is_inside(c.path, w.photo_root, below_only=True),
+    "outside_photo_root": lambda c, w: not paths.is_inside(c.path, w.photo_root, below_only=True),
     "placeholder": lambda c, w: c.flagged or _placeholder(c, w),
     "recorded": lambda c, w: any(c.pn in v.photos or c.pn in v.sidecars for v in w.recording),
     "work": lambda c, w: any(rejects.work_of(v, c.pn) for v in w.views),
@@ -253,7 +253,7 @@ def _judge(c: _Cand, w: _World) -> tuple[str, CopyRow | None]:
 def _sidecar_keys(files, views) -> frozenset:
     """Return normalized base keys for all sidecar files on disk or recorded in catalog views."""
     names = [r["path_norm"] for r in files if r["ext"] in paths.SIDECAR_EXTS]
-    names += [n for v in views for n in v.sidecars if os.path.splitext(n)[1][1:] in paths.SIDECAR_EXTS]
+    names += [n for v in views for n in v.sidecars if paths.file_type(n) in paths.SIDECAR_EXTS]
     return frozenset(rejects.base_index(names))
 
 

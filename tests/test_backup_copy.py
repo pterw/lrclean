@@ -6,7 +6,8 @@ import tempfile
 import unittest
 from unittest import mock
 
-from lrclean import hashing
+import synth
+from lrclean import hashing, paths
 from lrclean.backup import PART_SUFFIX, copy_row, open_part
 from lrclean.backup_plan import Row
 from lrclean.paths import norm
@@ -369,9 +370,11 @@ class CopyRowTest(unittest.TestCase):
         self.assertEqual(os.stat(row.dest).st_mtime_ns, row.mtime_ns)
 
     def test_rule18_a_utime_that_fails_once_keeps_already_there_and_the_next_run_sets_the_time(self):
-        """GIVEN an identical dest whose utime raises OSError, ValueError, or has hard links (st_nlink > 1),
+        """GIVEN an identical dest whose utime raises OSError, ValueError, has hard links (st_nlink > 1), or is over
+        260 characters,
         WHEN copy_row handles the mtime update,
-        THEN non-OSError raises, OSError or hard-linked dest warns and stays 'already_there', and reruns update unlinked mtimes (Rule 17, Rule 18)."""
+        THEN non-OSError raises, OSError or hard-linked dest warns and stays 'already_there', the long path names
+        its plain path without the extended prefix, and reruns update unlinked mtimes (Rule 17, Rule 18, #21)."""
         row = self._row(dest_data=b"abcde" * 50)
         later, earlier = row.mtime_ns + 5_000_000_000, row.mtime_ns - 5_000_000_000
         self.assertTrue(earlier < row.mtime_ns < later)
@@ -418,6 +421,34 @@ class CopyRowTest(unittest.TestCase):
                 self.assertEqual(copy_row(row, utime=unused)[0], "already_there")
             self.assertEqual(err.getvalue(), "")
             unused.assert_not_called()
+        with self.subTest("a dest over 260 characters names the plain path without the extended prefix"):
+            root = synth.long_tree(self)
+            folder = os.path.join(root, *["d" * 40] * 6)
+            source = os.path.join(folder, "src", "IMG_0001.ARW")
+            dest = os.path.join(folder, "dst", "IMG_0001.ARW")
+            self.assertGreater(len(dest), 260)
+            for path in (source, dest):
+                os.makedirs(paths.fs_path(os.path.dirname(path)), exist_ok=True)
+                with open(paths.fs_path(path), "wb") as handle:
+                    handle.write(b"same")
+            st = os.stat(paths.fs_path(source))
+            wrong = st.st_mtime_ns + 5_000_000_000
+            os.utime(paths.fs_path(dest), ns=(wrong, wrong))
+            long_row = Row(source, dest, st.st_size, st.st_mtime_ns, "copy", "")
+            seen = []
+
+            def denied(path, ns=None):
+                seen.append(path)
+                raise PermissionError(13, "denied", path)
+
+            with mock.patch("sys.stderr", io.StringIO()) as err:
+                state, _sha = copy_row(long_row, utime=denied)
+            self.assertEqual(state, "already_there")
+            self.assertEqual(seen, [paths.fs_path(dest)])
+            text = err.getvalue()
+            self.assertIn(dest, text)
+            self.assertIn("denied", text)
+            self.assertNotIn("?\\", text)
 
     def test_b15_a_tick_follows_every_block_read_and_brackets_the_fsync(self):
         """GIVEN a multi-MiB source checked against a conflicting dest and then copied fresh,

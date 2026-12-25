@@ -136,6 +136,35 @@ class TestRecords(Tmp):
         self.assertEqual(rows, 1)
         self.assertEqual(sorted(r["via"] for r in got.records), ["absolute", "relative"])
 
+    def test_both_path_forms_and_the_sidecars_of_a_file_carry_the_catalogs_file_id_rule_2(self):
+        """GIVEN a catalog of two files, one with an xmp sidecar, whose AgLibraryFile rows and
+        images' rootFile carry the distinct ids 41 and 57,
+        WHEN read_snapshot runs,
+        THEN the four records of IMG_1 carry 41 and the two of IMG_2 carry 57, because each
+        record names its catalog file by the catalog's own id, not by a row number (Rule 2)."""
+        source = self.path("cat", "main.lrcat")
+        synth.make_catalog(source, [
+            {"base": "IMG_1", "root_relative": "../photos/", "sidecars": "xmp"},
+            {"base": "IMG_2", "root_relative": "../photos/"}])
+        con = sqlite3.connect(source)
+        con.execute("UPDATE AgLibraryFile SET id_local = CASE id_local WHEN 1 THEN 41 ELSE 57 END")
+        con.execute("UPDATE Adobe_images SET rootFile = CASE rootFile WHEN 1 THEN 41 ELSE 57 END")
+        con.commit()
+        files = [r[0] for r in con.execute("SELECT id_local FROM AgLibraryFile ORDER BY id_local")]
+        images = [r[0] for r in con.execute("SELECT rootFile FROM Adobe_images ORDER BY id_local")]
+        folders = [r[0] for r in con.execute("SELECT id_local FROM AgLibraryFolder")]
+        roots = [r[0] for r in con.execute("SELECT id_local FROM AgLibraryRootFolder")]
+        image_ids = [r[0] for r in con.execute("SELECT id_local FROM Adobe_images")]
+        con.close()
+        self.assertEqual((files, images), ([41, 57], [41, 57]))
+        self.assertTrue({41, 57}.isdisjoint(set(folders) | set(roots) | set(image_ids)))
+        got = self.read(source)
+        by_file = {}
+        for rec in got.records:
+            base = os.path.splitext(os.path.basename(rec["path_orig"]))[0]
+            by_file.setdefault(base, []).append(rec["catalog_file_id"])
+        self.assertEqual(by_file, {"IMG_1": [41] * 4, "IMG_2": [57] * 2})
+
 
 class TestSnapshot(Tmp):
     def test_same_name_in_two_folders_gets_two_snapshots_rule_6(self):
@@ -152,6 +181,52 @@ class TestSnapshot(Tmp):
         for snap in snaps:
             self.assertTrue(os.path.exists(snap + "-wal"))
             self.assertTrue(os.path.exists(snap + "-shm"))
+
+    def test_a_tool_folder_below_the_neighbour_of_a_dotted_folder_does_not_refuse_the_catalog(self):
+        """GIVEN a catalog in a folder named Shoot. with a plain folder Shoot beside it, a work folder below the
+        plain folder, and later a work folder inside Shoot.,
+        WHEN snapshot_catalog runs for each,
+        THEN the first makes the snapshot while the second is still refused as inside the catalog's folder (#21)."""
+        root = synth.long_tree(self)
+        dotted = os.path.join(root, "Shoot.")
+        plain = os.path.join(root, "Shoot")
+        os.makedirs(paths.fs_path(dotted))
+        os.makedirs(plain)
+        seed = os.path.join(root, "seed.lrcat")
+        synth.make_catalog(seed, [])
+        source = os.path.join(dotted, "main.lrcat")
+        shutil.copyfile(seed, paths.fs_path(source))
+        self.assertNotEqual(os.path.abspath(source), source)
+        work = os.path.join(plain, "tool", "work")
+        os.makedirs(paths.fs_path(work))
+        snapshot = catalogs.snapshot_catalog(source, work, NONE_RUNNING)
+        self.assertTrue(os.path.exists(paths.fs_path(snapshot)))
+        inside = os.path.join(dotted, "tool", "work")
+        os.makedirs(paths.fs_path(inside))
+        with self.assertRaisesRegex(ValueError, "inside the catalog's folder"):
+            catalogs.snapshot_catalog(source, inside, NONE_RUNNING)
+
+    def test_a_stat_failure_for_a_catalog_in_a_dotted_folder_names_the_plain_catalog(self):
+        """GIVEN a catalog in a folder named Shoot. and a stat that raises PermissionError for the path it receives,
+        WHEN snapshot_catalog runs,
+        THEN ValueError names the plain catalog path without the extended prefix (#21)."""
+        root = synth.long_tree(self)
+        folder = os.path.join(root, "Shoot.")
+        source = os.path.join(folder, "main.lrcat")
+        os.makedirs(paths.fs_path(folder))
+        self.assertNotEqual(paths.fs_path(source), source)
+        seen = []
+
+        def denied(path):
+            seen.append(path)
+            raise PermissionError(13, "denied", path)
+
+        with self.assertRaises(ValueError) as caught:
+            catalogs.snapshot_catalog(source, self.work, NONE_RUNNING, stat=denied)
+        self.assertEqual(seen, [paths.fs_path(source)])
+        message = str(caught.exception)
+        self.assertIn(source, message)
+        self.assertNotIn("?\\", message)
 
     def test_earlier_snapshot_files_are_replaced_and_nothing_else_deleted_rule_6(self):
         """GIVEN an earlier snapshot with -wal/-shm and unrelated neighbour files,
@@ -459,15 +534,32 @@ class TestSnapshot(Tmp):
                 self.assertTrue(rows[units]["reason"].startswith("SQLite cannot read the copy of the catalog: "))
                 self.assertNotIn("the attributes of", rows[units]["reason"])
 
+    def test_the_first_lightroom_name_is_returned_as_given_rule_6(self):
+        """GIVEN process lists with a mixed-case Lightroom name, a name containing lightroom, or none,
+        WHEN lightroom_process scans them,
+        THEN the first matching name is returned with its spelling intact, else '', so a refusal
+        names the process as the system gave it (Rule 6)."""
+        cases = (
+            (["system", "Lightroom.exe", "lightroomhelper.exe"], "Lightroom.exe"),
+            (["my-lightroom.exe"], ""),
+            ([], ""),
+        )
+        self.assertNotEqual(cases[0][0][1], cases[0][0][2])
+        for names, expected in cases:
+            with self.subTest(names=names):
+                self.assertEqual(catalogs.lightroom_process(names), expected)
+
     def test_lightroom_listed_refuses_before_copy_rule_6(self):
-        """GIVEN running_processes returning lightroom.exe,
+        """GIVEN running_processes returning lightroom.exe or Lightroom.exe,
         WHEN snapshot_catalog is called,
         THEN LightroomRunning is raised before creating work/catalogs (Rule 6)."""
         source = self.path("a", "main.lrcat")
         synth.make_catalog(source, [])
-        with self.assertRaises(catalogs.LightroomRunning):
-            catalogs.snapshot_catalog(source, self.work, lambda: ["lightroom.exe"])
-        self.assertFalse(os.path.exists(os.path.join(self.work, "catalogs")))
+        for name in ("lightroom.exe", "Lightroom.exe"):
+            with self.subTest(name=name):
+                with self.assertRaises(catalogs.LightroomRunning):
+                    catalogs.snapshot_catalog(source, self.work, lambda: [name])
+                self.assertFalse(os.path.exists(os.path.join(self.work, "catalogs")))
 
     def test_unlistable_processes_refuse_the_copy_rule_6(self):
         """GIVEN processes raising an error,
@@ -706,7 +798,7 @@ class TestUnreadableReasons(Tmp):
             source, extra = self.build(name)
             sources[name] = source
             if name == "copy_failed":
-                with mock.patch("shutil.copyfile", side_effect=OSError("disk full")):
+                with mock.patch("shutil.copyfile", side_effect=OSError(28, "disk full", "\\\\?\\" + source)):
                     ids = self.scan(conn, [os.path.dirname(source)], **extra)
             else:
                 ids = self.scan(conn, [os.path.dirname(source)], **extra)
@@ -730,6 +822,7 @@ class TestUnreadableReasons(Tmp):
                 reason = rows[source]["reason"]
                 self.assertEqual(rows[source]["status"], "unreadable")
                 self.assertIn(UNREADABLE_REASONS[name], reason)
+                self.assertNotIn("?\\", reason)
                 self.assertIn("\n", DENIED_TEXT)
                 self.assertNotIn("\n", reason)  # one line, though the error text holds a newline
                 if name.startswith("attributes"):
@@ -816,6 +909,24 @@ class TestFind(Tmp):
         banned = {paths.norm(os.path.join(root, d)) for d in ("own", "x", "x/y")}
         self.assertFalse(banned & set(asked))
         self.assertIn(paths.norm(os.path.join(root, "x2")), asked)
+
+    def test_an_excluded_drive_root_does_not_stop_the_walk_below_it_rule_14(self):
+        """GIVEN C:\\Photos holding one catalog main.lrcat and C:\\ in exclude,
+        WHEN find_catalogs walks C:\\Photos with a fake scandir,
+        THEN the catalog is returned and no folder is unlisted, because s + "/" is c:// so C:\\Photos
+        is still walked; with is_inside it would be skipped, no catalog found, and coverage read complete (Rule 14)."""
+        self.assertTrue(paths.is_inside("C:\\Photos", "C:\\"))
+        entry = SimpleNamespace(
+            name="main.lrcat",
+            is_symlink=lambda: False,
+            is_junction=lambda: False,
+            is_dir=lambda follow_symlinks=False: False,
+            is_file=lambda follow_symlinks=False: True,
+        )
+        found, unlisted = catalogs.find_catalogs(
+            "C:\\Photos", "", ["C:\\"], lambda path: contextlib.nullcontext([entry]))
+        self.assertEqual(found, [os.path.join("C:\\Photos", "main.lrcat")])
+        self.assertEqual(unlisted, [])
 
     def test_a_directory_link_is_not_entered_rule_14(self):
         """GIVEN a directory junction alongside a real folder holding a catalog,

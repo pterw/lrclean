@@ -9,18 +9,19 @@ import unittest
 from datetime import datetime, timezone
 from unittest import mock
 
-from lrclean import store
+import synth
+from lrclean import paths, store
 
 SCHEMA = {
     "scan": ["id", "root", "kind", "started", "finished", "status"],
     "catalog": ["id", "scan_id", "source_path", "snapshot_path", "role", "status",
                 "size", "mtime_ns", "db_version", "wal_bytes", "has_lock", "reason"],
     "record": ["catalog_id", "path_norm", "path_orig", "via", "ext", "capture_time",
-               "is_sidecar"],
+               "is_sidecar", "catalog_file_id"],
     "catalog_root": ["catalog_id", "path_norm", "path_orig", "via"],
     "file": ["id", "scan_id", "volume", "path_norm", "path_orig", "ext", "size",
              "mtime_ns", "attrs", "placeholder", "container", "file_index", "nlink",
-             "checked_at"],
+             "checked_at", "device"],
     "hash": ["file_id", "file_index", "size", "mtime_ns", "sample", "full", "hashed_at"],
     "image": ["catalog_id", "path_norm", "via", "pick", "developed", "settings"],
 }
@@ -112,35 +113,59 @@ class StoreTests(unittest.TestCase):
                          [(1, "a", "", 0, 1, None)])
 
     def test_connect_adds_every_missing_column_to_any_table_not_only_settings(self):
-        """GIVEN older catalog tables missing one or two frozen columns,
+        """GIVEN older catalog, record and file tables missing frozen columns,
         WHEN store.connect opens them twice,
         THEN missing columns are added as NULL idempotently."""
         head = ('CREATE TABLE catalog ("id" INTEGER PRIMARY KEY, "scan_id" INTEGER, '
                 '"source_path" TEXT, "snapshot_path" TEXT, "role" TEXT, "status" TEXT, '
                 '"size" INTEGER, "mtime_ns" INTEGER, ')
         cases = {
-            "one column": (head + '"db_version" TEXT, "wal_bytes" INTEGER)',
-                           {"has_lock": "INTEGER"}),
-            "two columns": (head + '"has_lock" INTEGER)',
-                            {"db_version": "TEXT", "wal_bytes": "INTEGER"}),
+            "catalog one column": (
+                "catalog",
+                head + '"db_version" TEXT, "wal_bytes" INTEGER)',
+                "INSERT INTO catalog (id, scan_id) VALUES (7, 1)",
+                "id", {"has_lock": "INTEGER"}),
+            "catalog two columns": (
+                "catalog",
+                head + '"has_lock" INTEGER)',
+                "INSERT INTO catalog (id, scan_id) VALUES (7, 1)",
+                "id", {"db_version": "TEXT", "wal_bytes": "INTEGER"}),
+            "record one column": (
+                "record",
+                'CREATE TABLE record ("catalog_id" INTEGER, "path_norm" TEXT, "path_orig" TEXT, '
+                '"via" TEXT, "ext" TEXT, "capture_time" TEXT, "is_sidecar" INTEGER)',
+                "INSERT INTO record (catalog_id, path_norm) VALUES (7, 'c:/shoot-a/IMG_0001.arw')",
+                "catalog_id", {"catalog_file_id": "INTEGER"}),
+            "file one column": (
+                "file",
+                'CREATE TABLE file ("id" INTEGER PRIMARY KEY, "scan_id" INTEGER, "volume" TEXT, '
+                '"path_norm" TEXT, "path_orig" TEXT, "ext" TEXT, "size" INTEGER, '
+                '"mtime_ns" INTEGER, "attrs" INTEGER, "placeholder" INTEGER, "container" TEXT, '
+                '"file_index" INTEGER, "nlink" INTEGER, "checked_at" TEXT)',
+                "INSERT INTO file (id, scan_id) VALUES (7, 1)",
+                "id", {"device": "INTEGER"}),
         }
-        for name, (create, missing) in cases.items():
+        last_columns = {"record": ("catalog_file_id", "INTEGER"),
+                        "file": ("device", "INTEGER")}
+        for name, (table, create, insert, key, missing) in cases.items():
             with self.subTest(name):
-                path = self.old_db([create, "INSERT INTO catalog (id, scan_id) VALUES (7, 1)"])
+                path = self.old_db([create, insert])
                 conn = store.connect(path)
                 self.addCleanup(conn.close)
-                got = dict(self.columns(conn, "catalog"))
-                self.assertEqual(sorted(got), sorted(store.TABLES["catalog"]))
+                got = dict(self.columns(conn, table))
+                self.assertEqual(sorted(got), sorted(store.TABLES[table]))
                 for col, kind in missing.items():
                     self.assertEqual(got[col], kind)
+                if table in last_columns:
+                    self.assertEqual(self.columns(conn, table)[-1], last_columns[table])
                 cols = ", ".join(missing)
                 self.assertEqual(
-                    tuple(conn.execute(f"SELECT id, {cols} FROM catalog").fetchone()),
+                    tuple(conn.execute(f"SELECT {key}, {cols} FROM {table}").fetchone()),
                     (7,) + (None,) * len(missing))
                 again = store.connect(path)
                 self.addCleanup(again.close)
-                self.assertEqual(self.columns(again, "catalog"), self.columns(conn, "catalog"))
-                self.assertEqual(again.execute("SELECT COUNT(*) FROM catalog").fetchone()[0], 1)
+                self.assertEqual(self.columns(again, table), self.columns(conn, table))
+                self.assertEqual(again.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], 1)
 
     def test_insert_row_rejects_unknown_table_and_column(self):
         """GIVEN an unknown table or column name,
@@ -162,6 +187,29 @@ class StoreTests(unittest.TestCase):
         ids = [r["id"] for r in store.latest_scans(self.conn, "files")]
         self.assertEqual(ids, [other, newest])
         self.assertNotIn(first, ids)
+
+    def test_latest_catalogs_holds_every_status_of_the_newest_scan_per_root_in_id_order(self):
+        """GIVEN catalogs scans of one root in two spellings, another root, and a files scan,
+        WHEN latest_catalogs returns the catalogs of the newest scan per root,
+        THEN every status is kept, older and files scans are dropped, and rows are ordered by id."""
+        first_root = store.begin_scan(self.conn, "C:\\cats", "catalogs")
+        second_root = store.begin_scan(self.conn, "D:\\cats", "catalogs")
+        newest_first_root = store.begin_scan(self.conn, "c:/cats", "catalogs")
+        files = store.begin_scan(self.conn, "E:\\photos", "files")
+        rows = [
+            ("stale", first_root, "ok"),
+            ("first", newest_first_root, "unreadable"),
+            ("second", second_root, "empty"),
+            ("third", newest_first_root, "ok"),
+            ("files", files, "ok"),
+        ]
+        for source, scan_id, status in rows:
+            store.insert_row(self.conn, "catalog", scan_id=scan_id, source_path=source,
+                             role="shoot", status=status)
+        self.conn.commit()
+        self.assertGreater(newest_first_root, second_root)
+        got = store.latest_catalogs(self.conn)
+        self.assertEqual([r["source_path"] for r in got], ["first", "second", "third"])
 
     def test_begin_and_finish_scan_are_visible_to_a_second_connection(self):
         """GIVEN begin_scan and finish_scan calls,
@@ -232,6 +280,27 @@ class StoreTests(unittest.TestCase):
         self.assertLess(gap, 5)
 
 
+class ConnectTests(unittest.TestCase):
+    def test_connect_and_open_existing_use_the_database_in_a_long_folder(self):
+        """GIVEN a work database in a folder whose path is longer than 247 characters,
+        WHEN store.connect creates it and store.open_existing opens it read-only,
+        THEN both reach the same database through the path rule (Rule 4, #21)."""
+        root = synth.long_tree(self)
+        folder = os.path.join(root, *["d" * 40] * 6)
+        path = os.path.join(folder, "work.db")
+        self.assertGreater(len(folder), 247)
+        conn = store.connect(path)
+        try:
+            store.begin_scan(conn, "C:\\shoot-a", "catalogs", now=lambda: "t")
+        finally:
+            conn.close()
+        existing = store.open_existing(path, read_only=True)
+        try:
+            self.assertEqual(existing.execute('SELECT root FROM "scan"').fetchone()[0], "C:\\shoot-a")
+        finally:
+            existing.close()
+
+
 class _SpyConn:
     """Connection proxy that records close calls while forwarding all other operations."""
 
@@ -250,7 +319,22 @@ class _SpyConn:
         self._inner.close()
 
 
+def _plain_long(target) -> bool:
+    """True for a path that Windows cannot open with long paths off: no prefix, and 260 characters or more."""
+    return isinstance(target, str) and not target.startswith("\\\\?\\") and len(target) >= 260
+
+
 class OpenExistingTests(unittest.TestCase):
+    def long_database(self, *suffixes) -> str:
+        """Make an empty file for the database and each suffix, all over 260 characters; return the database path."""
+        path = os.path.join(synth.long_tree(self), *["d" * 40] * 6, "work.db")
+        self.assertGreater(len(path), 260)
+        os.makedirs(paths.fs_path(os.path.dirname(path)))
+        for suffix in ("", *suffixes):
+            with open(paths.fs_path(path + suffix), "wb"):
+                pass
+        return path
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -431,6 +515,46 @@ class OpenExistingTests(unittest.TestCase):
             with self.assertRaises(store.NotReady):
                 store.open_existing(older, read_only=True)
         self.assertEqual(closed, [True])
+
+    def test_long_stat_distinguishes_sqlite_cantopen_from_a_missing_database(self):
+        """GIVEN an existing database at a path over 260 characters where SQLite reports SQLITE_CANTOPEN and
+        only an unprefixed stat fails,
+        WHEN store._connect_existing opens it,
+        THEN it raises SQLite's error instead of reporting the database missing (#21)."""
+        path = self.long_database()
+        error = sqlite3.OperationalError("synthetic connect failure")
+        error.sqlite_errorcode = sqlite3.SQLITE_CANTOPEN
+        real_stat = os.stat
+
+        def stat(target, *args, **kwargs):
+            if _plain_long(target):
+                raise FileNotFoundError(target)
+            return real_stat(target, *args, **kwargs)
+
+        with mock.patch.object(store.sqlite3, "connect", side_effect=error), \
+                mock.patch.object(store.os, "stat", side_effect=stat):
+            with self.assertRaises(sqlite3.OperationalError) as caught:
+                store._connect_existing(path)
+        self.assertIs(caught.exception, error)
+
+    def test_long_read_only_open_detects_the_wal_before_connecting(self):
+        """GIVEN a database and its -wal file at paths over 260 characters, where an unprefixed existence check
+        sees nothing,
+        WHEN store.open_existing opens it read_only,
+        THEN the -wal is found through the path rule and SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE is set once (#21)."""
+        path = self.long_database("-wal")
+        conn = mock.MagicMock()
+        real_exists = os.path.exists
+
+        def exists(target):
+            return not _plain_long(target) and real_exists(target)
+
+        with mock.patch.object(store, "TABLES", {}), \
+                mock.patch.object(store.sqlite3, "connect", return_value=conn), \
+                mock.patch.object(store.os.path, "exists", side_effect=exists):
+            opened = store.open_existing(path, read_only=True)
+        self.assertIs(opened, conn)
+        conn.setconfig.assert_called_once_with(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, True)
 
 
 if __name__ == "__main__":

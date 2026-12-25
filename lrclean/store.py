@@ -12,11 +12,11 @@ TABLES: dict[str, tuple[str, ...]] = {
     "catalog": ("id", "scan_id", "source_path", "snapshot_path", "role", "status",
                 "size", "mtime_ns", "db_version", "wal_bytes", "has_lock", "reason"),
     "record": ("catalog_id", "path_norm", "path_orig", "via", "ext",
-               "capture_time", "is_sidecar"),
+               "capture_time", "is_sidecar", "catalog_file_id"),
     "catalog_root": ("catalog_id", "path_norm", "path_orig", "via"),
     "file": ("id", "scan_id", "volume", "path_norm", "path_orig", "ext", "size",
              "mtime_ns", "attrs", "placeholder", "container", "file_index",
-             "nlink", "checked_at"),
+             "nlink", "checked_at", "device"),
     "hash": ("file_id", "file_index", "size", "mtime_ns", "sample", "full",
              "hashed_at"),
     "image": ("catalog_id", "path_norm", "via", "pick", "developed", "settings"),
@@ -24,8 +24,8 @@ TABLES: dict[str, tuple[str, ...]] = {
 
 _INT_COLUMNS = {
     "id", "scan_id", "catalog_id", "file_id", "size", "mtime_ns", "wal_bytes",
-    "has_lock", "is_sidecar", "attrs", "placeholder", "file_index", "nlink",
-    "pick", "developed",
+    "has_lock", "is_sidecar", "catalog_file_id", "attrs", "placeholder",
+    "file_index", "nlink", "device", "pick", "developed",
 }
 
 
@@ -54,7 +54,7 @@ class NotReady(Exception):
 
 def _connect_existing(db_path: str) -> sqlite3.Connection:
     """Open the given path without creation, reporting missing only for confirmed disappearance."""
-    path = db_path.replace(os.sep, "/")
+    path = paths.fs_path(db_path).replace(os.sep, "/")
     # A UNC or extended path keeps both leading slashes after an empty URI authority.
     prefix = "file://" if path.startswith("//") else "file:"
     try:
@@ -62,7 +62,7 @@ def _connect_existing(db_path: str) -> sqlite3.Connection:
     except sqlite3.OperationalError as exc:
         if getattr(exc, "sqlite_errorcode", 0) & 0xff == sqlite3.SQLITE_CANTOPEN:
             try:
-                os.stat(db_path)
+                os.stat(paths.fs_path(db_path))
             except FileNotFoundError:
                 raise NotReady("missing") from exc
             except OSError:
@@ -76,9 +76,9 @@ def open_existing(db_path: str, *, read_only: bool) -> sqlite3.Connection:
     Raises `NotReady("missing")` when nothing exists at `db_path`, or `NotReady("older")` when any
     column of `TABLES` is absent. Never creates, migrates, changes journal mode, or commits.
     """
-    if not os.path.exists(db_path):
+    if not os.path.exists(paths.fs_path(db_path)):
         raise NotReady("missing")
-    has_wal = os.path.exists(db_path + "-wal")
+    has_wal = os.path.exists(paths.fs_path(db_path + "-wal"))
     conn = _connect_existing(db_path)
     try:
         if read_only and has_wal:
@@ -99,8 +99,8 @@ def connect(db_path: str) -> sqlite3.Connection:
     """Open or create the SQLite work database at `db_path`, migrate schema, and return the connection."""
     folder = os.path.dirname(db_path)
     if folder:
-        os.makedirs(folder, exist_ok=True)
-    conn = sqlite3.connect(db_path)
+        os.makedirs(paths.fs_path(folder), exist_ok=True)
+    conn = sqlite3.connect(paths.fs_path(db_path))
     try:
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL")
@@ -144,6 +144,15 @@ def latest_scans(conn, kind: str) -> list[sqlite3.Row]:
     for row in conn.execute('SELECT * FROM "scan" WHERE kind = ? ORDER BY id', (kind,)):
         newest[paths.norm(row["root"])] = row
     return sorted(newest.values(), key=lambda r: r["id"])
+
+
+def latest_catalogs(conn) -> list[sqlite3.Row]:
+    """Return every catalog row of the latest `catalogs` scans, ordered by catalog `id`."""
+    ids = [s["id"] for s in latest_scans(conn, "catalogs")]
+    if not ids:
+        return []
+    sql = f'SELECT * FROM "catalog" WHERE scan_id IN ({",".join("?" * len(ids))}) ORDER BY id'
+    return conn.execute(sql, ids).fetchall()
 
 
 def _check(table: str, values: dict) -> None:

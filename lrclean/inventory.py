@@ -32,12 +32,6 @@ class _Ctx:
     complete: bool = True
 
 
-def _inside(path_norm: str, base_norm: str) -> bool:
-    """Return True when path_norm equals base_norm or is inside it."""
-    base = base_norm.rstrip("/")
-    return path_norm == base_norm or path_norm.startswith(base + "/")
-
-
 def _check_inputs(conn, roots, catalog_roots):
     """Verify every catalog root was scanned and no root overlaps an earlier one, raising on failure."""
     scanned = {paths.norm(row["root"]) for row in store.latest_scans(conn, "catalogs")}
@@ -46,25 +40,25 @@ def _check_inputs(conn, roots, catalog_roots):
             raise NoCatalogScan(f"no catalogs scan for root: {root}")
     seen: list[str] = []
     for root in roots:
-        norm = paths.norm(root)
-        if any(_inside(norm, earlier) for earlier in seen):
+        if any(paths.is_inside(root, earlier) for earlier in seen):
             raise ValueError(f"root equal to or inside an earlier root: {root}")
-        seen.append(norm)
+        seen.append(root)
 
 
-def _row(ctx, path, ext, size, mtime_ns, attrs, container, file_index, nlink):
+def _row(ctx, path, ext, size, mtime_ns, attrs, container, file_index, nlink, device):
     """Insert one scanned file or marker row into the file table."""
     store.insert_row(
         ctx.conn, "file", scan_id=ctx.scan_id, volume=paths.volume(path),
         path_norm=paths.norm(path), path_orig=path, ext=ext, size=size,
         mtime_ns=mtime_ns, attrs=attrs, placeholder=int(paths.is_placeholder(attrs)),
-        container=container, file_index=file_index, nlink=nlink, checked_at=ctx.now())
+        container=container, file_index=file_index, nlink=nlink, device=device,
+        checked_at=ctx.now())
 
 
 def _marker(ctx, path, container):
     """Mark the scan partial and record an <unreadable> marker row for path."""
     ctx.complete = False
-    _row(ctx, path, UNREADABLE, 0, 0, 0, container, 0, 0)
+    _row(ctx, path, UNREADABLE, 0, 0, 0, container, 0, 0, 0)
 
 
 def _lrdata_records(conn, scan_ids):
@@ -94,7 +88,7 @@ def _container_kind(ctx, name: str, folder_norm: str) -> str:
 
 def _file(ctx, path, entry, container, inventory):
     """Inspect one file entry, store its row if inventoried, and return its byte size (or 0 on error)."""
-    ext = os.path.splitext(entry.name)[1][1:].casefold()
+    ext = paths.file_type(entry.name)
     if not (inventory and ext in KEPT_EXTS):
         sizing = bool(container) or not inventory
         if not sizing:
@@ -110,7 +104,8 @@ def _file(ctx, path, entry, container, inventory):
         _marker(ctx, path, container)
         return 0
     attrs = ctx.attrs_of(path, st) if ctx.attrs_of else getattr(st, "st_file_attributes", 0)
-    _row(ctx, path, ext, st.st_size, st.st_mtime_ns, attrs, container, paths.signed64(st.st_ino), st.st_nlink)
+    _row(ctx, path, ext, st.st_size, st.st_mtime_ns, attrs, container,
+         paths.signed64(st.st_ino), st.st_nlink, paths.signed64(st.st_dev))
     return st.st_size
 
 
@@ -122,7 +117,7 @@ def _enter(ctx, path, name, container, inventory):
     kind = _container_kind(ctx, name, folder_norm)
     inner = paths.make_container(kind, folder_norm)
     size = _walk(ctx, path, inner, kind != "cache")
-    _row(ctx, path, "lrdata", size, 0, 0, inner, 0, 0)
+    _row(ctx, path, "lrdata", size, 0, 0, inner, 0, 0, 0)
     return size
 
 
@@ -139,7 +134,7 @@ def _walk(ctx, folder, container, inventory):
         path = os.path.join(folder, entry.name)
         if entry.is_symlink() or entry.is_junction():
             if inventory and paths.norm(path) not in ctx.pruned:
-                _row(ctx, path, LINK, 0, 0, 0, container, 0, 0)
+                _row(ctx, path, LINK, 0, 0, 0, container, 0, 0, 0)
             continue
         if entry.is_dir(follow_symlinks=False):
             if paths.norm(path) not in ctx.pruned:

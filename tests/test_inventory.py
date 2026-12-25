@@ -90,7 +90,8 @@ class ScanStatusTest(Base):
     def test_unlistable_folder_gives_marker_row_and_partial(self):
         """GIVEN an unlistable subfolder raising PermissionError
         WHEN scanned
-        THEN an unreadable marker row is stored, other files are kept, and status is partial (Rule 1 / Section 11)."""
+        THEN an unreadable marker row with device 0 is stored, other files are kept, and status is
+        partial (Rule 1 / Section 11)."""
         synth.make_tree(self.root, {"good/IMG_0001.ARW": b"a", "bad/IMG_0002.ARW": b"b"})
 
         def scandir(path):
@@ -102,6 +103,7 @@ class ScanStatusTest(Base):
         self.assertEqual(self.status(sid), "partial")
         by_ext = {r["ext"]: r for r in self.rows()}
         self.assertEqual(by_ext["<unreadable>"]["size"], 0)
+        self.assertEqual(by_ext["<unreadable>"]["device"], 0)
         self.assertTrue(by_ext["<unreadable>"]["path_orig"].endswith("bad"))
         self.assertIn("arw", by_ext)
 
@@ -174,7 +176,7 @@ class FileFactsTest(Base):
     def test_default_attrs_and_volume_come_from_the_file_and_path(self):
         """GIVEN a photo file on disk
         WHEN scanned
-        THEN stored attrs, volume, size, mtime_ns, and signed file_index match stat and path (Rule 10)."""
+        THEN stored attrs, volume, size, mtime_ns, signed file_index and device match stat and path (Rule 10)."""
         synth.make_tree(self.root, {"s/IMG_0001.ARW": b"abc"})
         target = os.path.join(self.root, "s", "IMG_0001.ARW")
         self.scan()
@@ -184,39 +186,46 @@ class FileFactsTest(Base):
         self.assertEqual(row["volume"], paths.volume(target))
         self.assertEqual((row["size"], row["mtime_ns"]), (st.st_size, st.st_mtime_ns))
         self.assertEqual(row["file_index"], paths.signed64(st.st_ino))
+        self.assertEqual(row["device"], paths.signed64(st.st_dev))
+        self.assertNotEqual(row["device"], row["file_index"])
 
-    def test_inode_of_2_63_or_more_is_stored_as_its_signed_value(self):
-        """GIVEN a file whose st_ino is >= 2**63
+    def test_inode_and_device_of_2_63_or_more_are_stored_as_their_signed_values(self):
+        """GIVEN a file whose st_ino and st_dev are >= 2**63 and differ
         WHEN scanned
-        THEN file_index is stored as its signed 64-bit integer value (Rule 10)."""
+        THEN file_index and device are stored as their signed 64-bit integer values (Rule 10)."""
         synth.make_tree(self.root, {"s/IMG_0001.ARW": b"abc"})
+        st_ino, st_dev = 2**63 + 5, 2**63 + 9
+        self.assertNotEqual(st_ino, st_dev)
         real = os.stat
 
-        class BigInode:
+        class BigIds:
             def __init__(self, st):
                 self.st = st
-                self.st_ino = 2**63 + 5
+                self.st_ino = st_ino
+                self.st_dev = st_dev
 
             def __getattr__(self, name):
                 return getattr(self.st, name)
 
         orig = inventory.os.stat
         inventory.os.stat = lambda path, *a, **k: (
-            BigInode(real(path, *a, **k)) if str(path).endswith("IMG_0001.ARW") else real(path, *a, **k))
+            BigIds(real(path, *a, **k)) if str(path).endswith("IMG_0001.ARW") else real(path, *a, **k))
         self.addCleanup(setattr, inventory.os, "stat", orig)
         self.scan()
         (row,) = self.rows()
         self.assertEqual(row["file_index"], 2**63 + 5 - 2**64)
+        self.assertEqual(row["device"], 2**63 + 9 - 2**64)
 
     def test_hard_link_gives_same_file_index_and_nlink_two(self):
         """GIVEN two hard-linked paths to the same file
         WHEN scanned
-        THEN both rows share volume and nonzero file_index with nlink=2 (Rule 10)."""
+        THEN both rows share volume, device and nonzero file_index with nlink=2 (Rule 10)."""
         synth.make_tree(self.root, {"s/IMG_0001.ARW": b"abc"})
         os.link(os.path.join(self.root, "s", "IMG_0001.ARW"), os.path.join(self.root, "s", "IMG_0002.ARW"))
         self.scan()
         a, b = self.rows()
-        self.assertEqual((a["volume"], a["file_index"]), (b["volume"], b["file_index"]))
+        self.assertEqual((a["volume"], a["device"], a["file_index"]),
+                         (b["volume"], b["device"], b["file_index"]))
         self.assertNotEqual(a["file_index"], 0)
         self.assertEqual((a["nlink"], b["nlink"]), (2, 2))
 
@@ -246,6 +255,22 @@ class FileFactsTest(Base):
         (row,) = self.rows()
         self.assertEqual(row["path_orig"], full)
         self.assertFalse(row["path_orig"].startswith("\\\\?\\"))
+
+    def test_issue32_a_photo_whose_name_ends_in_a_dot_or_space_is_inventoried(self):
+        """GIVEN a folder holding photo and sidecar names ending in a dot or a space,
+        WHEN the files scan walks it,
+        THEN each is inventoried by the type read past those ends while path_orig and path_norm keep the full
+        name (#32)."""
+        folder = synth.long_tree(self)
+        expected = {"IMG_0001.ARW.": "arw", "IMG_0002.ARW ": "arw", "IMG_0003.ARW.xmp ": "xmp"}
+        for name in expected:
+            with open(paths.fs_path(os.path.join(folder, name)), "wb") as handle:
+                handle.write(b"abc")
+        self.assertEqual(sorted(os.listdir(folder)), sorted(expected))
+        self.scan(roots=[folder])
+        rows = self.rows()
+        self.assertEqual({os.path.basename(r["path_orig"]): r["ext"] for r in rows}, expected)
+        self.assertEqual([r["path_norm"].rsplit("/", 1)[1] for r in rows], [paths.norm(name) for name in expected])
 
     def test_placeholder_attributes_are_recorded_never_opened(self):
         """GIVEN files with placeholder attributes 0x1000, 0x40000, 0x400000, or normal 0x20
@@ -288,11 +313,12 @@ class ContainerTest(Base):
     def test_previews_without_record_is_one_cache_row_with_summed_size(self):
         """GIVEN a Previews.lrdata folder with no catalog record inside
         WHEN scanned
-        THEN it becomes one cache row with summed content size (Rule 11)."""
+        THEN it becomes one cache row with device 0 and summed content size (Rule 11)."""
         synth.make_tree(self.root, {"Shoot Previews.lrdata/a/x.jpg": b"1234", "Shoot Previews.lrdata/y.bin": b"56"})
         self.scan()
         (row,) = self.rows()
         self.assertEqual((row["ext"], row["size"]), ("lrdata", 6))
+        self.assertEqual(row["device"], 0)
         self.assertTrue(row["container"].startswith("cache:"))
 
     def test_previews_with_record_under_it_is_storage_with_photos(self):
@@ -425,7 +451,8 @@ class PruneAndLinkTest(Base):
     def test_links_are_not_entered_and_tree_is_unchanged(self):
         """GIVEN directory junctions and symlinks (including an excluded junction)
         WHEN scanned
-        THEN links are not entered, non-excluded links get <link> marker rows, and the tree is unchanged (Rule 15)."""
+        THEN links are not entered, non-excluded links get <link> marker rows with device 0, and the
+        tree is unchanged (Rule 15)."""
         synth.make_tree(self.root, {"real/IMG_0001.ARW": b"a"})
         target = os.path.join(self.tmp, "elsewhere")
         synth.make_tree(target, {"IMG_0009.ARW": b"b"})
@@ -458,6 +485,7 @@ class PruneAndLinkTest(Base):
         expected_links = {paths.norm(junc)} | ({paths.norm(sym)} if made_sym else set())
         self.assertEqual({r["path_norm"] for r in links}, expected_links)
         self.assertTrue(all(r["size"] == 0 for r in links))
+        self.assertTrue(all(r["device"] == 0 for r in links))
         self.assertNotIn(paths.norm(excluded_junc), {r["path_norm"] for r in rows})
         for prefix in (paths.norm(junc) + "/", paths.norm(sym) + "/", paths.norm(excluded_junc) + "/"):
             self.assertFalse(any(r["path_norm"].startswith(prefix) for r in rows))

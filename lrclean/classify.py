@@ -81,14 +81,9 @@ def root_states(conn, roots: list[str]) -> list[RootState]:
 
 def _latest_catalogs(conn, statuses: tuple[str, ...], excluded: list[str]) -> list[sqlite3.Row]:
     """Return non-excluded catalog rows from the latest `catalogs` scans matching `statuses`."""
-    scan_ids = [s["id"] for s in store.latest_scans(conn, "catalogs")]
-    if not scan_ids:
-        return []
     skip = {paths.norm(p) for p in excluded}
-    sql = (f'SELECT * FROM "catalog" WHERE scan_id IN ({",".join("?" * len(scan_ids))})'
-           f' AND status IN ({",".join("?" * len(statuses))}) ORDER BY id')
-    rows = conn.execute(sql, [*scan_ids, *statuses])
-    return [r for r in rows if paths.norm(r["source_path"]) not in skip]
+    return [r for r in store.latest_catalogs(conn)
+            if r["status"] in statuses and paths.norm(r["source_path"]) not in skip]
 
 
 def absent_catalog_roots(catalog_roots: Collection[str], *, stat=os.stat) -> tuple[list[str], list[str]]:
@@ -239,16 +234,17 @@ def _kind(row) -> str:
 def _stem(row) -> tuple[str, str]:
     """Return `(folder, stem)` for `row['path_norm']`."""
     folder, name = paths.split_path(row["path_norm"])
-    return folder, name.rpartition(".")[0] or name
+    return folder, paths.base_name(name)
 
 
 def _aliases(files) -> dict[int, str]:
-    """Return `{file_id: 'volume:file_index'}` for files sharing a non-zero file index (hard links)."""
+    """Rule 10: return `{file_id: 'volume:file_index'}` for files sharing one device and nonzero file index."""
     names = defaultdict(list)
     for f in files:
         if f["file_index"]:
-            names[(f["volume"], f["file_index"])].append(f["id"])
-    return {i: f"{vol}:{idx}" for (vol, idx), ids in names.items() if len(ids) > 1 for i in ids}
+            names[(f["device"], f["file_index"])].append(f)
+    return {row["id"]: f"{rows[0]['volume']}:{rows[0]['file_index']}"
+            for rows in names.values() if len(rows) > 1 for row in rows}
 
 
 def _identity_groups(files, hashes) -> dict[int, list]:

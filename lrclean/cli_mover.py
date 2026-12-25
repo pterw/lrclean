@@ -4,29 +4,67 @@ import os
 import sys
 from collections import Counter
 
-from lrclean import (backup_plan, cli_common, mover_files, mover_gate, mover_journal, mover_list,
+from lrclean import (backup_plan, cli_common, config, mover_files, mover_gate, mover_journal, mover_list,
                    mover_purge, mover_seams, mover_stage, mover_undo, paths, reject_archive,
                    scan_state, store)
 
 def _mover(command):
     """A refusal of the B2 mover gives its own code; any other `ValueError` (a list, a journal) is exit 2;
-    an `OSError` (a rename, a remove, a journal append, the results file) is exit 6 and names the journal."""
+    an `OSError` (a rename, a remove, a journal append, the results file) is exit 6 and names the journal.
+    An `--apply` run reserves the work folder first: contention or a failed reservation is exit 6, and a failed
+    close is exit 6 only after a command that returned."""
     def guarded(run: cli_common._Run) -> int:
-        """Run command, mapping ValueError to ConfigError and OSError to HELD."""
+        """Run command under the work-folder reservation for an apply run, mapping errors to exit codes."""
+        if not run.args.apply:
+            return _command(run, command)
         try:
-            return command(run)
-        except ValueError as exc:
-            raise cli_common.ConfigError(run.args.command, str(exc)) from exc
+            reservation = mover_seams.reserve(run.base)
+        except mover_seams.Busy as exc:
+            return cli_common._fail(cli_common.HELD, _busy_stop(run, exc))
         except OSError as exc:
-            return cli_common._fail(cli_common.HELD, _io_stop(run, exc))
+            return cli_common._fail(cli_common.HELD, _reserve_stop(run, exc))
+        run = run._replace(seams=run.seams._replace(reservation=reservation))
+        try:
+            with reservation:
+                return _command(run, command)
+        except OSError as exc:
+            return cli_common._fail(cli_common.HELD, _close_stop(run, exc))
     return guarded
+
+
+def _command(run: cli_common._Run, command) -> int:
+    """Run command, mapping ValueError to ConfigError and OSError to HELD with the journal text."""
+    try:
+        return command(run)
+    except ValueError as exc:
+        raise config.ConfigError(run.args.command, str(exc)) from exc
+    except OSError as exc:
+        return cli_common._fail(cli_common.HELD, _io_stop(run, exc))
+
+
+def _busy_stop(run: cli_common._Run, exc: Exception) -> str:
+    """Format the refusal when another mover holds the work folder."""
+    return (f"{run.args.command} cannot start: {exc}; let the other mover finish and check the batch "
+            "before trying again")
+
+
+def _reserve_stop(run: cli_common._Run, exc: OSError) -> str:
+    """Format the failure to establish the work-folder reservation, naming its cause."""
+    return f"{run.args.command} cannot reserve its work folder ({paths.error_text(exc)}); nothing was done"
+
+
+def _close_stop(run: cli_common._Run, exc: OSError) -> str:
+    """Format the failure to close the work-folder reservation after the command ran."""
+    return (f"{run.args.command} ran, but its work-folder reservation could not be closed "
+            f"({paths.error_text(exc)}); "
+            "the command's effects stand, so check the batch and the journal before trying again")
 
 
 def _io_stop(run: cli_common._Run, exc: OSError) -> str:
     """Format the error message for an OSError, naming the active journal path if one exists."""
-    head = f"{run.args.command} stopped on an error ({exc})"
+    head = f"{run.args.command} stopped on an error ({paths.error_text(exc)})"
     journal = next(iter(run.journals), None)
-    if journal is None or not run.exists(journal):
+    if journal is None or not run.exists(paths.fs_path(journal)):
         return f"{head}: no journal was written and nothing moved"
     return f"{head}: the journal {journal} holds the state; the next undo or purge reads it"
 
@@ -40,7 +78,7 @@ def _open_journal(run: cli_common._Run, ctx, batch: str):
 
 def _mover_ctx(run: cli_common._Run, batch: str):
     """Build and return a mover Ctx for the given batch and configured photo root."""
-    return mover_seams.new_ctx(run.seams, mover_seams.Folders(run.base, run.cfg["photo_root"]), run.base, batch)
+    return mover_seams.new_ctx(run.seams, mover_seams.Folders(run.base, run.cfg.photo_root), run.base, batch)
 
 
 def _read_bytes(run: cli_common._Run, path: str) -> bytes:
@@ -49,7 +87,7 @@ def _read_bytes(run: cli_common._Run, path: str) -> bytes:
         with run.opener(path) as handle:
             return handle.read()
     except OSError as exc:
-        raise cli_common.ConfigError(path, f"cannot be read ({exc})") from exc
+        raise config.ConfigError(path, f"cannot be read ({paths.error_text(exc)})") from exc
 
 
 _REASONS = {
@@ -143,22 +181,22 @@ def _load_journal(run: cli_common._Run):
     """Validate the batch name, read its journal with a start line, and return (ctx, journal, entries)."""
     batch = run.args.batch
     if not mover_files.valid_batch(batch):
-        raise cli_common.ConfigError("batch", f"not a batch name (YYYYMMDDTHHMMSSZ): {batch}")
+        raise config.ConfigError("batch", f"not a batch name (YYYYMMDDTHHMMSSZ): {batch}")
     ctx = _mover_ctx(run, batch)
     journal = _open_journal(run, ctx, batch)
     try:
         lines = mover_journal.read_journal(journal.path, ctx)
     except OSError as exc:
-        raise cli_common.ConfigError(journal.path, f"the journal cannot be read ({exc})") from exc
+        raise config.ConfigError(journal.path, f"the journal cannot be read ({paths.error_text(exc)})") from exc
     if not any(line["event"] == "start" for line in lines):
-        raise cli_common.ConfigError(journal.path, "the journal has no start line")
+        raise config.ConfigError(journal.path, "the journal has no start line")
     return ctx, journal, mover_journal.entries(lines)
 
 
-def _refusals_phase1(run: cli_common._Run, op: str, sources: list, approval) -> None:
+def _refusals_phase1(run: cli_common._Run, op: str, roots: list[str], sources: list, approval) -> None:
     """Gather phase 1 mover gate facts (requiring no database) and raise the first Refusal, if any."""
     facts = mover_gate.gather_phase1(
-        run.cfg, run.base, run.stat, run.processes, sources,
+        run.cfg, roots, run.base, run.stat, run.processes, sources,
         op=op, filesystem_of=run.filesystem_of or mover_files.filesystem_of,
     )
     cli_common._refuse(mover_gate.first_refusal(op, facts, approval))
@@ -168,14 +206,11 @@ def _refusals_phase2(run: cli_common._Run, op: str, ctx, list_sha256: str | None
                      listing=mover_list.REJECTS) -> None:
     """Gather phase 2 mover gate facts (requiring the work database) and raise the first Refusal, if any."""
     stale = scan_state.stale_catalogs(run.conn, stat=run.stat)
-    unseen, unlisted = scan_state.unseen_catalogs(
-        run.conn, catalog_roots=run.cfg["catalog_roots"], own_dir=run.base,
-        exclude=cli_common._exclude(run), scandir=run.scandir,
-    )
-    coverage = scan_state.coverage_of(
-        run.conn, catalog_roots=run.cfg["catalog_roots"],
-        excluded_catalogs=run.cfg["excluded_catalogs"],
-        stale=stale, unseen=unseen, unlisted=unlisted, stat=run.stat,
+    coverage = scan_state.coverage_now(
+        run.conn, catalog_roots=run.cfg.catalog_roots,
+        excluded_catalogs=run.cfg.excluded_catalogs,
+        own_dir=run.base, exclude=cli_common._exclude(run), stale=stale,
+        scandir=run.scandir, stat=run.stat,
     )
     facts = mover_gate.gather_phase2(op, cfg=run.cfg, ctx=ctx, conn=run.conn, stale=stale,
                                      coverage=coverage, list_sha256=list_sha256, listing=listing)
@@ -186,7 +221,7 @@ def _prepare_stage_selection(run: cli_common._Run) -> tuple[mover_list.ListKind,
     """Read, approve, and select rows from the removal list; return `(listing, computed, roots, shared, chosen)`."""
     args = run.args
     listing = mover_list.check_list_path(args.list, run.base)
-    data = _read_bytes(run, args.list)
+    data = _read_bytes(run, os.path.join(run.base, "out", listing.name))
     computed = mover_list.list_sha256(data)
     cli_common._refuse(mover_gate.list_approved(computed, args.approved_sha256))
     roots = cli_common._require_archive_roots(run)
@@ -254,7 +289,8 @@ def _show_stopped_stage(run: cli_common._Run, outcome, batch: str, ctx, journal)
             mover_journal.write_results(results_path, "stage", lines, ctx)
             wrote_results = True
         except OSError as exc:
-            print(f"stage stopped: results file could not be written ({exc}); read {journal.path}", file=sys.stderr)
+            print(f"stage stopped: results file could not be written ({paths.error_text(exc)}); "
+                  f"read {journal.path}", file=sys.stderr)
     _finished(batch, journal, results_path if wrote_results else None)
     if wrote_results:
         print(f"results written to out/stage-{batch}.csv", file=sys.stderr)
@@ -267,14 +303,14 @@ def _stage(run: cli_common._Run) -> int:
     listing, computed, roots, shared, chosen = _prepare_stage_selection(run)
     batch = mover_files.batch_name(run.now())
     ctx = _mover_ctx(run, batch)
-    _refusals_phase1(run, "stage", [row.source for row in chosen], None)
+    _refusals_phase1(run, "stage", roots, [row.source for row in chosen], None)
     with cli_common.database(run, "read") as run:
         _refusals_phase2(run, "stage", ctx, computed, listing)
         try:
             evidence = reject_archive.load_evidence(os.path.join(run.base, "out"), roots, exists=run.exists,
                                                     stat=run.stat)
         except backup_plan.ManifestError as exc:
-            raise cli_common.ConfigError("out", str(exc)) from exc
+            raise config.ConfigError("out", str(exc)) from exc
         start = {"list_sha256": computed, "approved_sha256": mover_list.approved_sha(args.approved_sha256),
                  "scans": [["catalogs", s["id"]] for s in store.latest_scans(run.conn, "catalogs")]}
         journal = _open_journal(run, ctx, batch)
@@ -345,7 +381,7 @@ def _purge(run: cli_common._Run) -> int:
     looked = mover_purge.look_all(entries, ctx)  # one look per entry: the digest, the set and the run share it
     computed = mover_purge.purge_sha256(looked)
     approval = mover_gate.purge_approved(computed, args.approved_sha256) if args.apply else None
-    _refusals_phase1(run, "purge", [entry.original for entry in entries], approval)
+    _refusals_phase1(run, "purge", roots, [entry.original for entry in entries], approval)
     with cli_common.database(run, "read") as run:
         _refusals_phase2(run, "purge", ctx)
         ctx = _with_stall_notice(ctx, journal, args.apply)

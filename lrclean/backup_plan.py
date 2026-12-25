@@ -1,8 +1,8 @@
 """Backup manifest format and archive-root checks (phase B1).
 
-The only write is `write_manifest`. Paths compare through `paths.norm`, not
-the real path (a junction or link inside an archive root is resolved by
-`backup.check_manifest`, rule 17).
+The writes are `write_plan` and `write_manifest`. Paths compare through
+`paths.norm`, not the real path (a junction or link inside an archive root is
+resolved by `backup.check_manifest`, rule 17).
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from collections.abc import Sequence
 from types import SimpleNamespace
 from typing import NamedTuple
 
-from lrclean import classify, inventory, paths, store
+from lrclean import classify, inventory, outputs, paths, store
 
 BACKUP_EXTS = frozenset(
     paths.RAW_EXTS | paths.JPEG_EXTS
@@ -25,6 +25,7 @@ BACKUP_EXTS = frozenset(
 CATALOG_SUFFIXES = (".lrcat", ".lrcat-wal", ".lrcat-shm", ".lrcat.lock", ".lrcat-journal")
 COLUMNS = ("source", "dest", "bytes", "mtime_ns", "action", "reason")
 VERIFIED_COLUMNS = ("source", "dest", "bytes", "sha256", "state")
+SUMMARY = "backup-summary.md"
 ACTIONS = ("copy", "skip_placeholder")
 _DIGITS = re.compile(r"[0-9]+")
 _MANIFEST_NAME = re.compile(r"backup-manifest-([0-9]+)\.csv")
@@ -46,13 +47,7 @@ class ManifestError(ValueError):
 
 def write_manifest(path: str, rows: Sequence[Row]) -> None:
     """Write manifest `rows` as UTF-8 CSV with header `COLUMNS` to `path` and return None."""
-    folder = os.path.dirname(path)
-    if folder:
-        os.makedirs(paths.fs_path(folder), exist_ok=True)
-    with open(paths.fs_path(path), "w", encoding="utf-8-sig", newline="") as handle:
-        writer = csv.writer(handle)
-        writer.writerow(COLUMNS)
-        writer.writerows(rows)
+    outputs.replace_all(os.path.dirname(path), {os.path.basename(path): outputs.csv_bytes(COLUMNS, rows)})
 
 
 def _parse_row(record: list[str], number: int) -> Row:
@@ -77,7 +72,7 @@ def read_manifest(path: str) -> list[Row]:
         with open(paths.fs_path(path), encoding="utf-8-sig", newline="") as handle:
             records = list(csv.reader(handle))
     except (OSError, UnicodeError, csv.Error) as error:
-        raise ManifestError(f"cannot read manifest {path}: {error}") from error
+        raise ManifestError(f"cannot read manifest {path}: {paths.error_text(error)}") from error
     if not records or tuple(records[0]) != COLUMNS:
         raise ManifestError(f"manifest {path}: header differs from {','.join(COLUMNS)}")
     return [_parse_row(record, number) for number, record in enumerate(records[1:], start=2)]
@@ -86,14 +81,6 @@ def read_manifest(path: str) -> list[Row]:
 def _key(path: str) -> str:
     """Return the normalized comparison key for `path`."""
     return paths.norm(os.path.normpath(path))
-
-
-def is_inside(path: str, root: str, *, below_only: bool = False) -> bool:
-    """Return True if `path` is inside `root` (or strictly below when `below_only` is True)."""
-    inner, outer = _key(path), _key(root)
-    if inner == outer:
-        return not below_only
-    return inner.startswith(outer.rstrip("/") + "/")
 
 
 def check_archive_roots(
@@ -114,7 +101,7 @@ def check_archive_roots(
         if any(part.endswith((".", " ")) for part in _SEPARATORS.split(os.path.normpath(root))):
             raise ValueError(f"archive root has a segment ending in a dot or space: {root}")
         for protected in (*library_roots, own_dir):
-            if is_inside(root, protected) or is_inside(protected, root):
+            if paths.is_inside(root, protected) or paths.is_inside(protected, root):
                 raise ValueError(f"archive root is, holds or is in a protected folder: {root}")
         volume = volume_of(os.path.abspath(root))
         if not volume or volume in seen:
@@ -132,7 +119,7 @@ def archive_index(rows: Sequence[Row], archive_roots: list[str]) -> int:
             raise ManifestError(f"dest is not absolute: {row.dest}")
         holders = [
             n for n, root in enumerate(archive_roots, start=1)
-            if is_inside(row.dest, root, below_only=True)
+            if paths.is_inside(row.dest, root, below_only=True)
         ]
         if not holders:
             raise ManifestError(f"dest is in no archive root: {row.dest}")
@@ -226,7 +213,7 @@ def _walk_photo_root(photo_root: str, pruned, records, scandir) -> _Walk:
                 if _key(path) not in pruned and not _is_cache(entry.name, path, records):
                     subfolders.append(path)
             elif entry.is_file(follow_symlinks=False):
-                exts.append(os.path.splitext(entry.name)[1][1:].casefold())
+                exts.append(paths.file_type(entry.name))
         if any(ext in BACKUP_EXTS for ext in exts):
             selected[_key(folder)] = folder
         elif exts:
@@ -316,7 +303,7 @@ def plan_manifests(
         r for r in classify.inventoried_files(conn, read, photos_only=True)
         if r["ext"] in paths.RAW_EXTS
     ]
-    outside = sum(not is_inside(r["path_orig"], photo_root) for r in raws)
+    outside = sum(not paths.is_inside(r["path_orig"], photo_root) for r in raws)
     pruned = frozenset(_key(p) for p in (own_dir, *exclude, *archive_roots))
     cataloged = store.latest_scans(conn, "catalogs")
     records = inventory._lrdata_records(conn, [s["id"] for s in cataloged]) if cataloged else None
@@ -372,19 +359,15 @@ def _summary_text(plan: BackupPlan) -> str:
 
 def write_plan(out_dir: str, plan: BackupPlan) -> list[str]:
     """Write per-root manifest CSVs and `backup-summary.md` to `out_dir`, returning written file paths."""
-    os.makedirs(paths.fs_path(out_dir), exist_ok=True)
-    written = []
-    for n, root in enumerate(plan.roots, start=1):
-        path = os.path.join(out_dir, f"backup-manifest-{n}.csv")
-        write_manifest(path, root.rows)
-        written.append(path)
+    files = {
+        f"backup-manifest-{n}.csv": outputs.csv_bytes(COLUMNS, root.rows)
+        for n, root in enumerate(plan.roots, start=1)
+    }
+    files[SUMMARY] = _summary_text(plan).encode("utf-8")
+    written = outputs.replace_all(out_dir, files, last=SUMMARY)
     # A manifest of an earlier plan with more roots must not stay beside the new ones.
     for name in os.listdir(paths.fs_path(out_dir)):
         match = _MANIFEST_NAME.fullmatch(name)
         if match and int(match[1]) > len(plan.roots):
             os.remove(paths.fs_path(os.path.join(out_dir, name)))
-    summary = os.path.join(out_dir, "backup-summary.md")
-    with open(paths.fs_path(summary), "w", encoding="utf-8", newline="\n") as handle:
-        handle.write(_summary_text(plan))
-    written.append(summary)
     return written
