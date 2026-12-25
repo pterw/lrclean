@@ -17,6 +17,8 @@
     {"name": "a configuration error is exit 6", "edits": [{"file": "lrclean/cli.py", "old": "        (config.ConfigError, lambda e: (cli_common.CONFIG_ERROR, f\"configuration error: {e}\")),", "new": "        (config.ConfigError, lambda e: (cli_common.HELD, f\"configuration error: {e}\")),"}]},
     {"name": "every refusal of the gate is exit 2", "edits": [{"file": "lrclean/cli.py", "old": "        (mover_gate.Refusal, lambda e: (e.code, e.message)),", "new": "        (mover_gate.Refusal, lambda e: (cli_common.CONFIG_ERROR, e.message)),"}]},
     {"name": "a running Lightroom is exit 4", "edits": [{"file": "lrclean/cli.py", "old": "        (catalogs.LightroomRunning, lambda e: (cli_common.LIGHTROOM_RUNNING, str(e))),", "new": "        (catalogs.LightroomRunning, lambda e: (cli_common.STEP_MISSING, str(e))),"}]},
-    {"name": "a missing step is exit 2", "edits": [{"file": "lrclean/cli.py", "old": "        (cli_common.StepMissing, lambda e: (cli_common.STEP_MISSING, str(e))),", "new": "        (cli_common.StepMissing, lambda e: (cli_common.CONFIG_ERROR, str(e))),"}]}
+    {"name": "a missing step is exit 2", "edits": [{"file": "lrclean/cli.py", "old": "        (cli_common.StepMissing, lambda e: (cli_common.STEP_MISSING, str(e))),", "new": "        (cli_common.StepMissing, lambda e: (cli_common.CONFIG_ERROR, str(e))),"}]},
+    {"name": "a root that ends in a dot or a space is accepted", "edits": [{"file": "lrclean/config.py", "old": "    if key in ROOT_KEYS and (why := paths.bad_part(item)):", "new": "    if False and key in ROOT_KEYS and (why := paths.bad_part(item)):"}]},
+    {"name": "the base is checked after its ending was dropped", "edits": [{"file": "lrclean/cli.py", "old": "        if why := paths.bad_part(args.base):", "new": "        if why := paths.bad_part(base):"}]}
   ]
 }

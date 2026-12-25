@@ -10,6 +10,7 @@ LIST_KEYS = ("library_roots", "backup_roots", "catalog_roots", "exclude", "old_s
              "excluded_catalogs", "archive_roots")
 KEYS = ("library_roots", "backup_roots", "catalog_roots", "photo_root", "group_depth",
         "exclude", "live_catalog", "old_states", "excluded_catalogs")
+ROOT_KEYS = ("library_roots", "backup_roots", "catalog_roots", "archive_roots", "photo_root")
 
 
 @dataclass(frozen=True)
@@ -87,7 +88,10 @@ def _path_items(value) -> list[str]:
 
 
 def _check_spelling(key: str, item: str) -> None:
-    """Validate one configuration path `item` for control chars, absoluteness, and clean segments; return None."""
+    """Validate one configuration path `item` for control chars, absoluteness, and clean segments; return None.
+
+    A root key also refuses a name ending in a dot or a space (`paths.bad_part`).
+    """
     if any(ord(char) < 32 for char in item):
         raise ConfigError(key, f"{item!r} holds a control character; write each backslash twice "
                                "or use forward slashes")
@@ -100,6 +104,8 @@ def _check_spelling(key: str, item: str) -> None:
         raise ConfigError(key, f"{item!r} holds an empty path segment")
     if {".", ".."} & set(spelling.split("/")):
         raise ConfigError(key, f"{item!r} holds a '.' or '..' segment")
+    if key in ROOT_KEYS and (why := paths.bad_part(item)):
+        raise ConfigError(key, f"{item!r}: {why}; Windows drops that ending and opens another folder")
 
 
 def _overlap(first: str, second: str) -> bool:

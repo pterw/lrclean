@@ -135,6 +135,39 @@ class ConfigTests(CliCase):
                 fix = ["forward slashes"] if name.startswith(controls) else []
                 self.refused(f"{key}: {name}", key, change, [repr(item), *fix])
 
+    def test_a_root_ending_in_a_dot_or_a_space_is_refused_and_names_the_key(self):
+        """GIVEN a root of any root key with a folder name that ends in a dot or a space,
+        WHEN catalogs runs,
+        THEN it exits 2 naming the key and the root before writing anything, because Windows would open another
+        folder (Rule 38)."""
+        spellings = {
+            "trailing dot": self.lib + ".",
+            "trailing space": self.lib + " ",
+            "dot inside": os.path.join(self.lib + ".", "x"),
+            "space inside": os.path.join(self.lib + " ", "x"),
+        }
+        for name, item in spellings.items():
+            if name != "space inside":  # Windows keeps a space at the end of a folder name when a name follows
+                self.assertNotEqual(os.path.abspath(item), item)
+        for key in config.ROOT_KEYS:
+            for name, item in spellings.items():
+                change = {key: [item] if key in config.LIST_KEYS else item}
+                self.refused(f"{key}: {name}", key, change, [repr(item), "dot or a space"])
+
+    def test_a_base_ending_in_a_dot_or_a_space_is_refused_before_anything_is_created(self):
+        """GIVEN a --base that ends in a dot or a space beside a tool folder of the plain name,
+        WHEN catalogs runs,
+        THEN it exits 2 naming --base and its spelling, and creates nothing in the plain folder (Rule 38)."""
+        for spelled in (self.base + ".", self.base + " "):
+            with self.subTest(base=spelled):
+                self.assertEqual(os.path.abspath(spelled), self.base)
+                before = self.files_under_top()
+                code, err = self.run_cli("--base", spelled, "catalogs")
+                self.assertEqual(code, 2)
+                self.assertIn("--base", err)
+                self.assertIn(repr(spelled), err)
+                self.assertEqual(self.files_under_top(), before)
+
     def test_a_nested_pair_or_a_shared_folder_is_refused_in_any_spelling_and_names_both_entries(self):
         """GIVEN nested, duplicate, or overlapping root paths in any spelling,
         WHEN catalogs runs,
@@ -178,7 +211,8 @@ class ConfigTests(CliCase):
             self.refused(name, key, change, [repr(text) if os.path.isabs(text) else text for text in named])  # paths as the message spells them
 
     def test_spellings_and_layouts_that_are_read_rightly_still_load(self):
-        """GIVEN valid configs with forward slashes, UNC/extended prefixes, casing, sibling roots, or an unknown key,
+        """GIVEN valid configs with forward slashes, UNC/extended prefixes, casing, sibling roots, an unknown key, or
+        a catalog or an excluded folder whose path holds a name that ends in a dot or a space,
         WHEN load_config parses them,
         THEN all load without ConfigError, so a newer config key still loads."""
         path = os.path.join(self.base, "work", "config.json")
@@ -196,6 +230,10 @@ class ConfigTests(CliCase):
             "a pair in another case and with forward slashes": {
                 "library_roots": [self.lib.upper()], "backup_roots": [self.backup.replace("\\", "/")]},
             "an unknown key": {"unknown_key": "ignored"},
+            "exclude ending in a dot": {"exclude": [self.lib + "\\old."]},
+            "old state in a folder ending in a space": {"old_states": [os.path.join(self.cats + " ", "a.lrcat")]},
+            "live catalog in a folder ending in a dot": {
+                "live_catalog": os.path.join(self.cats + ".", "live.lrcat")},
         }
         self.assertNotEqual(self.lib.upper(), self.lib)
         for name, change in cases.items():

@@ -67,6 +67,10 @@ without `.` or `..` segments or control characters. Write each backslash twice i
 Extended paths starting with `\\?\` require backslashes. Doubled separators are allowed only at the start of UNC and
 extended paths. A single trailing separator and another letter case are fine.
 
+A root (`library_roots`, `backup_roots`, `catalog_roots`, `archive_roots`, `photo_root`) and `--base` must not hold a
+folder name ending in a dot or a space: Windows drops that ending and would open another folder. Rename the folder, or
+name the folder above it. Files and folders found below a root keep their exact names.
+
 Within `library_roots`, `backup_roots` or `catalog_roots`, keep only the outer folder of an overlapping pair. Library
 and backup roots must be separate. A catalog root inside a library root is fine for a whole-drive layout. The tool
 folder can sit inside a root. Place `library_roots`, `backup_roots`, `catalog_roots` and `photo_root` outside the tool folder.

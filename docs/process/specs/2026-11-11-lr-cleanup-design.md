@@ -83,6 +83,10 @@ Real paths are private, so they live in an untracked JSON file, `work/config.jso
 - `excluded_catalogs`: catalogs the owner has excluded from protection, by path. The list is read from the
   configuration every time a verdict is made; it is never stored with a scan.
 
+A root key (`library_roots`, `backup_roots`, `catalog_roots`, `archive_roots`, `photo_root`) and `--base` are refused
+(exit 2) if a folder name in them ends in a dot or a space; `exclude`, `excluded_catalogs`, `live_catalog` and
+`old_states` are not, so they still match a catalog that lies in such a folder.
+
 The tool's own folder is always excluded, whatever the configuration says. Verdicts (sections 3, 4, 6, 7, 9 and
 10) are about files on library roots only; files on backup roots appear only in sections 2, 5 and 11. Every command
 except `undo` refuses (exit 2, naming the key, link and target) before anything is opened or written when any of

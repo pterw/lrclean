@@ -21,6 +21,8 @@
 - Fixed: photos and sidecars whose name ends in a dot or a space are now inventoried by their type, and a folder
   that holds only such photos is selected for the backup. A sidecar holds its photo, and the report pairs a raw
   with its JPEG, past the same ends (#32).
+- Fixed: a configured root or `--base` with a folder name ending in a dot or a space is refused (exit 2) instead of
+  naming another folder.
 - Fixed: a second mover apply (`stage --apply`, `undo --apply` or `purge --apply`) in the same work folder on this
   computer is refused with exit 6 until the first finishes; dry runs are not guarded, and older versions, other
   computers and separate work folders are not coordinated.
