@@ -56,10 +56,10 @@ catalog on purpose.
 
 The first nine keys (all but `archive_roots`) are required by every command. `archive_roots` is read only by
 `backup-plan`, `backup-run`, `backup-verify`, `rejects`, `copies`, `stage` and `purge`; add it before `backup-plan`.
-The report (`catalogs`, `inventory`, `hash`, `report`) runs without it. `undo` does not ask whether a configured root is
-a link, so a staged batch can go back all the same. It does refuse a configuration that is spelled wrongly (exit 2):
-correct the spelling and run it again. While another mover apply runs in the tool folder, `undo --apply` is refused
-(exit 6): let it finish, check the batch, then run it again.
+The report (`catalogs`, `inventory`, `hash`, `report`) runs without it. `undo` does not refuse a linked root at the
+start. It still refuses a row with a link on the way from `photo_root` down, `photo_root` included (`parent_link`), and
+a configuration that is spelled wrongly (exit 2): correct the spelling and run it again. While another mover apply runs
+in the tool folder, `undo --apply` is refused (exit 6): let it finish, check the batch, then run it again.
 
 Every command checks the configuration before it runs and names the key on refusal (exit 2). Every command except
 `undo` refuses (exit 2) when any configured root it reads is itself a junction, symbolic link or mount point, naming
@@ -70,8 +70,9 @@ extended paths. A single trailing separator and another letter case are fine.
 
 A root (`library_roots`, `backup_roots`, `catalog_roots`, `archive_roots`, `photo_root`) and `--base` must not hold a
 folder name ending in a dot or a space: Windows can drop that ending and open another folder. If the folder on the disk
-has no such ending, take it out of the configuration. If it has, name the folder above it, or rename the folder when no
-batch is staged. Files and folders found below a root keep their exact names.
+has no such ending, take the ending out of the configuration. If it has, name the folder above it, or, when no batch is
+staged, rename the folder in Lightroom and run `catalogs` and `inventory` again. Files and folders found below a root
+keep their exact names.
 
 Within `library_roots`, `backup_roots` or `catalog_roots`, keep only the outer folder of an overlapping pair. Library
 and backup roots must be separate. A catalog root inside a library root is fine for a whole-drive layout. The tool
