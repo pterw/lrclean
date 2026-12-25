@@ -194,10 +194,11 @@ Each rule gets one test that names it.
     ends in `previews.lrdata` (ignoring case) in which no catalog records a file is a preview cache: its size is
     summed and its contents are not photos. Anything else is an unknown container:
     sized, its photos inventoried, never called cache.
-12. **RAW+JPEG pair.** A JPEG in the same folder as a raw with the same base name. Lightroom's own sidecar record
-    is shown when present. A pair whose two files were written within two seconds of each other is counted as
-    written together, a sign of a camera JPEG; a pair with other times may be an export. A pair never makes the
-    raw a candidate; the raw is the keeper.
+12. **RAW+JPEG pair.** A JPEG in the same folder as a raw with the same base name. The base name is read as the
+    type is, after dots and spaces at the end of the name are dropped (`paths.base_name`). Lightroom's own
+    sidecar record is shown when present. A pair whose two files were written within two seconds of each other is
+    counted as written together, a sign of a camera JPEG; a pair with other times may be an export. A pair never
+    makes the raw a candidate; the raw is the keeper.
 13. **Fresh at report time.** Every file in an actionable row, and its keeper twin, is read again with `os.stat`
     when the report is written. A row whose file is gone, changed or now an online-only placeholder moves to
     "changed since scan". The other sections describe the scans as stored: a file deleted, changed or excluded in

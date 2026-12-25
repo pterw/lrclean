@@ -81,7 +81,7 @@ def pair_rows(conn, *, library_roots: list[str], excluded_catalogs: Collection[s
     raws, jpegs = defaultdict(list), defaultdict(list)
     for f in files:
         folder, name = paths.split_path(f["path_norm"])
-        key = (folder, name.rpartition(".")[0])
+        key = (folder, paths.base_name(name))
         if f["ext"] in paths.RAW_EXTS:
             raws[key].append(f)
         else:

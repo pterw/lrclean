@@ -99,6 +99,11 @@ def file_type(name: str) -> str:
     return ntpath.splitext(name.rstrip(". "))[1][1:].casefold()
 
 
+def base_name(name: str) -> str:
+    """Return the name without its extension; dots and spaces at its end do not count, as for `file_type`."""
+    return ntpath.splitext(name.rstrip(". "))[0]
+
+
 def name_units(name: str) -> int:
     """Measure a Windows name component in UTF-16 code units."""
     return len(name.encode("utf-16-le", errors="surrogatepass")) // 2

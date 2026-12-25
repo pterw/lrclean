@@ -113,10 +113,10 @@ def _keys(path_norm: str) -> tuple[tuple[str, str], ...]:
     Dots and spaces at the end of the name do not count, as for its type (`paths.file_type`).
     """
     folder, name = paths.split_path(path_norm)
-    stem = os.path.splitext(name.rstrip(". "))[0]
+    stem = paths.base_name(name)
     keys = ((folder, stem),)
     if paths.file_type(name) in paths.SIDECAR_EXTS and paths.file_type(stem) in paths.PHOTO_EXTS:
-        keys += ((folder, os.path.splitext(stem)[0]),)
+        keys += ((folder, paths.base_name(stem)),)
     return keys
 
 

@@ -234,7 +234,7 @@ def _kind(row) -> str:
 def _stem(row) -> tuple[str, str]:
     """Return `(folder, stem)` for `row['path_norm']`."""
     folder, name = paths.split_path(row["path_norm"])
-    return folder, name.rpartition(".")[0] or name
+    return folder, paths.base_name(name)
 
 
 def _aliases(files) -> dict[int, str]:

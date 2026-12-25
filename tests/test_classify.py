@@ -37,7 +37,7 @@ class Scene:
              container="", ext=None, scan=None, hashed=True, sample=None, full=None,
              device=1):
         name = path.rsplit("/", 1)[-1]
-        ext = ext if ext is not None else name.rpartition(".")[2].lower()
+        ext = ext if ext is not None else paths.file_type(name)
         index = next(self.index) if index is None else index
         fid = store.insert_row(
             self.conn, "file", scan_id=scan or self.files_scan, volume=paths.volume(path),
@@ -727,24 +727,27 @@ class GroupTests(unittest.TestCase):
         self.assertEqual(found["shoot-b"].klass, "safe_candidate")
 
     def test_rule12_a_pair_never_changes_the_raws_verdict(self):
-        """GIVEN a raw paired with a same-stem JPEG (recorded or unrecorded) and an unpaired JPEG
+        """GIVEN a raw paired with a same-stem JPEG (recorded or unrecorded, plain names or a dot and a space at their
+        end) and an unpaired JPEG
         WHEN verdicts run
         THEN the raw verdict and how_decided are unchanged while only the paired JPEG notes paired JPEG (Rule 12)."""
-        for jpeg_recorded in [False, True]:
-            with self.subTest(jpeg_recorded=jpeg_recorded):
-                raw, jpg = f"{LIB}/shoot-a/IMG_0001.ARW", f"{LIB}/shoot-a/IMG_0001.JPG"
+        for raw_name, jpg_name, jpeg_recorded in [("IMG_0001.ARW", "IMG_0001.JPG", False),
+                                                  ("IMG_0001.ARW", "IMG_0001.JPG", True),
+                                                  ("IMG_0001.ARW.", "IMG_0001.JPG ", False)]:
+            with self.subTest(raw=raw_name, jpeg_recorded=jpeg_recorded):
+                raw, jpg = f"{LIB}/shoot-a/{raw_name}", f"{LIB}/shoot-a/{jpg_name}"
                 scene = Scene()
                 scene.file(raw, content="R")
-                alone = scene.run()["IMG_0001.ARW@shoot-a"]
+                alone = scene.run()[f"{raw_name}@shoot-a"]
                 scene.file(f"{LIB}/shoot-a/IMG_0002.JPG", content="L")
                 scene.file(jpg, content="J")
                 if jpeg_recorded:
                     scene.catalog(SHOOT, [jpg], sidecar=1)
                 found = scene.run()
                 self.assertNotIn("paired JPEG", found["IMG_0002.JPG@shoot-a"].how_decided)
-                raw_now = found["IMG_0001.ARW@shoot-a"]
+                raw_now = found[f"{raw_name}@shoot-a"]
                 self.assertEqual((raw_now.klass, raw_now.how_decided), (alone.klass, alone.how_decided))
-                self.assertIn("paired JPEG", found["IMG_0001.JPG@shoot-a"].how_decided)
+                self.assertIn("paired JPEG", found[f"{jpg_name}@shoot-a"].how_decided)
                 self.assertNotIn("paired JPEG", raw_now.how_decided)
 
     def test_rule12_a_jpeg_is_never_the_twin_of_a_raw(self):
