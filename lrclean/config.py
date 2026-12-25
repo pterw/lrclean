@@ -105,7 +105,7 @@ def _check_spelling(key: str, item: str) -> None:
     if {".", ".."} & set(spelling.split("/")):
         raise ConfigError(key, f"{item!r} holds a '.' or '..' segment")
     if key in ROOT_KEYS and (why := paths.bad_part(item)):
-        raise ConfigError(key, f"{item!r}: {why}; Windows drops that ending and opens another folder")
+        raise ConfigError(key, f"{item!r}: {why}; Windows can drop that ending and open another folder")
 
 
 def _overlap(first: str, second: str) -> bool:

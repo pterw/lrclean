@@ -56,9 +56,10 @@ catalog on purpose.
 
 The first nine keys (all but `archive_roots`) are required by every command. `archive_roots` is read only by
 `backup-plan`, `backup-run`, `backup-verify`, `rejects`, `copies`, `stage` and `purge`; add it before `backup-plan`.
-The report (`catalogs`, `inventory`, `hash`, `report`) runs without it. `undo` checks no configured root so a staged
-batch can always go back. While another mover apply runs in the tool folder, `undo --apply` is refused (exit 6): let
-it finish, check the batch, then run it again.
+The report (`catalogs`, `inventory`, `hash`, `report`) runs without it. `undo` does not ask whether a configured root is
+a link, so a staged batch can go back all the same. It does refuse a configuration that is spelled wrongly (exit 2):
+correct the spelling and run it again. While another mover apply runs in the tool folder, `undo --apply` is refused
+(exit 6): let it finish, check the batch, then run it again.
 
 Every command checks the configuration before it runs and names the key on refusal (exit 2). Every command except
 `undo` refuses (exit 2) when any configured root it reads is itself a junction, symbolic link or mount point, naming
@@ -68,8 +69,9 @@ Extended paths starting with `\\?\` require backslashes. Doubled separators are 
 extended paths. A single trailing separator and another letter case are fine.
 
 A root (`library_roots`, `backup_roots`, `catalog_roots`, `archive_roots`, `photo_root`) and `--base` must not hold a
-folder name ending in a dot or a space: Windows drops that ending and would open another folder. Rename the folder, or
-name the folder above it. Files and folders found below a root keep their exact names.
+folder name ending in a dot or a space: Windows can drop that ending and open another folder. If the folder on the disk
+has no such ending, take it out of the configuration. If it has, name the folder above it, or rename the folder when no
+batch is staged. Files and folders found below a root keep their exact names.
 
 Within `library_roots`, `backup_roots` or `catalog_roots`, keep only the outer folder of an overlapping pair. Library
 and backup roots must be separate. A catalog root inside a library root is fine for a whole-drive layout. The tool
@@ -289,7 +291,8 @@ the full text.
   command that opens the database stops with exit 4 and says so. Run `catalogs`, `inventory` and `hash` before
   `report` or `verify`. `verify` and `report` refuse a files scan made before the upgrade and name its root
   (exit 4). A removal list made before that `catalogs` run is out of date: run `rejects` or `copies` again before
-  `stage`. A batch that is already staged needs only `catalogs` before `purge`, and `undo` needs nothing.
+  `stage`. A batch that is already staged needs only `catalogs` before `purge`, and `undo` needs nothing,
+  unless a root in the configuration ends in a dot or a space: correct that first.
 - **Upgrading after configuring a root's real path.** Before replacing a linked root in `work/config.json` with its
   real path, purge or undo every staged batch, then run `backup-plan` and `backup-verify` again. Earlier manifests
   and journals keep the spelling they were made with, and a purge of an older batch holds `archive_mismatch`

@@ -786,9 +786,11 @@ to 27, 29 and 30) are not repeated here; B2 checks their result again but does n
     approved SHA-256 of its purge set with `--apply` (2), Lightroom (3), the work database missing or older (4), a
     `.lock` (3) and incomplete coverage (4, read from the latest `catalogs` scan as `stage` reads it); it
     skips the freshness test of rule 34 and nothing else of it, and its sources for the path tests are the original
-    paths its journal records. `undo` makes none of the whole-run ones and checks no configured root so a staged batch
-    can always go back, keeping only the link test of rule 38 (rule 40) and, for `undo --apply`, the reservation below,
-    which refuses it while another mover apply runs in the tool folder. A refusal changes nothing, in `out/` included,
+    paths its journal records. `undo` makes none of the whole-run ones. It loads the configuration, so a root spelled
+    wrongly is refused (exit 2) until the spelling is corrected, but it does not ask whether a configured root is a
+    link, so a staged batch can go back all the same. It keeps the link test of rule 38 (rule 40) and, for
+    `undo --apply`, the reservation below, which refuses it while another mover apply runs in the tool folder. A
+    refusal changes nothing, in `out/` included,
     and says what to run. The configuration refusals, with the link check of the four required roots, run before the
     tool-folder link test of rule 38, which comes before every refusal above (a linked `archive_roots` is refused with
     the archive roots), and, for `stage` and `purge`, every refusal that needs no database (approval, archive roots,

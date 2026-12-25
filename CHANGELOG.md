@@ -24,7 +24,7 @@
 - Fixed: a configured root or `--base` with a folder name ending in a dot or a space is refused (exit 2) instead of
   naming another folder.
 - Fixed: `verify` answers for the folder as it is spelled and no longer for a neighbour without the dot or the space at
-  the end.
+  the end. A text that names no exact folder, such as one with a wildcard, is refused with exit 2, no longer exit 4.
 - Fixed: a second mover apply (`stage --apply`, `undo --apply` or `purge --apply`) in the same work folder on this
   computer is refused with exit 6 until the first finishes; dry runs are not guarded, and older versions, other
   computers and separate work folders are not coordinated.
