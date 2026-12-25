@@ -219,7 +219,8 @@ class FileKeyTests(unittest.TestCase):
             "the Kelvin sign and the letter k": ("C:\\wor\u212a\\x", "C:\\work\\x"),
         }
         no_key = ("", "a\\b", "C:a", "C:", "\\a", "C:\\a\\..\\b", "C:\\a\\.\\b", "C:\\a:s", "C:\\a::$DATA",
-                  "\\\\.\\C:\\a", "//?/C:/a", "\\\\?\\C:/a", "\\\\?\\C:\\a\\\\b", "C:\\a*b", "C:\\a\x1fb")
+                  "\\\\.\\C:\\a", "//?/C:/a", "\\\\?\\C:/a", "\\\\?\\C:\\a\\\\b", "C:\\a*b", "C:\\a\x1fb",
+                  "\\\\srv\\sh:s\\a")
         kelvin, plain = apart["the Kelvin sign and the letter k"]
         self.assertEqual(paths.norm(kelvin), paths.norm(plain))
         for name, (first, second) in same.items():

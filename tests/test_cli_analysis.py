@@ -477,8 +477,8 @@ class VerifyFolderTests(CliCase):
         """GIVEN a folder whose raw has a copy, and beside it folders of the same name with a dot or a space at the end
         whose raws have none,
         WHEN verify runs on each folder by its absolute, relative and extended spelling,
-        THEN a folder that does not exist exits 4 and each other one gets the counts of its own raw, never those of its
-        neighbour (Rule 38)."""
+        THEN a folder that does not exist exits 4, a text that names no exact folder exits 2, and each other one gets
+        the counts of its own raw, never those of its neighbour (Rule 38)."""
         for step in ("catalogs", "inventory", "hash"):
             self.assertEqual(self.run_cli(step)[0], 0)
         self.assertEqual(self.run_cli("verify", os.path.join(self.lib, "shoot-a")), (0, ""))
@@ -487,6 +487,10 @@ class VerifyFolderTests(CliCase):
         for name in names:
             with self.subTest(missing=name):
                 self.assertEqual(self.run_cli("verify", os.path.join(self.lib, name))[0], 4)
+        for inexact in ("Q:shoot-a.", "\\\\server\\share.", "shoot*"):  # another drive, a share, a wildcard
+            with self.subTest(inexact=inexact):
+                code, err = self.run_cli("verify", inexact)
+                self.assertEqual((code, repr(inexact) in err), (2, True))
         for name, data in names.items():
             folder = "\\\\?\\" + os.path.join(self.lib, name)
             os.mkdir(folder)

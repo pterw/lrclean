@@ -19,6 +19,7 @@
     {"name": "a running Lightroom is exit 4", "edits": [{"file": "lrclean/cli.py", "old": "        (catalogs.LightroomRunning, lambda e: (cli_common.LIGHTROOM_RUNNING, str(e))),", "new": "        (catalogs.LightroomRunning, lambda e: (cli_common.STEP_MISSING, str(e))),"}]},
     {"name": "a missing step is exit 2", "edits": [{"file": "lrclean/cli.py", "old": "        (cli_common.StepMissing, lambda e: (cli_common.STEP_MISSING, str(e))),", "new": "        (cli_common.StepMissing, lambda e: (cli_common.CONFIG_ERROR, str(e))),"}]},
     {"name": "a root that ends in a dot or a space is accepted", "edits": [{"file": "lrclean/config.py", "old": "    if key in ROOT_KEYS and (why := paths.bad_part(item)):", "new": "    if False and key in ROOT_KEYS and (why := paths.bad_part(item)):"}]},
-    {"name": "the base is checked after its ending was dropped", "edits": [{"file": "lrclean/cli.py", "old": "        if why := paths.bad_part(args.base):", "new": "        if why := paths.bad_part(base):"}]}
+    {"name": "the base is checked after its ending was dropped", "edits": [{"file": "lrclean/cli.py", "old": "        if why := paths.bad_part(args.base):", "new": "        if why := paths.bad_part(base):"}]},
+    {"name": "photo_root is no root key", "edits": [{"file": "lrclean/config.py", "old": "ROOT_KEYS = (\"library_roots\", \"backup_roots\", \"catalog_roots\", \"archive_roots\", \"photo_root\")", "new": "ROOT_KEYS = (\"library_roots\", \"backup_roots\", \"catalog_roots\", \"archive_roots\")"}]}
   ]
 }

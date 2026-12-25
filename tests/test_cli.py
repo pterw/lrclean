@@ -149,7 +149,7 @@ class ConfigTests(CliCase):
         for name, item in spellings.items():
             if name != "space inside":  # Windows keeps a space at the end of a folder name when a name follows
                 self.assertNotEqual(os.path.abspath(item), item)
-        for key in config.ROOT_KEYS:
+        for key in ("library_roots", "backup_roots", "catalog_roots", "archive_roots", "photo_root"):
             for name, item in spellings.items():
                 change = {key: [item] if key in config.LIST_KEYS else item}
                 self.refused(f"{key}: {name}", key, change, [repr(item), "dot or a space"])
