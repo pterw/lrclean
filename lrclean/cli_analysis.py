@@ -1,5 +1,6 @@
 """CLI command handlers for analysis, reporting, rejects, and unrecorded copies."""
 
+import ntpath
 import os
 from typing import Any, NamedTuple
 
@@ -71,7 +72,11 @@ def _verify(run: cli_common._Run) -> int:
     bad = scan_state.scan_without_device(run.conn, _scan_roots(run))
     if bad:
         raise cli_common.StepMissing(scan_state.NO_DEVICE.format(root=bad))
-    folder = os.path.abspath(run.args.folder)
+    folder = ntpath.normpath(ntpath.join(os.getcwd(), run.args.folder))
+    if not paths.file_key(folder):
+        if paths.bad_part(folder) or ntpath.isreserved(folder):
+            raise config.ConfigError("folder", f"cannot resolve the exact folder spelling: {run.args.folder!r}")
+        folder = os.path.abspath(run.args.folder)
     try:
         counts = backups.verify(
             run.conn, folder, library_roots=run.cfg.library_roots,

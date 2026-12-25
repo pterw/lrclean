@@ -69,6 +69,30 @@ def bad_part(path: str) -> str:
     return ""
 
 
+def bad_file_parts(tail: str) -> bool:
+    """Return True if a component of `tail` is `.` or `..`, or holds a character that no Windows file name may hold."""
+    return any(part in (".", "..") for part in _SEPARATORS.split(tail)) or bool(re.search(r'[:*?"<>|\x00-\x1f]', tail))
+
+
+def file_key(path: str) -> str:
+    """Return the key by which two absolute Windows file paths are compared, or "" for a path that names no exact file.
+
+    A drive or UNC path, its extended form included, keeps every name as written, with a dot or a space at its end.
+    A relative path, a stream, a device path and a path with a `.` or `..` part have no key.
+    """
+    plain = strip_prefix(path)
+    drive, root, tail = ntpath.splitroot(plain.replace("/", "\\"))
+    if not root or not (re.fullmatch(r"[a-zA-Z]:", drive) or drive.startswith("\\\\")):
+        return ""
+    if drive.startswith(("\\\\?\\", "\\\\.\\")) or ":" in drive[2:]:
+        return ""
+    if path.startswith(_EXT_PREFIX) and ("/" in path or "\\\\" in path[len(_EXT_PREFIX):]):
+        return ""
+    if bad_file_parts(tail):
+        return ""
+    return ntpath.normcase(ntpath.normpath(plain))
+
+
 def fs_path(path: str) -> str:
     """The spelling to hand to Windows for `path`: with the extended prefix where an ordinary path fails.
 

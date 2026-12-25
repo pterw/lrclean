@@ -89,7 +89,7 @@ Every command that changes something is a dry run unless given `--apply`.
 | Report | `inventory` | The raw, JPEG and sidecar (`xmp`, `acr`) files under `library_roots` and `backup_roots`. Dots and spaces at the end of a name do not count for its type | Rows in the work database |
 | Report | `hash` | Files that need a sample or full hash (resumable) | Rows in the work database |
 | Report | `report` | The work database | `out/01_catalogs.csv` to `out/11_not_read.csv` and `out/summary.md` |
-| Report | `verify <folder>` | The raw files of one folder (any spelling of it) and their copies on the backup roots, in full | Rows in the work database |
+| Report | `verify <folder>` | The raw files under the folder as you spell it, a dot or a space at its end included, and their copies on the backup roots, in full | Rows in the work database |
 | Backup | `backup-plan` | The tree under `photo_root` and the work database | `out/backup-manifest-<n>.csv` per archive root and `out/backup-summary.md` |
 | Backup | `backup-run <manifest> [--apply]` | The manifest you approved | Copies on the archive drive, a journal |
 | Backup | `backup-verify <manifest>` | Every source and copy, in full | `out/backup-verified-<n>.csv` |

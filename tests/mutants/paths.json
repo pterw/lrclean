@@ -11,6 +11,7 @@
     {"name": "prefixed path not cleaned", "edits": [{"file": "lrclean/paths.py", "old": "clean = ntpath.normpath(path)", "new": "clean = path"}]},
     {"name": "device spelling prefixed again", "edits": [{"file": "lrclean/paths.py", "old": "    if clean.startswith((\"\\\\\\\\?\\\\\", \"\\\\\\\\.\\\\\")):  # spelled `//?/` or a device path: already Windows' own form", "new": "    if False:"}]},
     {"name": "share gets the drive prefix", "edits": [{"file": "lrclean/paths.py", "old": "return _EXT_UNC_PREFIX + clean[2:]", "new": "return _EXT_PREFIX + clean"}]},
-    {"name": "relative path prefixed", "edits": [{"file": "lrclean/paths.py", "old": "return _EXT_PREFIX + clean if clean[1:3] == \":\\\\\" and clean[0].isalpha() else path", "new": "return _EXT_PREFIX + clean"}]}
+    {"name": "relative path prefixed", "edits": [{"file": "lrclean/paths.py", "old": "return _EXT_PREFIX + clean if clean[1:3] == \":\\\\\" and clean[0].isalpha() else path", "new": "return _EXT_PREFIX + clean"}]},
+    {"name": "file key folds letters that Windows keeps apart", "edits": [{"file": "lrclean/paths.py", "old": "return ntpath.normcase(ntpath.normpath(plain))", "new": "return norm(ntpath.normpath(plain)).replace(\"/\", \"\\\\\")"}]}
   ]
 }

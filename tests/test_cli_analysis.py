@@ -473,6 +473,37 @@ class VerifyFolderTests(CliCase):
                 self.assertEqual(code, 4)
                 self.assertIn(os.path.join(self.lib, name), err)
 
+    def test_verify_counts_the_exact_dot_or_space_folder_separately_from_its_neighbour(self):
+        """GIVEN a folder whose raw has a copy, and beside it folders of the same name with a dot or a space at the end
+        whose raws have none,
+        WHEN verify runs on each folder by its absolute, relative and extended spelling,
+        THEN a folder that does not exist exits 4 and each other one gets the counts of its own raw, never those of its
+        neighbour (Rule 38)."""
+        for step in ("catalogs", "inventory", "hash"):
+            self.assertEqual(self.run_cli(step)[0], 0)
+        self.assertEqual(self.run_cli("verify", os.path.join(self.lib, "shoot-a")), (0, ""))
+        self.assertIn("verified=1", self.stdout)
+        names = {"shoot-a.": b"c" * 100, "shoot-a ": b"d" * 100}
+        for name in names:
+            with self.subTest(missing=name):
+                self.assertEqual(self.run_cli("verify", os.path.join(self.lib, name))[0], 4)
+        for name, data in names.items():
+            folder = "\\\\?\\" + os.path.join(self.lib, name)
+            os.mkdir(folder)
+            self.addCleanup(shutil.rmtree, folder)
+            with open(os.path.join(folder, "IMG_0003.ARW"), "wb") as handle:
+                handle.write(data)
+        self.assertEqual(self.run_cli("inventory"), (0, ""))
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.lib)
+        for name in names:
+            full = os.path.join(self.lib, name)
+            for spelling in (full, name, "\\\\?\\" + full):
+                with self.subTest(spelling=spelling):
+                    self.assertEqual(self.run_cli("verify", spelling), (0, ""))
+                    self.assertIn("verified=0", self.stdout)
+                    self.assertIn("no_copy=1", self.stdout)
+
     def verify_observing_hash_reads(self, fx, folder):
         """Run verify on `folder` with a SQLite authorizer on the opened connection; return (code, err, hash_reads)."""
         reads, opened = [], []

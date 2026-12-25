@@ -202,6 +202,40 @@ class BadPartTests(unittest.TestCase):
                 self.assertEqual(paths.bad_part(path), "")
 
 
+class FileKeyTests(unittest.TestCase):
+    def test_rule38_two_spellings_share_a_key_only_when_windows_opens_one_file(self):
+        """GIVEN pairs of absolute spellings, and texts that name no exact file,
+        WHEN paths.file_key reads each one,
+        THEN two spellings share a key only when Windows opens one file with both, and a relative path, a stream, a
+        device, a wildcard, a control character or a dot part has no key (Rule 38)."""
+        same = {
+            "letter case, separator and prefix": ("C:/Lib/A.ARW", "\\\\?\\c:\\lib\\a.arw"),
+            "a share and its extended form": ("\\\\Srv\\Share\\a.", "\\\\?\\UNC\\srv\\share\\A."),
+            "a doubled separator": ("C:\\lib\\\\a.arw", "C:\\lib\\a.arw"),
+        }
+        apart = {
+            "a folder that ends in a dot": ("C:\\a.\\x", "C:\\a\\x"),
+            "a name that ends in a space": ("C:\\a ", "C:\\a"),
+            "the Kelvin sign and the letter k": ("C:\\wor\u212a\\x", "C:\\work\\x"),
+        }
+        no_key = ("", "a\\b", "C:a", "C:", "\\a", "C:\\a\\..\\b", "C:\\a\\.\\b", "C:\\a:s", "C:\\a::$DATA",
+                  "\\\\.\\C:\\a", "//?/C:/a", "\\\\?\\C:/a", "\\\\?\\C:\\a\\\\b", "C:\\a*b", "C:\\a\x1fb")
+        kelvin, plain = apart["the Kelvin sign and the letter k"]
+        self.assertEqual(paths.norm(kelvin), paths.norm(plain))
+        for name, (first, second) in same.items():
+            with self.subTest(name):
+                self.assertTrue(paths.file_key(first))
+                self.assertEqual(paths.file_key(first), paths.file_key(second))
+        for name, (first, second) in apart.items():
+            with self.subTest(name):
+                self.assertTrue(paths.file_key(first))
+                self.assertTrue(paths.file_key(second))
+                self.assertNotEqual(paths.file_key(first), paths.file_key(second))
+        for path in no_key:
+            with self.subTest(no_key=path):
+                self.assertEqual(paths.file_key(path), "")
+
+
 class FileTypeTests(unittest.TestCase):
     def test_issue32_the_type_is_read_after_dots_and_spaces_at_the_end_of_the_name(self):
         """GIVEN names whose type is read past dots and spaces at the end and names with none,
