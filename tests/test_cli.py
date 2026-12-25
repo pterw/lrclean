@@ -234,6 +234,8 @@ class ConfigTests(CliCase):
             "old state in a folder ending in a space": {"old_states": [os.path.join(self.cats + " ", "a.lrcat")]},
             "live catalog in a folder ending in a dot": {
                 "live_catalog": os.path.join(self.cats + ".", "live.lrcat")},
+            "excluded catalog in a folder ending in a dot": {
+                "excluded_catalogs": [os.path.join(self.cats + ".", "b.lrcat")]},
         }
         self.assertNotEqual(self.lib.upper(), self.lib)
         for name, change in cases.items():
