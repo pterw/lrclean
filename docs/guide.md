@@ -118,8 +118,13 @@ again; see [Limits](#limits) for one example.
 1. **Report.** `catalogs`, `inventory`, `hash`, `report`. Read `out/summary.md` first: it opens with what could and
    could not be read. Nothing outside the tool folder is changed by this phase. `hash`, `verify` and the report's
    verdicts skip file rows from partial scans. `verify` samples the backup copies it needs itself, so it can follow
-   a new `inventory` without `hash`. `verify` prints `mismatch` once for each backup copy that differs from its
-   file, so a file with an exact and a corrupted copy counts in `verified` and in `mismatch`.
+   a new `inventory` without `hash`. `not_compared` counts the backup files that have the size of a raw in the
+   folder, hold no sample hash and could not be sampled, for example because they are online-only, changed since
+   `inventory`, locked by another program or on a drive that has gone since. While it is not 0, a file counted in
+   `no_copy` can have its copy among them: connect the drive and make them readable, run `inventory` and then
+   `verify` again. A backup drive that was not connected at `inventory` is not counted. `verify` prints `mismatch`
+   once for each backup copy that differs from its file, so a file with an exact and a corrupted copy counts in
+   `verified` and in `mismatch`.
 2. **Backup.** `backup-plan`, then read each manifest and approve it by reading it: `backup-run` refuses a manifest
    that breaks its rules but takes no SHA-256 of it. `backup-run <manifest>` as a dry run, then with `--apply`;
    then `backup-verify <manifest>`. A rerun copies only what is missing. Planning needs at least one complete

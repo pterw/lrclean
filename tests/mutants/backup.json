@@ -211,6 +211,16 @@
           "new": "open(path, \"wb\").write(outputs.csv_bytes(VERIFIED_COLUMNS, items))"
         }
       ]
+    },
+    {
+      "name": "backup file that cannot be sampled not counted",
+      "edits": [
+        {
+          "file": "lrclean/backups.py",
+          "old": "counts[\"not_compared\"] = sum(status != \"hashed\" for status in statuses)",
+          "new": "counts[\"not_compared\"] = 0"
+        }
+      ]
     }
   ]
 }

@@ -6,6 +6,8 @@
   `report` or `verify`; until `catalogs` has run, a command that opens the database stops with exit 4.
 - Changed: `verify` and `report` refuse a files scan made by 0.1.6 or earlier with exit 4, because it holds no
   device numbers; run `inventory` and `hash` again (#31).
+- Changed: `verify` ends its line with a new count, `not_compared`: the backup files of a matching size that it
+  could not sample. The file of such a copy was counted in `no_copy` without a word.
 - Fixed: the report lists a missing photo also when another folder of the same name holds a photo with the same
   file name and capture time (#26).
 - Fixed: `verify` after a new `inventory` no longer counts a real backup copy as `no_copy`: it samples the copies

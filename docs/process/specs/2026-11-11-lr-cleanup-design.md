@@ -183,7 +183,8 @@ Each rule gets one test that names it.
    files that collide with another library file on size and sample are hashed in full. On a backup root a file is
    sampled only when its size equals that of some library photo file, and is hashed in full only by `verify`.
    `verify` first samples each raw on a complete backup root that has no valid sample and whose size equals that of
-   a raw under its folder, so it needs no `hash` after a new `inventory`.
+   a raw under its folder, so it needs no `hash` after a new `inventory`. One that it cannot sample (a placeholder,
+   changed or unreadable) is counted in `not_compared`, because it can be the copy of a file counted in `no_copy`.
 10. **Same file, two names.** Two paths with the same device number (`st_dev`) and file index are one file,
     however the paths are spelled: a drive letter, a `subst` or mapped letter, or a share. They are reported as
     such and never as duplicates. `file_index`, `nlink` and `device` come from `os.stat`, because

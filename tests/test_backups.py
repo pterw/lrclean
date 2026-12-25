@@ -300,8 +300,9 @@ class Verify(Fixture):
 
     def test_backup_file_changed_since_verify_no_longer_counts_as_copy(self):
         """GIVEN a verified backup copy overwritten on disk
-        WHEN backups.verify reruns
-        THEN changed is counted and external_copy_rows drops it to no_copy (Rule 9 / Section 5)."""
+        WHEN backups.verify reruns, and reruns again
+        THEN changed is counted and external_copy_rows drops it to no_copy, and the last run, which finds no stored
+        hash, counts the copy in not_compared (Rule 9 / Section 5)."""
         self.put("lib", "a/IMG_0001.ARW", blob(1))
         copy = self.put("bk", "x/IMG_0001.ARW", blob(1))
         self.hash_all([self.lib], [self.bk])
@@ -313,6 +314,7 @@ class Verify(Fixture):
         year = self.rows([self.lib], [self.bk])[("year", "a")]
         self.assertEqual((year["copied_sampled"], year["copied_verified"], year["no_copy"]),
                          (0, 0, 1))
+        self.assertEqual({k: n for k, n in self.verify("a").items() if n}, {"no_copy": 1, "not_compared": 1})
 
     def test_copy_without_a_stored_sample_is_sampled_and_verified(self):
         """GIVEN library and backup raws stored by inventory with no hash_all run
@@ -326,9 +328,37 @@ class Verify(Fixture):
                               os.path.basename(other)}), 3)
         self.assertNotEqual(len(blob(1)), len(blob(2, size=BIG + 5)))
         counts = self.verify("a")
-        self.assertEqual((counts["verified"], counts["no_copy"]), (1, 0))
+        self.assertEqual((counts["verified"], counts["no_copy"], counts["not_compared"]), (1, 0, 0))
         self.assertIn(os.path.basename(copy), self.opened)
         self.assertNotIn(os.path.basename(other), self.opened)
+
+    def test_a_backup_file_that_cannot_be_sampled_is_counted_as_not_compared(self):
+        """GIVEN a library raw whose only copies are online-only, changed since the scan or locked, and no stored hash
+        WHEN backups.verify runs, and runs again
+        THEN both runs count each copy in not_compared beside no_copy, so no_copy alone never hides it, and a locked
+        backup file of another size is not counted (Rule 9)."""
+        sizes = {"placeholder": BIG + 1, "changed": BIG + 2, "locked": BIG + 3}
+        denied = [self.put("bk", "x/IMG_0009.ARW", blob(9, size=BIG + 9))]
+        for n, (cause, size) in enumerate(sizes.items(), start=1):
+            self.put("lib", f"{cause}/IMG_000{n}.ARW", blob(n, size=size))
+            copy = self.put("bk", f"x/IMG_000{n}.ARW", blob(n, size=size), placeholder=int(cause == "placeholder"))
+            if cause == "changed":
+                with open(copy, "wb") as handle:
+                    handle.write(blob(n, size=BIG + 5))
+            if cause == "locked":
+                denied += [copy, self.put("bk", "y/IMG_0003.ARW", blob(n, size=size))]
+
+        def deny(path):
+            if path in denied:
+                raise OSError("denied")
+            return hashing.open_binary(path)
+
+        for cause in sizes:
+            for run in ("first", "second"):
+                with self.subTest(cause=cause, run=run):
+                    counts = self.verify(cause, opener=deny)
+                    self.assertEqual({k: n for k, n in counts.items() if n},
+                                     {"no_copy": 1, "not_compared": 2 if cause == "locked" else 1})
 
     def test_raw_without_sample_matched_copy_counts_no_copy(self):
         """GIVEN a library raw with no sample-matched backup copy
