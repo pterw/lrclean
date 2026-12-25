@@ -105,7 +105,9 @@ These tables cross tasks. A task that needs one changed returns NEEDS_CONTEXT.
   path forms and for its sidecars. It is empty only in a record stored before 0.1.7.
 - `file(id, scan_id, volume, path_norm, path_orig, ext, size, mtime_ns, attrs, placeholder, container, file_index,
   nlink, checked_at, device)`. `device` is `st_dev` of the `stat` that gives `file_index`, as a signed 64-bit number.
-  It is 0 for a marker, a link and a container, and empty only in a row stored before 0.1.7.
+  It is 0 for a marker, a link and a container, and empty only in a row stored before 0.1.7. `ext` of a file is its
+  type: its extension in lower case, read after dots and spaces at the end of the name are dropped
+  (`paths.file_type`). `path_orig` keeps the name as it is spelled, and `path_norm` keeps those dots and spaces.
 - `hash(file_id, file_index, size, mtime_ns, sample, full, hashed_at)`.
 - `image(catalog_id, path_norm, via, pick, developed, settings)`: added for the reject check (see there);
   `settings` added for R22 (rule 26a).
@@ -297,8 +299,9 @@ The key is optional for the phase A subcommands and required by the three below.
   old summary is removed before the first replace and the new one comes last. A run that stops leaves every
   manifest whole, and a folder without `backup-summary.md` holds no finished plan.
   - A folder is selected when it lies under `photo_root` and a photo or video file sits directly in it: its
-    extension, ignoring case, is a raw one (`paths.RAW_EXTS`); `jpg` or `jpeg`; `heic`, `heif`, `png`, `tif`,
-    `tiff`, `psd`, `psb`, `gif`, `webp` or `bmp`; or `mp4`, `mov`, `m4v`, `avi`, `mts`, `m2ts`, `3gp` or `mkv`.
+    type, read as the `ext` of the `file` table, is a raw one (`paths.RAW_EXTS`); `jpg` or `jpeg`; `heic`,
+    `heif`, `png`, `tif`, `tiff`, `psd`, `psb`, `gif`, `webp` or `bmp`; or `mp4`, `mov`, `m4v`, `avi`, `mts`,
+    `m2ts`, `3gp` or `mkv`.
     The owner named JPEG, HEIC, PNG and videos (R23); the other types are the controller's reading, shown to the
     owner with the manifest. Selection is by the folder's content.
   - The listing reads names only, never a file's content, and keeps its own stack (no depth limit). It follows
@@ -1189,9 +1192,10 @@ rule it could not reuse.
     (the records of rule 24, not its `keeps` alone; the copies of the live catalog in `old_states` keep nothing,
     R13). `work`: any catalog read, the catalogs in `old_states` included, has an image of it with a pick of 1,
     with develop work, or with a develop state that cannot be read (rule 26, second sentence; rule 26a is not
-    applied). `sidecar`: a file with extension `xmp` or `acr`, in its folder with its base name, or named after
-    its whole file name plus that extension, is in the same complete `files` scan or recorded as a sidecar by any
-    catalog read (either form). `twin_rejected` (rule 46).
+    applied). `sidecar`: a file of type `xmp` or `acr` (the `ext` of the `file` table), in its folder with its
+    base name, or named after its whole file name plus that extension, dots and spaces at the end of the name left
+    out, is in the same complete `files` scan or recorded as a sidecar by any catalog read (either form).
+    `twin_rejected` (rule 46).
     `changed`: its `stat` now differs from its `files` row (size, time, file index) or its file is gone.
     `no_archive_copy`: it lacks a verified copy on every archive root (rule 27, read by
     `reject_archive.archive_state` with that `stat`, all its states under this one name). Last, `no_keeper`: it

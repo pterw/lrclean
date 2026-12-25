@@ -253,7 +253,7 @@ def _judge(c: _Cand, w: _World) -> tuple[str, CopyRow | None]:
 def _sidecar_keys(files, views) -> frozenset:
     """Return normalized base keys for all sidecar files on disk or recorded in catalog views."""
     names = [r["path_norm"] for r in files if r["ext"] in paths.SIDECAR_EXTS]
-    names += [n for v in views for n in v.sidecars if os.path.splitext(n)[1][1:] in paths.SIDECAR_EXTS]
+    names += [n for v in views for n in v.sidecars if paths.file_type(n) in paths.SIDECAR_EXTS]
     return frozenset(rejects.base_index(names))
 
 

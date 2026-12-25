@@ -202,6 +202,20 @@ class BadPartTests(unittest.TestCase):
                 self.assertEqual(paths.bad_part(path), "")
 
 
+class FileTypeTests(unittest.TestCase):
+    def test_issue32_the_type_is_read_after_dots_and_spaces_at_the_end_of_the_name(self):
+        """GIVEN names whose type is read past dots and spaces at the end and names with none,
+        WHEN paths.file_type reads each one,
+        THEN the lower-case extension without the dot is returned, and a name of only dots or with a dotted
+        last part has no type (#32)."""
+        cases = {"IMG_0001.ARW": "arw", "IMG_0002.ARW ": "arw", "IMG_0003.ARW.": "arw", "IMG_0004.JPG . .": "jpg",
+                 "IMG_0005.xmp ": "xmp", "x.tar.gz": "gz", ".arw": "", "IMG_0006": "", "IMG_0007.": "", "...": "",
+                 "IMG_0008.ARW\u00a0": "arw\u00a0"}
+        for name, ext in cases.items():
+            with self.subTest(name=name):
+                self.assertEqual(paths.file_type(name), ext)
+
+
 class NameUnitsTests(unittest.TestCase):
     def test_counts_utf16_code_units_including_a_lone_surrogate(self):
         """GIVEN ASCII, BMP, astral, and lone-surrogate strings,

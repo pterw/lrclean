@@ -50,7 +50,7 @@ class Scene:
 
     def row(self, path, *, size=SIZE, mtime=MTIME, index=None, flag=0):
         index = len(self.rows) + 10 if index is None else index
-        self.rows.append({"path_norm": N(path), "path_orig": path, "ext": path.rsplit(".", 1)[1].lower(),
+        self.rows.append({"path_norm": N(path), "path_orig": path, "ext": paths.file_type(path),
                           "size": size, "mtime_ns": mtime, "file_index": index, "placeholder": flag})
         return index
 
@@ -182,6 +182,14 @@ CASES = [  # (name, setup(scene), held reasons beside the base's one `recorded` 
      lambda s: (s.add(X + ".ARW"), s.row("C:/lib/shoot-x/IMG_0001.ARW.xmp")), {"sidecar": 1}),
     ("sidecar only in a catalog", lambda s: (s.add(X), s.cat("old_state", sidecars=[N("C:/lib/shoot-x/IMG_0001.xmp")])),
      {"sidecar": 1}),
+    ("sidecar on disk, its name ends in a space", lambda s: (s.add(X), s.row("C:/lib/shoot-x/IMG_0001.xmp ")),
+     {"sidecar": 1}),
+    ("sidecar on disk, its name ends in a dot", lambda s: (s.add(X), s.row("C:/lib/shoot-x/IMG_0001.xmp.")),
+     {"sidecar": 1}),
+    ("sidecar on disk, the photo's own name ends in a dot",
+     lambda s: (s.add(X + "."), s.row("C:/lib/shoot-x/IMG_0001.xmp")), {"sidecar": 1}),
+    ("sidecar only in a catalog, named after the whole photo name, its name ends in a space",
+     lambda s: (s.add(X), s.cat("old_state", sidecars=[N("C:/lib/shoot-x/IMG_0001.ARW.xmp ")])), {"sidecar": 1}),
     ("twin_rejected alone", lambda s: _twin_rejected(s, "alone"), {"twin_rejected": 1, "recorded": 1}),
     ("twin_rejected, the other file recorded by the relative form only",
      lambda s: _twin_rejected(s, "relative form only"), {"twin_rejected": 1, "recorded": 2}),

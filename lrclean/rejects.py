@@ -108,11 +108,14 @@ def is_rejected(view: CatalogView, path_norm: str) -> bool:
 
 
 def _keys(path_norm: str) -> tuple[tuple[str, str], ...]:
-    """The plain key `(folder, stem)`; a sidecar named after a whole photo name also gets the photo's key."""
+    """The plain key `(folder, stem)`; a sidecar named after a whole photo name also gets the photo's key.
+
+    Dots and spaces at the end of the name do not count, as for its type (`paths.file_type`).
+    """
     folder, name = paths.split_path(path_norm)
-    stem, ext = os.path.splitext(name)
+    stem = os.path.splitext(name.rstrip(". "))[0]
     keys = ((folder, stem),)
-    if ext[1:] in paths.SIDECAR_EXTS and os.path.splitext(stem)[1][1:] in paths.PHOTO_EXTS:
+    if paths.file_type(name) in paths.SIDECAR_EXTS and paths.file_type(stem) in paths.PHOTO_EXTS:
         keys += ((folder, os.path.splitext(stem)[0]),)
     return keys
 

@@ -222,6 +222,17 @@ class ExtensionTest(Base):
         self.assertEqual(plan.roots[0].folders, len(DESIGN_EXTS) + 1)
         self.assertEqual(plan.not_selected, 0)
 
+    def test_issue32_a_raw_whose_name_ends_in_a_space_selects_its_folder(self):
+        """GIVEN a folder holding only a raw whose name ends in a space,
+        WHEN plan_manifests runs,
+        THEN the folder is selected, the row keeps the name with its space, and nothing is tallied as not
+        selected (#32)."""
+        self.make("shoot-a", "IMG_0001.ARW ")
+        self.scan()
+        plan = self.plan()
+        self.assertEqual([os.path.basename(r.source) for r in plan.roots[0].rows], ["IMG_0001.ARW "])
+        self.assertEqual((plan.roots[0].folders, plan.not_selected), (1, 0))
+
     def test_an_off_list_extension_selects_nothing_and_is_tallied(self):
         """GIVEN a folder holding only an off-list extension file
         WHEN plan_manifests runs

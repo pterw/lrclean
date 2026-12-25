@@ -82,7 +82,7 @@ Every command that changes something is a dry run unless given `--apply`.
 | Phase | Command | Reads | Writes |
 |---|---|---|---|
 | Report | `catalogs` | Every `.lrcat` under `catalog_roots` (as copies) | Snapshots in `work/catalogs/`, rows in the work database |
-| Report | `inventory` | The files under `library_roots` and `backup_roots` | Rows in the work database |
+| Report | `inventory` | The raw, JPEG and sidecar (`xmp`, `acr`) files under `library_roots` and `backup_roots`. Dots and spaces at the end of a name do not count for its type | Rows in the work database |
 | Report | `hash` | Files that need a sample or full hash (resumable) | Rows in the work database |
 | Report | `report` | The work database | `out/01_catalogs.csv` to `out/11_not_read.csv` and `out/summary.md` |
 | Report | `verify <folder>` | The raw files of one folder (any spelling of it) and their copies on the backup roots, in full | Rows in the work database |

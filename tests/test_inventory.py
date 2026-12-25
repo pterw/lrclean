@@ -256,6 +256,22 @@ class FileFactsTest(Base):
         self.assertEqual(row["path_orig"], full)
         self.assertFalse(row["path_orig"].startswith("\\\\?\\"))
 
+    def test_issue32_a_photo_whose_name_ends_in_a_dot_or_space_is_inventoried(self):
+        """GIVEN a folder holding photo and sidecar names ending in a dot or a space,
+        WHEN the files scan walks it,
+        THEN each is inventoried by the type read past those ends while path_orig and path_norm keep the full
+        name (#32)."""
+        folder = synth.long_tree(self)
+        expected = {"IMG_0001.ARW.": "arw", "IMG_0002.ARW ": "arw", "IMG_0003.ARW.xmp ": "xmp"}
+        for name in expected:
+            with open(paths.fs_path(os.path.join(folder, name)), "wb") as handle:
+                handle.write(b"abc")
+        self.assertEqual(sorted(os.listdir(folder)), sorted(expected))
+        self.scan(roots=[folder])
+        rows = self.rows()
+        self.assertEqual({os.path.basename(r["path_orig"]): r["ext"] for r in rows}, expected)
+        self.assertEqual([r["path_norm"].rsplit("/", 1)[1] for r in rows], [paths.norm(name) for name in expected])
+
     def test_placeholder_attributes_are_recorded_never_opened(self):
         """GIVEN files with placeholder attributes 0x1000, 0x40000, 0x400000, or normal 0x20
         WHEN scanned

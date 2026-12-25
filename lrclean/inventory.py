@@ -88,7 +88,7 @@ def _container_kind(ctx, name: str, folder_norm: str) -> str:
 
 def _file(ctx, path, entry, container, inventory):
     """Inspect one file entry, store its row if inventoried, and return its byte size (or 0 on error)."""
-    ext = os.path.splitext(entry.name)[1][1:].casefold()
+    ext = paths.file_type(entry.name)
     if not (inventory and ext in KEPT_EXTS):
         sizing = bool(container) or not inventory
         if not sizing:

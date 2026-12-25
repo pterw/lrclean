@@ -90,6 +90,15 @@ def fs_path(path: str) -> str:
     return _EXT_PREFIX + clean if clean[1:3] == ":\\" and clean[0].isalpha() else path
 
 
+def file_type(name: str) -> str:
+    """Return the extension in lower case without the dot, or "".
+
+    Dots and spaces at the end of the name do not count, because they are no part of the type, and the file keeps
+    its full name everywhere else. A name that is only dots, or whose last part starts with a dot, has no type.
+    """
+    return ntpath.splitext(name.rstrip(". "))[1][1:].casefold()
+
+
 def name_units(name: str) -> int:
     """Measure a Windows name component in UTF-16 code units."""
     return len(name.encode("utf-16-le", errors="surrogatepass")) // 2

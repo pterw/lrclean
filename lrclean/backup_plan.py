@@ -213,7 +213,7 @@ def _walk_photo_root(photo_root: str, pruned, records, scandir) -> _Walk:
                 if _key(path) not in pruned and not _is_cache(entry.name, path, records):
                     subfolders.append(path)
             elif entry.is_file(follow_symlinks=False):
-                exts.append(os.path.splitext(entry.name)[1][1:].casefold())
+                exts.append(paths.file_type(entry.name))
         if any(ext in BACKUP_EXTS for ext in exts):
             selected[_key(folder)] = folder
         elif exts:
