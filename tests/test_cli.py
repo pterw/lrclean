@@ -17,7 +17,7 @@ from unittest import mock
 
 import lrclean
 import synth
-from lrclean import catalogs, cli, cli_common, classify, config, mover_gate, mover_list, paths, store
+from lrclean import catalogs, cli, cli_common, classify, config, mover_files, mover_gate, mover_list, paths, store
 from mover_world import BATCH
 
 NOW = "2026-01-01T00:00:00Z"
@@ -52,9 +52,9 @@ class CliFixture:
         self.write_config(self.config)
 
     def write_config(self, config):
-        os.makedirs(os.path.join(self.base, "work"), exist_ok=True)
-        with open(os.path.join(self.base, "work", "config.json"), "w", encoding="utf-8",
-                  newline="\n") as handle:
+        work = os.path.join(self.base, "work")
+        os.makedirs(paths.fs_path(work), exist_ok=True)
+        with open(paths.fs_path(os.path.join(work, "config.json")), "w", encoding="utf-8", newline="\n") as handle:
             json.dump(config, handle)
 
     def run_cli(self, *argv, **injected):
@@ -1095,6 +1095,111 @@ class RootLinkTests(CliCase):
             with self.subTest(cmd=argv[0]):
                 code, err = self.run_cli(*argv)
                 self.assertEqual((code, err), (0, ""))
+
+
+class LongToolFolderTests(CliFixture, unittest.TestCase):
+    """Commands run from a 245-character tool folder, where their files need the extended path prefix (#21)."""
+
+    def setUp(self):
+        self.top = synth.long_tree(self)
+        self.base = synth.tool_folder(self.top, 245)
+        self.assertEqual(len(self.base), 245)
+
+    def test_every_command_up_to_the_removal_lists_runs_from_a_tool_folder_of_245_characters(self):
+        """GIVEN a synthetic library, catalogs, archives and backup folder under short paths and a tool folder whose
+        path has 245 characters,
+        WHEN catalogs, inventory, hash, report twice, verify, backup-plan, backup-run, backup-verify, rejects and
+        copies run through cli.main,
+        THEN each exits 0 and both removal lists are written in the long out folder (#21)."""
+        photos = os.path.join(self.top, "photos")
+        cats = os.path.join(self.top, "cats")
+        backup = os.path.join(self.top, "backup")
+        archives = [os.path.join(self.top, "archive-1"), os.path.join(self.top, "archive-2")]
+        synth.make_tree(photos, {"shoot-a/IMG_0001.ARW": b"1" * 101,
+                                 "other/IMG_0001.ARW": b"1" * 101,
+                                 "shoot-a/IMG_0002.ARW": b"2" * 102,
+                                 "other/IMG_0002.ARW": b"2" * 102})
+        synth.make_tree(backup, {"2024/IMG_0900.ARW": b"o" * 90})
+        os.makedirs(cats)
+        for archive in archives:
+            os.makedirs(archive)
+        live = os.path.join(cats, "live.lrcat")
+        shoot = os.path.join(cats, "shoot-a.lrcat")
+        root = photos.replace("\\", "/") + "/"
+
+        def entry(name, pick):
+            return {"root": root, "root_relative": None, "folder": "shoot-a/", "base": name, "ext": "ARW",
+                    "sidecars": "", "pick": pick, "developed": None, "developed_ex": -1.0}
+
+        synth.make_catalog(live, [entry("IMG_0001", 0.0)])
+        synth.make_catalog(shoot, [entry("IMG_0001", 0.0), entry("IMG_0002", -1.0)])
+        self.write_config({"library_roots": [photos], "backup_roots": [backup], "catalog_roots": [cats],
+                           "photo_root": photos, "group_depth": 1, "exclude": [], "live_catalog": live,
+                           "old_states": [], "excluded_catalogs": [], "archive_roots": archives})
+
+        reject_list = os.path.join(self.base, "out", "reject-removal-list.csv")
+        copy_list = os.path.join(self.base, "out", "copy-removal-list.csv")
+        self.assertGreaterEqual(len(reject_list), 260)
+        manifest1 = os.path.join(self.base, "out", "backup-manifest-1.csv")
+        manifest2 = os.path.join(self.base, "out", "backup-manifest-2.csv")
+
+        def volume_of(path):
+            for number, archive in enumerate(archives, start=2):
+                if paths.is_inside(path, archive):
+                    return str(number)
+            return "1"
+
+        commands = [("catalogs",), ("inventory",), ("hash",), ("report",), ("report",), ("verify", photos),
+                    ("backup-plan",), ("backup-run", manifest1, "--apply"), ("backup-run", manifest2, "--apply"),
+                    ("backup-verify", manifest1), ("backup-verify", manifest2), ("rejects",), ("copies",)]
+        for argv in commands:
+            with self.subTest(argv=argv):
+                code, err = self.run_cli(*argv, volume_of=volume_of, free_bytes=lambda path: 10**12)
+                self.assertEqual((code, err), (0, ""), argv)
+
+        with open(paths.fs_path(reject_list), encoding="utf-8-sig", newline="") as handle:
+            rows = list(csv.DictReader(handle))
+        rejected = os.path.join(photos, "shoot-a", "IMG_0002.ARW")
+        self.assertEqual([paths.norm(row["source"]) for row in rows], [paths.norm(rejected)])
+        with open(paths.fs_path(copy_list), encoding="utf-8-sig", newline="") as handle:
+            copies = list(csv.DictReader(handle))
+        expected_copies = (os.path.join(photos, "other", "IMG_0001.ARW"),
+                           os.path.join(photos, "other", "IMG_0002.ARW"))
+        self.assertEqual(sorted(paths.norm(row["source"]) for row in copies),
+                         sorted(paths.norm(path) for path in expected_copies))
+        self.assertTrue(os.path.exists(paths.fs_path(os.path.join(self.base, "out", "summary.md"))))
+
+    def test_undo_applies_from_a_tool_folder_of_245_characters(self):
+        """GIVEN a photo staged by hand under a tool folder whose path has 245 characters, with its journal,
+        WHEN undo <batch> --apply runs through cli.main,
+        THEN it exits 0, the photo is back at its original path with its bytes and the staged file is gone (#21)."""
+        photos = os.path.join(self.top, "photos")
+        original = os.path.join(photos, "shoot-a", "IMG_0001.ARW")
+        data = b"xyz"
+        synth.make_tree(photos, {"shoot-a/IMG_0001.ARW": data})
+        self.write_config({"library_roots": [photos], "backup_roots": [], "catalog_roots": [],
+                           "photo_root": photos, "group_depth": 1, "exclude": [], "live_catalog": None,
+                           "old_states": [], "excluded_catalogs": []})
+        staged = mover_files.staged_path(self.base, BATCH, original)
+        os.makedirs(paths.fs_path(os.path.dirname(staged)), exist_ok=True)
+        os.rename(original, paths.fs_path(staged))
+        st = os.stat(paths.fs_path(staged))
+        journal = os.path.join(self.base, "work", "journal", f"mover-{BATCH}.jsonl")
+        os.makedirs(paths.fs_path(os.path.dirname(journal)), exist_ok=True)
+        facts = {"row": 0, "original": original, "bytes": 3, "mtime_ns": st.st_mtime_ns, "file_index": st.st_ino}
+        lines = [{"event": "start", "op": "stage", "batch": BATCH},
+                 {"event": "begin", "op": "stage", "kind": "reject", "staged": staged, "sha256": "0" * 64,
+                  "dests": [], "twin": "", "twin_sha256": "", "family": 1, **facts},
+                 {"event": "end", "op": "stage", "state": "staged", **facts}]
+        with open(paths.fs_path(journal), "w", encoding="utf-8", newline="\n") as handle:
+            handle.write("".join(json.dumps(line) + "\n" for line in lines))
+        self.assertGreaterEqual(len(journal), 260)
+        self.assertGreaterEqual(len(staged), 260)
+        code, err = self.run_cli("undo", BATCH, "--apply")
+        self.assertEqual((code, err), (0, ""))
+        with open(paths.fs_path(original), "rb") as handle:
+            self.assertEqual(handle.read(), data)
+        self.assertFalse(os.path.exists(paths.fs_path(staged)))
 
 
 if __name__ == "__main__":

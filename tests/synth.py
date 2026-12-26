@@ -43,6 +43,18 @@ def long_tree(case) -> str:
     return folder
 
 
+def tool_folder(top: str, length: int) -> str:
+    """Make a folder below `top` whose absolute path has exactly `length` characters, through the extended prefix."""
+    path = os.path.abspath(top)
+    while (room := length - len(path) - 1) > 50:  # room: the characters left for the names below `path`
+        path = os.path.join(path, "a" * min(50, room - 2))  # leaves at least one character for the last name
+    if room < 1:
+        raise ValueError(f"no folder below {top} has a path of {length} characters")
+    path = os.path.join(path, "a" * room)
+    os.makedirs("\\\\?\\" + path)
+    return path
+
+
 def make_junction(case, link: str, target: str) -> None:
     """Create a directory junction at `link` pointing to `target`, removing `link` on cleanup."""
     parent = os.path.dirname(link)
