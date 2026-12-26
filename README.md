@@ -17,12 +17,12 @@
 ## What it is
 
 `lrclean` is a command-line tool that finds the files on a full drive that one large Lightroom Classic catalog, and
-many small per-shoot catalogs, point at. It reads copies of the catalogs, never the originals. It copies every photo
-folder to two archive drives and verifies each copy byte for byte. It decides, file by file and with the evidence
-written down, which rejects and which byte-identical unrecorded copies can leave the disk. It then moves them off in
-two steps, the first reversible. Lightroom's own duplicate finder only sees photos in the open catalog; nothing in
-Lightroom compares the files on disk with several catalogs and with the backups at once, and that is the gap this
-tool fills.
+many small per-shoot catalogs, point at. It reads copies of the catalogs, never the originals. It copies every folder
+in your photo library that holds a photo or a video to two archive drives and verifies each copy byte for byte. It
+decides, file by file and with the evidence written down, which rejects and which byte-identical unrecorded copies can
+leave the disk. It then moves them off in two steps, the first reversible. Lightroom's own duplicate finder only sees
+photos in the open catalog; nothing in Lightroom compares the files on disk with several catalogs and with the backups
+at once, and that is the gap this tool fills.
 
 **Who it is for:** a photographer with a backlog of raw files and JPEGs, many catalogs, duplicates across them, and a
 full drive.
@@ -48,10 +48,11 @@ Windows, Python 3.13.
 pipx install lrclean
 ```
 
-Make a tool folder outside your photo folders, make a `work` folder inside it, and write `work/config.json` there.
-These are the nine required keys, with made-up values (`archive_roots`, two folders on two archive drives, is added
-before the backup phase). Give the real folders: every command but `undo` refuses (exit 2) a configured root that is
-itself a junction, symbolic link or mount point, naming the link and its target.
+Make a tool folder outside your photo folders, on the same drive as your photos. Make a `work` folder inside it, and
+write `work/config.json` there. These are the nine required keys, with made-up values (`archive_roots`, two folders on
+two archive drives, is added before the backup phase). Give the real folders: every command but `undo` refuses (exit 2)
+a configured root that it reads and that is itself a junction, symbolic link or mount point, naming the link and its
+target.
 
 ```json
 {
@@ -89,16 +90,21 @@ lrclean hash
 lrclean report
 ```
 
-Read `out/summary.md` first. It gives counts per section; the files themselves are listed in the numbered CSV files
-beside it (for example `08_missing.csv`). Every key and command is in
-[the guide](docs/guide.md#configuration-workconfigjson).
+Read `out/summary.md` first. It gives counts per section. The numbered CSV files beside it hold the details.
+[The guide](docs/guide.md#report-files) says what each one lists. Every key and command is in
+[the guide](docs/guide.md#configuration-workconfigjson) too.
+
+To upgrade, read [the upgrade steps](docs/guide.md#upgrading-to-017) first. Then run `pipx upgrade lrclean` and follow
+them.
 
 ## The phases
 
 Each is its own phase; the step-by-step is in [the guide](docs/guide.md#the-process-end-to-end).
 
-1. **Report.** Reads every catalog it can find (from copies), walks the photo drive, hashes files and reports what each file is.
-2. **Backup.** Copies every photo and video folder to two archive drives from a list you approve, and verifies every copy.
+1. **Report.** Reads every catalog under `catalog_roots` (from copies), walks the photo drive, hashes files and reports
+   what each file is.
+2. **Backup.** Copies every photo and video folder under `photo_root` to two archive drives from a list you approve, and
+   verifies every copy.
    `backup-plan` refuses if any archive drive is missing. `backup-run` refuses if its manifest's drive is missing.
 3. **Reject check.** After you cull in Lightroom, decides which rejects can safely leave and writes a removal list.
 4. **Unrecorded copies.** Lists byte-identical copies that no catalog records: a second removal list, in the same format.
@@ -106,18 +112,20 @@ Each is its own phase; the step-by-step is in [the guide](docs/guide.md#the-proc
 
 ## Before a real run
 
-These checks are made by hand today:
+Check each of these points before you start:
 
-- Lightroom is closed, and the sync client is stopped.
+- Lightroom is closed, and the sync client is stopped. `catalogs`, `stage` and `purge` refuse to run while Lightroom
+  runs; the other commands do not check.
 - The archive drives are identified by label and serial, and are two separate physical drives.
 - `catalogs`, `inventory`, `hash` and `backup-verify` were run again just before this run, with both archive drives
   connected.
 - `catalog_roots` is compared with the drives and folders you use.
 - No junction or substituted drive points into `photo_root` from a path a catalog root uses.
 - The list's configuration is not edited between `copies` and the last `stage`.
-- The set of paths the main catalog records that are missing is taken before `stage` and after each
-  `stage --apply`, and is unchanged: a newly missing path means you stop and look
-  before going on.
+- Before `stage`, run `inventory` and `report`, and keep a copy of `out/08_missing.csv`: the photos and sidecars that
+  the main catalog records and that are missing. After each `stage --apply`, run `inventory` and `report` again and
+  compare the new list with your copy: only the files you staged are new in it. If another path is new, stop and look
+  before you go on.
 
 ## Tested with
 
@@ -149,10 +157,8 @@ from the per-shoot catalogs by id, each write proved by counts before and after.
   a replaced work folder during a run, separate tool folders on the same library and external programs are not
   coordinated.
 - Windows only.
-- `stage` (dry-run and `--apply`) requires an NTFS volume only for the resolved `photo_root` source and
-  tool/staging volumes (exFAT, FAT32 and unidentified volumes are refused with exit 2 before opening the work
-  database, reading photo contents or writing; existing `archive_roots` availability, distinct-volume and
-  content-verification requirements still apply, #19).
+- `stage` works only when `photo_root` and the tool folder are on NTFS volumes. It refuses exFAT, FAT32 and a volume it
+  cannot identify (exit 2, #19). The archive drives can have another file system.
 - Lightroom's catalog format is private; a future version could change the tables the tool reads.
 
 How long a pass takes depends on the drives and on how much is read again; the guide's

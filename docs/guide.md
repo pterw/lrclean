@@ -2,7 +2,7 @@
 
 This is the manual. The [README](../README.md) is the short version: what the tool is, its promises and a quick
 start. The promises are shown in [The rules in detail](#the-rules-in-detail). The checks under "Before a real run" are
-done by hand and are not repeated here.
+not repeated here.
 
 Contents: [Requirements](#requirements) · [Running](#running) · [Folders](#folders) ·
 [Configuration](#configuration-workconfigjson) · [Commands](#commands) · [Exit codes](#exit-codes) ·
