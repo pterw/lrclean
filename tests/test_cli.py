@@ -169,6 +169,28 @@ class ConfigTests(CliCase):
                 self.assertIn(repr(spelled), err)
                 self.assertEqual(self.files_under_top(), before)
 
+    def test_a_relative_base_that_leads_to_an_odd_folder_name_is_refused_before_anything_is_created(self):
+        """GIVEN a tool folder in, and one below, a folder whose name ends in a space, and a tool folder in its
+        neighbour without the space,
+        WHEN catalogs runs with a relative --base from inside them,
+        THEN it exits 2 naming --base and the whole path, and creates no database in any of them: Windows drops the
+        space at the end of a whole path, so the tool would work in the neighbour (Rule 38)."""
+        top = synth.long_tree(self)
+        odd, sub, plain = os.path.join(top, "tool "), os.path.join(top, "tool ", "sub"), os.path.join(top, "tool")
+        self.assertEqual(os.path.abspath(odd), plain)
+        for folder in (odd, sub, plain):
+            self.base = folder
+            self.write_config(self.config)
+        cases = ((odd + os.sep, ".", odd), (sub, "..", odd), (sub, ".", sub), (paths.fs_path(sub), ".", sub))
+        for here, spelled, whole in cases:
+            with self.subTest(here=here, base=spelled), contextlib.chdir(here):
+                code, err = self.run_cli("--base", spelled, "catalogs")
+                self.assertEqual(code, 2)
+                self.assertIn("--base", err)
+                self.assertIn(repr(whole), err)
+                for folder in (odd, sub, plain):
+                    self.assertEqual(os.listdir(paths.fs_path(os.path.join(folder, "work"))), ["config.json"])
+
     def test_a_nested_pair_or_a_shared_folder_is_refused_in_any_spelling_and_names_both_entries(self):
         """GIVEN nested, duplicate, or overlapping root paths in any spelling,
         WHEN catalogs runs,

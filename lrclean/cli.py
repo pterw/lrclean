@@ -136,9 +136,10 @@ def main(argv: list[str] | None = None, *, processes=catalogs.running_processes,
     base = os.path.abspath(args.base)
     db_path = os.path.join(base, "work", "lrclean.sqlite")
     try:
-        if why := paths.bad_part(args.base):
+        spelled = paths.strip_prefix(os.path.normpath(os.path.join(os.getcwd(), args.base)))  # abspath drops an ending
+        if why := paths.bad_part(spelled):
             raise config.ConfigError(
-                "--base", f"{args.base!r}: {why}; Windows can drop that ending and open another folder")
+                "--base", f"{spelled!r}: {why}; Windows can drop that ending and open another folder")
         cfg = config.load_config(os.path.join(base, "work", "config.json"))
         _check_base_outside_roots(cfg, base)
         if args.command != "undo":
