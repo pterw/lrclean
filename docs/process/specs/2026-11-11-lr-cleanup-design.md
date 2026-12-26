@@ -403,9 +403,9 @@ Each rule gets one test that names it.
     error before the manifest is read.
 23. **Exit codes.** `0` every row is verified, already there or a skipped placeholder; `2` configuration or
     manifest refused; `5` stalled; `6` finished with a `conflict`, `changed`, `failed` or `dest_placeholder` row. A
-    failed copy of a name that ends in a dot or a space is named on stderr with its cause. `backup-verify` refuses a
-    manifest with an unsafe path as rule 16 does (exit 2), and exits `0` only when every `copy` row is identical on
-    both sides.
+    file error while copying a name that ends in a dot or a space is named on stderr with its cause. `backup-verify`
+    refuses a manifest with an unsafe path as rule 16 does (exit 2), and exits `0` only when every `copy` row is
+    identical on both sides.
 
 ### Verification
 
