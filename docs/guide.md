@@ -9,8 +9,8 @@ Contents: [Requirements](#requirements) · [Running](#running) · [Folders](#fol
 [The process, end to end](#the-process-end-to-end) · [Reject check verdicts](#reject-check-verdicts) ·
 [Held and refused rows](#held-and-refused-rows) · [Copies that stay](#copies-that-stay) ·
 [Report files](#report-files) ·
-[The rules in detail](#the-rules-in-detail) · [Common situations](#common-situations) · [Limits](#limits) ·
-[Tests](#tests)
+[The rules in detail](#the-rules-in-detail) · [Upgrading to 0.1.7](#upgrading-to-017) ·
+[Common situations](#common-situations) · [Limits](#limits) · [Tests](#tests)
 
 ## Requirements
 
@@ -312,6 +312,26 @@ the full text.
 - **Placeholders are never opened.** Online-only files of a cloud sync client are listed and left alone. Keep the
   sync client off while the tool works.
 
+## Upgrading to 0.1.7
+
+This version adds two columns to the work database. Close Lightroom, then do these steps in order:
+
+1. Run `catalogs`. Until you do, each command that reads the work database stops with exit 4. `undo`, `backup-run` and
+   `backup-verify` do not read it and work at once.
+2. Run `inventory`. Until you do, `verify` and `report` stop with exit 4.
+3. Run `hash`. After a new `inventory` it reads the files again, which takes hours on a large library.
+4. If you approved a removal list and did not stage it, run `rejects` or `copies` again and approve the new list. Each
+   run of `catalogs` makes an earlier list too old to stage.
+
+To purge a batch that is already staged, you need only step 1. To undo it, you need no step.
+
+Two cases need the old version. If a root in the configuration or `--base` ends in a dot or a space, purge or undo each
+staged batch with the version that staged it, before you upgrade: see [Configuration](#configuration-workconfigjson). If
+0.1.5 staged a batch with a `--base` of the form `\\?\Volume{...}`, this version cannot undo or purge it: do that with
+0.1.5 or 0.1.6 and that same `--base`.
+
+You can go back to 0.1.6: it opens the updated database. When you return to 0.1.7, do these steps again.
+
 ## Common situations
 
 - **Exit 3, "a .lock lies beside ..."**: a catalog was not closed cleanly. The message names every such catalog.
@@ -401,14 +421,6 @@ the full text.
   After you rename or move a photo folder, first correct it in every catalog that records its photos, old states
   included. Then run `catalogs`, `inventory` and `hash`, then `backup-plan`, `backup-run --apply` and `backup-verify`,
   and only then `rejects` or `copies`. Without the new copies the renamed photos stay off both lists.
-- **Upgrading from 0.1.6 or earlier.** The work database gains columns. Until `catalogs` has run once, every
-  command that opens the database stops with exit 4 and says so. Run `catalogs`, `inventory` and `hash` before
-  `report` or `verify`. `verify` and `report` refuse a files scan made before the upgrade and name its root
-  (exit 4). A removal list made before that `catalogs` run is out of date: run `rejects` or `copies` again before
-  `stage`. A batch that is already staged needs only `catalogs` before `purge`, and `undo` needs nothing,
-  unless a root in the configuration or `--base` ends in a dot or a space: see
-  [Configuration](#configuration-workconfigjson) first. A batch that 0.1.5 staged with a `--base` of the form
-  `\\?\Volume{...}` cannot be finished with this version: use 0.1.5 or 0.1.6 with that same `--base`.
 - **Upgrading after configuring a root's real path.** Before replacing a linked root in `work/config.json` with its
   real path, purge or undo every staged batch, then run `backup-plan` and `backup-verify` again. Earlier manifests
   and journals keep the spelling they were made with, and a purge of an older batch holds `archive_mismatch`
