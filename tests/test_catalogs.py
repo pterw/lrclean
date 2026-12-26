@@ -5,7 +5,6 @@ import os
 import sqlite3
 import shutil
 import subprocess
-import tempfile
 import unittest
 from types import SimpleNamespace
 from unittest import mock
@@ -58,9 +57,7 @@ def placeholder_stat(*endings):
 
 class Tmp(unittest.TestCase):
     def setUp(self):
-        holder = tempfile.TemporaryDirectory()
-        self.addCleanup(holder.cleanup)
-        self.tmp = holder.name
+        self.tmp = synth.long_tree(self)
         self.work = os.path.join(self.tmp, "work")
         os.makedirs(self.work)
 
@@ -469,8 +466,6 @@ class TestSnapshot(Tmp):
         source = os.path.join(self.tmp, folder, name)
         os.makedirs(os.path.dirname(source), exist_ok=True)
         shutil.copyfile(seed, paths.fs_path(source))
-        self.addCleanup(shutil.rmtree, paths.fs_path(os.path.join(self.work, "catalogs")), True)
-        self.addCleanup(os.remove, paths.fs_path(source))
         return source
 
     def test_a_snapshot_folder_name_is_cut_to_255_units_and_stays_stable_issue_18(self):

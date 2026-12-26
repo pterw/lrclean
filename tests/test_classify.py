@@ -1,10 +1,10 @@
 import itertools
 import os
 import stat as stat_module
-import tempfile
 import unittest
 from types import SimpleNamespace
 
+import synth
 from lrclean import classify, paths, store
 
 LIB = "C:/lib"
@@ -673,22 +673,22 @@ class ResumeTests(unittest.TestCase):
         """GIVEN real files on disk at paths over LONG_LIMIT
         WHEN verdicts run with real os.stat
         THEN the unrecorded copy stays safe_candidate (Rule 4 / Rule 13)."""
-        with tempfile.TemporaryDirectory() as tmp:
-            base = os.path.abspath(tmp).replace("\\", "/")
-            deep = [f"{base}/{'d' * 60}/{'e' * 60}/{'f' * 60}/g{'h' * 40}-{tag}/IMG_0001.ARW"
-                    for tag in "ab"]
-            self.assertGreater(len(deep[0]), paths.LONG_LIMIT)
-            scene = Scene()
-            for path in deep:
-                os.makedirs(paths.fs_path(os.path.dirname(path).replace("/", "\\")), exist_ok=True)
-                with open(paths.fs_path(path.replace("/", "\\")), "wb") as handle:
-                    handle.write(b"x" * 10)
-                st = os.stat(paths.fs_path(path.replace("/", "\\")))
-                scene.file(path, size=st.st_size, mtime=st.st_mtime_ns, index=paths.signed64(st.st_ino))
-            scene.catalog(SHOOT, [deep[1]])
-            cov = classify.coverage(scene.conn, catalog_roots=[CAT], excluded_catalogs=[])
-            found = classify.verdicts(scene.conn, library_roots=[LIB], excluded_catalogs=[], coverage=cov)
-            self.assertEqual([v.klass for v in found], ["safe_candidate", "recorded"])
+        tmp = synth.long_tree(self)
+        base = os.path.abspath(tmp).replace("\\", "/")
+        deep = [f"{base}/{'d' * 60}/{'e' * 60}/{'f' * 60}/g{'h' * 40}-{tag}/IMG_0001.ARW"
+                for tag in "ab"]
+        self.assertGreater(len(deep[0]), paths.LONG_LIMIT)
+        scene = Scene()
+        for path in deep:
+            os.makedirs(paths.fs_path(os.path.dirname(path).replace("/", "\\")), exist_ok=True)
+            with open(paths.fs_path(path.replace("/", "\\")), "wb") as handle:
+                handle.write(b"x" * 10)
+            st = os.stat(paths.fs_path(path.replace("/", "\\")))
+            scene.file(path, size=st.st_size, mtime=st.st_mtime_ns, index=paths.signed64(st.st_ino))
+        scene.catalog(SHOOT, [deep[1]])
+        cov = classify.coverage(scene.conn, catalog_roots=[CAT], excluded_catalogs=[])
+        found = classify.verdicts(scene.conn, library_roots=[LIB], excluded_catalogs=[], coverage=cov)
+        self.assertEqual([v.klass for v in found], ["safe_candidate", "recorded"])
 
 
 class GroupTests(unittest.TestCase):

@@ -8,6 +8,7 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
+import synth
 from lrclean import paths
 from lrclean.backup import (
     PART_SUFFIX,
@@ -29,9 +30,7 @@ def _listing(top):
 
 class CheckManifestTest(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.top = tmp.name
+        self.top = synth.long_tree(self)
         self.arc = os.path.join(self.top, "arc-1")
         self.arc2 = os.path.join(self.top, "arc-2")
         self.lib = os.path.join(self.top, "lib")

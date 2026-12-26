@@ -1,10 +1,11 @@
 import csv
 import json
 import os
-import tempfile
 import unittest
 
+import synth
 from lrclean import mover_journal as mj
+from lrclean import paths
 from lrclean.mover_seams import Stopped, WriteRefused
 from mover_world import BATCH, World
 
@@ -35,9 +36,7 @@ def end(row, original, state, op="stage", **more):
 
 class JournalCase(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.world = World(tmp.name)
+        self.world = World(synth.long_tree(self))
         self.ctx = self.world.ctx()
         self.path = os.path.join(self.world.base, "work", "journal", f"mover-{BATCH}.jsonl")
 
@@ -318,15 +317,15 @@ class PlaceTest(JournalCase):
         staged = os.path.join(self.world.base, "work", "staging", *folders, "IMG_0001.ARW")
         self.assertGreaterEqual(len(staged), 260)
         long_dir = os.path.dirname(staged)
-        os.makedirs(long_dir)
-        with open(staged, "wb") as handle:
+        os.makedirs(paths.fs_path(long_dir))
+        with open(paths.fs_path(staged), "wb") as handle:
             handle.write(b"abc")
         real = self.ctx.seams.stat
 
         def stat(path):
             if not path.startswith("\\\\?\\") and len(path) >= 260:
                 raise FileNotFoundError(path)
-            return real(path.removeprefix("\\\\?\\"))
+            return real(path)
 
         ctx = self.ctx._replace(seams=self.ctx.seams._replace(stat=stat))
         self.assertEqual(mj.place(entry._replace(staged=staged), ctx), "done")

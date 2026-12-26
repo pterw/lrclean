@@ -3,7 +3,6 @@ import os
 import shutil
 import subprocess
 import sys
-import tempfile
 import unittest
 
 import synth
@@ -23,9 +22,7 @@ def _catalogs_scan(conn, root, records=(), status="ok"):
 
 class Base(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.tmp = tmp.name
+        self.tmp = synth.long_tree(self)
         self.root = os.path.join(self.tmp, "lib")
         os.makedirs(self.root)
         self.cat_root = os.path.join(self.tmp, "cat")

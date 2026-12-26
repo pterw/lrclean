@@ -1601,8 +1601,11 @@ EXTENDED = "\\\\?\\"
 FILE_LIMIT, FOLDER_LIMIT = 260, 248  # an unprefixed path this long fails on a machine without long-path support
 
 class LongPathTests(MoverCase):
+    def setUp(self):
+        self.build(synth.long_tree(self))
+
     def refusing(self, links=(), **replaced):
-        """The World's path seams, each refusing an unprefixed path at the MAX_PATH limits and taking the prefix off.
+        """The World's path seams, each refusing an unprefixed path at the MAX_PATH limits.
 
         `links` holds plain folder paths that are junctions; is_link sees them only through a path it can open."""
         def wrap(name, limit):
@@ -1612,7 +1615,7 @@ class LongPathTests(MoverCase):
                 for path in args:
                     if not path.startswith(EXTENDED) and len(path) >= limit:
                         raise FileNotFoundError(path)
-                return real(*(path.removeprefix(EXTENDED) for path in args), **kwargs)
+                return real(*args, **kwargs)
             return call
         limits = {"stat": FILE_LIMIT, "rename": FILE_LIMIT, "remove": FILE_LIMIT, "rmdir": FOLDER_LIMIT,
                   "makedirs": FOLDER_LIMIT, "listdir": FOLDER_LIMIT}
@@ -1627,7 +1630,7 @@ class LongPathTests(MoverCase):
         reject = self.w.add("/".join(["shoot-a", *folders, "IMG_0001.ARW"]), b"long", MTIME)
         self.w.archive(reject)
         dests = tuple(os.path.join(root, os.path.relpath(reject, self.w.photo_root)) for root in self.w.archive_roots)
-        row = ListRow(reject, os.stat(reject).st_size, MTIME, (), 0, dests, "")
+        row = ListRow(reject, len(b"long"), MTIME, (), 0, dests, "")
         self.list_path, self.sha = self.removal_list([row])
         staged = self.staged(reject)
         self.assertGreater(len(os.path.dirname(reject)), FILE_LIMIT - 20)
@@ -1642,17 +1645,18 @@ class LongPathTests(MoverCase):
         reject, staged = self.deep_reject()
         with self.refusing():
             self.assertEqual(self.stage()[0], 0)
-            self.assertEqual((os.path.exists(reject), os.path.exists(staged)), (False, True))
+            self.assertEqual((os.path.exists(paths.fs_path(reject)), os.path.exists(paths.fs_path(staged))), (False, True))
             self.assertEqual(self.w.main("undo", BATCH, "--apply")[0], 0)
-            self.assertEqual((os.path.exists(reject), os.path.exists(staged)), (True, False))
+            self.assertEqual((os.path.exists(paths.fs_path(reject)), os.path.exists(paths.fs_path(staged))), (True, False))
         later = "20260101T000001Z"
         staged = self.staged(reject).replace(BATCH, later)
         with self.refusing(now=lambda: "2026-01-01T00:00:01Z"):  # a batch is staged once: the second stage is a new one
             self.assertEqual(self.stage()[0], 0)
-            self.assertEqual((os.path.exists(reject), os.path.exists(staged)), (False, True))
+            self.assertEqual((os.path.exists(paths.fs_path(reject)), os.path.exists(paths.fs_path(staged))), (False, True))
             self.assertEqual(self.w.main("purge", later, "--apply", "--approved-sha256", self.purge_sha(later))[0], 0)
-        self.assertFalse(os.path.exists(reject) or os.path.exists(staged))
-        left = [name for _folder, _dirs, names in os.walk(os.path.join(self.w.base, "work", "staging")) for name in names]
+        self.assertFalse(os.path.exists(paths.fs_path(reject)) or os.path.exists(paths.fs_path(staged)))
+        left = [name for _folder, _dirs, names in os.walk(EXTENDED + os.path.join(self.w.base, "work", "staging"))
+                for name in names]
         self.assertEqual(left, [])
         # _prune runs under suppress(OSError): a folder it could not reach is the only sign of a call without the prefix
         self.assertEqual(os.listdir(os.path.join(self.w.base, "work", "staging", later)), [])
@@ -1671,7 +1675,7 @@ class LongPathTests(MoverCase):
         self.assertEqual(code, 6)
         self.assertIn("parent_link", out)
         self.assertNotIn("nothing to undo", out)  # the staged file is still there: _is_staged reads the long path
-        self.assertEqual((os.path.exists(reject), os.path.exists(staged)), (False, True))
+        self.assertEqual((os.path.exists(paths.fs_path(reject)), os.path.exists(paths.fs_path(staged))), (False, True))
 
     def test_rc108_a_link_in_a_long_staging_folder_is_not_entered_or_removed_by_the_purge(self):
         """GIVEN a deep staged file whose staging parent folder above 248 chars becomes a link
@@ -1684,8 +1688,8 @@ class LongPathTests(MoverCase):
             links.add(os.path.dirname(staged))
             self.assertGreater(len(os.path.dirname(staged)), FOLDER_LIMIT)
             self.assertEqual(self.w.main("purge", BATCH, "--apply", "--approved-sha256", self.purge_sha())[0], 0)
-        self.assertFalse(os.path.exists(staged))
-        self.assertTrue(os.path.isdir(os.path.dirname(staged)))
+        self.assertFalse(os.path.exists(paths.fs_path(staged)))
+        self.assertTrue(os.path.isdir(paths.fs_path(os.path.dirname(staged))))
 
 
 NEXT_NOW = "2026-01-01T00:00:01Z"

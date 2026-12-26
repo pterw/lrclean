@@ -1,7 +1,7 @@
 import os
-import tempfile
 import unittest
 
+import synth
 from lrclean import backups, classify, hashing, inventory, paths, store
 
 BIG = 300_000
@@ -15,10 +15,9 @@ def blob(seed: int, size: int = BIG, middle: int = 0) -> bytes:
 
 class Fixture(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.dir = os.path.join(self.tmp.name, "data")
-        self.conn = store.connect(os.path.join(self.tmp.name, "work.db"))
+        self.tmp = synth.long_tree(self)
+        self.dir = os.path.join(self.tmp, "data")
+        self.conn = store.connect(os.path.join(self.tmp, "work.db"))
         self.addCleanup(self.conn.close)
         self.scans = {}
 
@@ -272,14 +271,14 @@ class Verify(Fixture):
             handle.write(blob(1))
         global_root = "\\\\?\\GLOBALROOT\\??\\" + self.lib
         inventory.scan_files(self.conn, [self.lib, global_root], catalog_roots=[],
-                             exclude=[], own_dir=os.path.join(self.tmp.name, "tool"))
+                             exclude=[], own_dir=os.path.join(self.tmp, "tool"))
         rows = self.conn.execute('SELECT * FROM "file" ORDER BY id').fetchall()
         self.assertEqual(len(rows), 2)
         lib_row, other_row = rows
         self.assertNotEqual(lib_row["id"], other_row["id"])
         self.assertTrue(lib_row["path_orig"].startswith(self.lib))
         self.assertTrue(other_row["path_orig"].startswith(global_root))
-        drive = os.path.splitdrive(self.tmp.name)[0].lower()
+        drive = os.path.splitdrive(self.tmp)[0].lower()
         self.assertEqual((lib_row["volume"], other_row["volume"]), (drive, ""))
         self.assertNotEqual(lib_row["volume"], other_row["volume"])
         self.assertEqual(lib_row["file_index"], other_row["file_index"])

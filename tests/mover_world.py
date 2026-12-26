@@ -46,6 +46,14 @@ def _absolute(text: str) -> bool:
     return os.path.isabs(text) or bool(os.path.splitdrive(text)[0]) or text.startswith(("/", "\\"))
 
 
+def _put(path: str, data: bytes, mtime_ns: int) -> None:
+    """Write a file of the tree, with its folders, at a path of any length."""
+    os.makedirs(paths.fs_path(os.path.dirname(path)), exist_ok=True)
+    with open(paths.fs_path(path), "wb") as handle:
+        handle.write(data)
+    os.utime(paths.fs_path(path), ns=(mtime_ns, mtime_ns))
+
+
 class World:
     def __init__(self, tmp: str):
         self.tmp = os.path.abspath(tmp)
@@ -74,25 +82,19 @@ class World:
 
     def add(self, rel: str, data: bytes, mtime_ns: int) -> str:
         path = self._inside(self.path(rel))
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "wb") as handle:
-            handle.write(data)
-        os.utime(path, ns=(mtime_ns, mtime_ns))
+        _put(path, data, mtime_ns)
         return path
 
     def archive(self, path: str) -> list[str]:
         """Copy `path` to both roots; write both manifests and verified lists into out/ (B1)."""
-        st = os.stat(self._inside(path))
+        st = os.stat(paths.fs_path(self._inside(path)))
         rel = os.path.relpath(path, self.photo_root)
-        with open(path, "rb") as handle:
+        with open(paths.fs_path(path), "rb") as handle:
             data = handle.read()
         sha = hashlib.sha256(data).hexdigest()
         dests = [os.path.join(root, rel) for root in self.archive_roots]
         for dest in dests:
-            os.makedirs(os.path.dirname(dest), exist_ok=True)
-            with open(dest, "wb") as handle:
-                handle.write(data)
-            os.utime(dest, ns=(st.st_mtime_ns, st.st_mtime_ns))
+            _put(dest, data, st.st_mtime_ns)
         self._archived.append((path, st.st_size, st.st_mtime_ns, sha))
         out = os.path.join(self.base, "out")
         for number, root in enumerate(self.archive_roots, start=1):

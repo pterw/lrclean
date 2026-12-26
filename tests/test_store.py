@@ -336,9 +336,7 @@ class OpenExistingTests(unittest.TestCase):
         return path
 
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.top = tmp.name
+        self.top = synth.long_tree(self)
 
     def db_bytes(self, path):
         with open(path, "rb") as handle:
