@@ -70,9 +70,13 @@ extended paths. A single trailing separator and another letter case are fine.
 
 A root (`library_roots`, `backup_roots`, `catalog_roots`, `archive_roots`, `photo_root`) and `--base` must not hold a
 folder name ending in a dot or a space: Windows can drop that ending and open another folder. If the folder on the disk
-has no such ending, take the ending out of the configuration. If it has, name the folder above it, or, when no batch is
-staged, rename the folder in Lightroom and run `catalogs` and `inventory` again. Files and folders found below a root
-keep their exact names.
+has no such ending, take the ending out of the configuration. If it has, name the folder above it, or rename the folder.
+Files and folders found below a root keep their exact names.
+
+To rename a root folder, first purge or undo every staged batch. Rename the folder in Lightroom if a catalog records its
+photos, else in Explorer. Correct the configuration. Then run `catalogs`, `inventory` and `hash` again: without `hash`,
+`report` still ends with exit 0, but it finds no duplicates. If you renamed `photo_root` or an archive root, also run
+`backup-plan` and `backup-verify` again. Then run `rejects` or `copies` again before `stage`.
 
 Within `library_roots`, `backup_roots` or `catalog_roots`, keep only the outer folder of an overlapping pair. Library
 and backup roots must be separate. A catalog root inside a library root is fine for a whole-drive layout. The tool
