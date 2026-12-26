@@ -55,8 +55,8 @@ A catalog's role is always given here, never guessed from its name or folder. An
 stops `report`, `rejects`, `copies` and `stage` with exit 4, naming it: correct it, or remove it if you deleted that
 catalog on purpose.
 
-The first nine keys (all but `archive_roots`) are required by every command. `archive_roots` is read only by
-`backup-plan`, `backup-run`, `backup-verify`, `rejects`, `copies`, `stage` and `purge`; add it before `backup-plan`.
+Every command requires all keys except `archive_roots`. `archive_roots` is read only by `backup-plan`, `backup-run`,
+`backup-verify`, `rejects`, `copies`, `stage` and `purge`; add it before `backup-plan`.
 The report (`catalogs`, `inventory`, `hash`, `report`) runs without it. `undo` does not refuse a linked root at the
 start. It still refuses a row with a link on the way from `photo_root` down, `photo_root` included (`parent_link`), and
 a configuration that is spelled wrongly (exit 2): correct the spelling and run it again. While another mover apply runs
