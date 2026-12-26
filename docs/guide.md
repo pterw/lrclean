@@ -149,10 +149,10 @@ again; see [Limits](#limits) for one example.
 4. **Reject check.** `catalogs`, then `rejects`. Read `out/rejects-summary.md`: the count per verdict, what each
    catalog rejected, and, as its last line, the SHA-256 of `out/reject-removal-list.csv`. `out/rejects.csv` gives
    every reject with its verdict and the evidence (`how_decided`). `rejects` selects rejects from the catalogs
-   and uses hashes only from complete library scans when looking for twins. For a sidecar named after the full
-   photo name (`IMG_0001.ARW.xmp`), run `inventory` before `rejects` and check that the library scan is complete:
-   `rejects` finds such a sidecar, which no catalog records, only in the latest complete files scan. With a missing
-   or partial scan, or a sidecar added since the scan, an unrecorded sidecar can be left out of the list.
+   and uses hashes only from complete library scans when looking for twins. Run `inventory` before `rejects` and check
+   that the library scan is complete: two kinds of sidecar that no catalog records, one named after the full photo name
+   (`IMG_0001.ARW.xmp`) and one whose name ends in a dot or a space, are found only in the latest complete files scan.
+   With a missing or partial scan, or a sidecar added since the scan, such a sidecar can be left out of the list.
 5. **Pilot.** Pick a few rows (one with a sidecar, one with a twin if any). `stage <list> --approved-sha256 <hex>
    --only <source> ...` as a dry run, then with `--apply`. Open Lightroom: those photos show as missing. Close it,
    `undo <batch> --apply`, and check that nothing else changed. Opening Lightroom changes the catalogs, so run
@@ -186,7 +186,7 @@ If a run is interrupted, run the same command again: the journal records every s
 | `kept_for_work` | Some catalog holds develop work or a pick for it |
 | `missing` | Rejected, but the file is no longer on disk |
 | `placeholder` | An online-only file: never opened, never moved |
-| `sidecar_name` | The photo has a sidecar file whose name ends in a dot or a space. `rejects.csv` names it. Give it its plain name first: see [Common situations](#common-situations) |
+| `sidecar_name` | The photo has a sidecar file whose name ends in a dot or a space. `rejects.csv` names it. Rename it first: see [Common situations](#common-situations) |
 | `outside_backup` | Not inside the backed-up folders |
 | `changed_since_backup` | Changed after its backup copy was verified |
 | `no_archive_copy` | No verified copy on one of the archive drives |
@@ -212,9 +212,9 @@ the full text.
     develop settings equal those of a twin that stays;
   - it exists, is not an online-only placeholder, and lies inside the backup;
   - its sidecars pass the same tests, because a raw and its sidecars leave together or not at all (a sidecar is
-    `IMG_0001.xmp`, `IMG_0001.ARW.xmp` or the same names with `.acr`; `rejects` finds the whole-name ones in the
-    files scan; `IMG_0001.ARW.xmp` also belongs to a photo named `IMG_0001.ARW.ARW`, and stays when either photo
-    is kept);
+    `IMG_0001.xmp`, `IMG_0001.ARW.xmp` or the same names with `.acr`; `rejects` finds the whole-name ones, and those
+    whose name ends in a dot or a space, in the files scan; `IMG_0001.ARW.xmp` also belongs to a photo named
+    `IMG_0001.ARW.ARW`, and stays when either photo is kept);
   - every catalog that could record it was read.
 - **A copy leaves only when its twin stays.** A file on the copy list is recorded by no live or shoot catalog, has
   no sidecar, no pick and no develop work in any catalog read, and is byte-identical to a file the live catalog
@@ -259,9 +259,12 @@ the full text.
 - **Exit 6, another mover is running in this tool folder**: a `stage --apply`, `undo --apply` or `purge --apply`
   already holds the work folder. Wait for it to finish, check its batch and journal, then run the command again.
 - **A sidecar name that ends in a dot or a space**: Windows Explorer does not support such a name. In PowerShell, write
-  the full path behind `\\?\`: `Rename-Item -LiteralPath '\\?\D:\Photos\IMG_0001.xmp ' -NewName 'IMG_0001.xmp'`. If a
-  file with the plain name exists already, look at both before you decide which one to keep. Then run `inventory`, do
-  step 2 of the process again and run `rejects`.
+  the full path behind `\\?\` and give the file the whole name of its photo, here for `IMG_0001.ARW`: `Rename-Item
+  -LiteralPath '\\?\D:\Photos\IMG_0001.xmp ' -NewName 'IMG_0001.ARW.xmp'`. `rejects` finds that name in the files scan,
+  so the file leaves with its photo. A file named `IMG_0001.xmp` leaves with its photo only when a catalog records it
+  for that photo. If a file with the new name exists already, PowerShell refuses the rename: look at both files and give
+  the one you do not keep a name of its own, such as `IMG_0001-old.xmp`. It then stays on the disk and no longer holds
+  the photo. Then run `inventory`, do step 2 of the process again and run `rejects`.
 - **A photo you expected on the list is kept**: `out/rejects.csv` says which catalog keeps it and why. Develop
   settings changed in Lightroom (even by opening a photo in Develop) can end a twin's match.
 
