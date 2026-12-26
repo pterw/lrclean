@@ -22,7 +22,8 @@ Contents: [Requirements](#requirements) · [Running](#running) · [Folders](#fol
 
 Run it as `lrclean [--base <tool folder>] <command> ...` (`python -m lrclean ...` does the same in a Python that has
 `lrclean` installed). `--base` is the folder that holds `work/` and `out/`; it is the current folder by default, so
-run the tool from its folder or pass `--base`.
+run the tool from its folder or pass `--base`. `lrclean --version` prints the version and needs no tool folder and no
+configuration.
 
 ## Folders
 

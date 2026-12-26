@@ -12,7 +12,9 @@ body:
     id: version
     attributes:
       label: lrclean version
-      description: The output of `python -m pip show lrclean` (the Version line), or the commit you run from.
+      description: >-
+        The output of `lrclean --version`; from a checkout, the commit you run from too. For 0.1.6 and earlier, which
+        have no such option, the version that `pipx list` or `python -m pip show lrclean` shows.
     validations:
       required: true
   - type: input

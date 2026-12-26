@@ -15,6 +15,7 @@ import unittest
 from contextlib import contextmanager
 from unittest import mock
 
+import lrclean
 import synth
 from lrclean import catalogs, cli, cli_common, classify, config, mover_gate, mover_list, paths, store
 from mover_world import BATCH
@@ -466,6 +467,22 @@ class ExitCodeTests(CliCase):
                 self.assertIn(text, err)
                 self.assertIn(cause, err)
                 self.assertNotIn("?\\", err)
+
+    def test_version_is_printed_without_a_command_a_tool_folder_or_a_configuration(self):
+        """GIVEN an empty folder without work/config.json,
+        WHEN --version is given with --base naming that folder and no command,
+        THEN it ends with exit 0, prints only the version of the running package and writes nothing, so that a user
+        can ask any copy which version it is (guide, "Running")."""
+        self.assertRegex(lrclean.__version__, r"\A[0-9]+\.[0-9]+\.[0-9]+\Z")
+        empty = self.enterContext(tempfile.TemporaryDirectory())
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
+                self.assertRaises(SystemExit) as stopped:
+            cli.main(["--base", empty, "--version"])
+        self.assertEqual(stopped.exception.code, 0)
+        self.assertEqual(out.getvalue(), f"lrclean {lrclean.__version__}\n")
+        self.assertEqual(err.getvalue(), "")
+        self.assertEqual(os.listdir(empty), [])
 
 
 class WiringTests(CliCase):

@@ -6,7 +6,7 @@ import sqlite3
 import sys
 import time
 
-from lrclean import (backup, backup_plan, catalogs, cli_analysis, cli_backup, cli_common,
+from lrclean import (__version__, backup, backup_plan, catalogs, cli_analysis, cli_backup, cli_common,
                    cli_mover, config, copy_out, hashing, mover_files, mover_gate, mover_seams, paths, store)
 
 _COMMANDS = {"catalogs": cli_analysis._catalogs, "inventory": cli_analysis._inventory,
@@ -36,6 +36,7 @@ def _positive_seconds(text: str) -> float:
 def _parser() -> argparse.ArgumentParser:
     """Build and return the CLI `ArgumentParser` with all subcommands and options."""
     parser = argparse.ArgumentParser(prog="lrclean")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     parser.add_argument("--base", default=".", help="the tool's folder (work/ and out/)")
     commands = parser.add_subparsers(dest="command", required=True)
     for name in ("catalogs", "inventory", "hash", "report", "rejects", "copies"):

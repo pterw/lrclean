@@ -40,27 +40,29 @@ jobs:
         shell: pwsh
         run: python -m unittest discover -s tests -v
 
-      # Reads the first dated heading of the changelog and the project
-      # version; on a tag, the tag without its leading v is the third value.
+      # Reads the first dated heading of the changelog and the version line of
+      # the package; on a tag, the tag without its leading v is the third value.
       - name: Check the version
         shell: python
         run: |
           import os
           import re
           import sys
-          import tomllib
 
           heading = re.compile(r"## ([0-9]+\.[0-9]+\.[0-9]+) - [0-9]{4}-[0-9]{2}-[0-9]{2}")
           plain = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
-          found = {"CHANGELOG.md": None, "pyproject.toml": None}
+          version = re.compile(r'^__version__ = "(.*)"$', re.MULTILINE)
+          found = {"CHANGELOG.md": None, "lrclean/__init__.py": None}
           with open("CHANGELOG.md", encoding="utf-8") as f:
               for line in f:
                   m = heading.fullmatch(line.rstrip("\r\n"))
                   if m:
                       found["CHANGELOG.md"] = m.group(1)
                       break
-          with open("pyproject.toml", "rb") as f:
-              found["pyproject.toml"] = tomllib.load(f).get("project", {}).get("version")
+          with open("lrclean/__init__.py", encoding="utf-8") as f:
+              m = version.search(f.read())
+              if m:
+                  found["lrclean/__init__.py"] = m.group(1)
           if os.environ.get("GITHUB_REF_TYPE") == "tag":
               found["tag"] = os.environ.get("GITHUB_REF_NAME", "").removeprefix("v")
           bad = [k for k, v in found.items() if not (isinstance(v, str) and plain.fullmatch(v))]

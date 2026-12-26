@@ -78,9 +78,9 @@ complete library scan and walks `photo_root` directly. `rejects` selects rejects
 only from complete library scans when looking for twins.
 
 `--base` defaults to the current folder, so run from the tool folder or put `--base <tool folder>` before the
-command: `lrclean --base <tool folder> report`. Close Lightroom, then run the read-only report. It writes only inside
-the tool folder (`work/` and `out/`). `catalogs` creates the work database; a command that reads it refuses
-(exit 4) until it exists, and says to run `catalogs` first:
+command: `lrclean --base <tool folder> report`. `lrclean --version` prints the version. Close Lightroom, then run the
+read-only report. It writes only inside the tool folder (`work/` and `out/`). `catalogs` creates the work database; a
+command that reads it refuses (exit 4) until it exists, and says to run `catalogs` first:
 
 ```
 lrclean catalogs
