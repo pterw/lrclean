@@ -38,6 +38,7 @@
   computer is refused with exit 6 until the first finishes; dry runs are not guarded, and older versions, other
   computers and separate work folders are not coordinated.
 - Fixed: `report`, `undo` and the mover gate now reach the tool's own files in a tool folder with a long path (#21).
+  CI now runs the suite with Windows long paths off, as most users have them.
 - Fixed: an error message no longer shows the `\\?\` prefix that the tool puts before a long path.
 
 ## 0.1.6 - 2026-12-10
