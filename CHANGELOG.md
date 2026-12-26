@@ -15,6 +15,7 @@
   `hash` has not read yet (#113).
 - Fixed: a file reached through two spellings of one folder (a `subst` or mapped letter, a share) no longer becomes
   a safe candidate of itself or its own verified backup copy in `report` and `verify` (#31).
+- Fixed: the backup summary names each file it could not read, under the count of unlisted folders or files.
 - Fixed: `backup-plan` and `backup-verify` replace their files only when the new ones are written whole. A
   stopped run no longer leaves a cut manifest that `backup-run` accepts.
 - Fixed: a file or folder whose name ends in a dot or a space, or is a device name such as `NUL`, is opened under its

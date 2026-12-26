@@ -137,13 +137,14 @@ again; see [Limits](#limits) for one example.
 2. **Backup.** `backup-plan`, then read each manifest and approve it by reading it: `backup-run` refuses a manifest
    that breaks its rules but takes no SHA-256 of it. `backup-run <manifest>` as a dry run, then with `--apply`;
    then `backup-verify <manifest>`. A rerun copies only what is missing. Planning needs at least one complete
-   library scan and walks `photo_root` directly. `backup-plan` refuses if any archive drive is missing.
-   `backup-run` refuses if its manifest's drive is missing. It copies and checks a file or a folder whose name ends in
-   a dot or a space under that exact name. If an archive drive cannot hold such a name, `backup-run --apply` names the
-   file and ends with exit 6, and the photo stays off both removal lists. `backup-run` and `backup-verify` refuse the
-   whole manifest (exit 2) when a row holds a relative path, a colon in a name, or a `.` or `..` part. If
-   `out/backup-summary.md` is missing, the last `backup-plan` did not finish: run it again before you approve a
-   manifest.
+   library scan and walks `photo_root` directly. `backup-plan` refuses if any archive drive is missing. The summary's
+   `## Not read` section names each file it could not read. Such a file is in no manifest: make it readable and run
+   `backup-plan` again. `backup-run` refuses if its manifest's drive is missing. It copies and checks a file or a folder
+   whose name ends in a dot or a space under that exact name. If an archive drive cannot hold such a name, `backup-run
+   --apply` names the file and ends with exit 6, and the photo stays off both removal lists. `backup-run` and
+   `backup-verify` refuse the whole manifest (exit 2) when a row holds a relative path, a colon in a name, or a `.` or
+   `..` part. If `out/backup-summary.md` is missing, the last `backup-plan` did not finish: run it again before you
+   approve a manifest.
 3. **Cull.** In Lightroom, flag the photos you want gone as rejected, in the live catalog or in any shoot catalog.
    Then close Lightroom. Do not use "Delete Rejected Photos" and do not move or rename files yourself.
 4. **Reject check.** `catalogs`, then `rejects`. Read `out/rejects-summary.md`: the count per verdict, what each

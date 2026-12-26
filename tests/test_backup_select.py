@@ -167,7 +167,8 @@ class ListingTest(Base):
     def test_an_unlistable_folder_and_an_unstatable_file_are_counted_and_yield_no_row(self):
         """GIVEN an unlistable folder and an unstatable file under photo_root
         WHEN plan_manifests runs
-        THEN both increment unlisted, the folder is named in unread_folders, and neither yields a row (Phase B1 backup-plan)."""
+        THEN both increment unlisted, the folder is named in unread_folders, the file is named in unread_files, and
+        neither yields a row (Phase B1 backup-plan)."""
         good = self.make("shoot-a", "IMG_0001.ARW")
         self.make("shoot-b", "IMG_0002.ARW")
         bad = self.make("shoot-a", "bad.txt")
@@ -187,6 +188,7 @@ class ListingTest(Base):
         plan = self.plan(scandir=scandir, stat=stat)
         self.assertEqual(plan.unlisted, 2)
         self.assertEqual(plan.unread_folders, (os.path.join(self.photos, "shoot-b"),))
+        self.assertEqual(plan.unread_files, (bad,))
         self.assertEqual(plan.roots[0].folders, 1)
         self.assertEqual([r.source for r in plan.roots[0].rows], [good])
         self.assertNotIn(bad, [r.source for r in plan.roots[0].rows])

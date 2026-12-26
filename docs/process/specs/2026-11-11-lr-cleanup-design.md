@@ -337,8 +337,8 @@ The key is optional for the phase A subcommands and required by the three below.
   - Columns: `source`, `dest`, `bytes`, `mtime_ns`, `action` (`copy` or `skip_placeholder`), `reason`.
   - The summary gives, per archive root: folders, files, bytes, placeholders skipped, subfolders left out,
     catalog files left out, and the free space of the destination volume. Once for the plan it gives the
-    extensions that select a folder, the folders not read (named), the links and junctions not followed, and the
-    folders under `photo_root` that hold
+    extensions that select a folder, the folders and files not read (named), the links and junctions not followed, and
+    the folders under `photo_root` that hold
     files but were not selected, with a tally of those files' extensions, so a missing type is seen before the
     owner approves the manifest. Raws on a library root outside
     `photo_root` are counted and left to phase D. The manifest is the list the owner approves; nothing is copied

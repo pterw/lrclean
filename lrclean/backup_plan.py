@@ -170,6 +170,7 @@ class BackupPlan(NamedTuple):
     links: int = 0
     not_selected: int = 0
     not_selected_exts: tuple[tuple[str, int], ...] = ()
+    unread_files: tuple[str, ...] = ()
 
 
 class _Listing(NamedTuple):
@@ -178,7 +179,7 @@ class _Listing(NamedTuple):
     left_out: int
     catalog_files: int
     unread: list[str]
-    unstatted: int
+    unstatted: list[str]
 
 
 class _Walk(NamedTuple):
@@ -248,7 +249,8 @@ def _list_folders(selected: dict[str, str], pruned, scandir, stat, attrs_of) -> 
     """List non-catalog files in each selected folder and return a `_Listing`."""
     rows: list[Row] = []
     unread: list[str] = []
-    listed = left_out = catalog_files = unstatted = 0
+    unstatted: list[str] = []
+    listed = left_out = catalog_files = 0
     for folder in selected.values():
         try:
             with scandir(paths.fs_path(folder)) as it:
@@ -269,8 +271,9 @@ def _list_folders(selected: dict[str, str], pruned, scandir, stat, attrs_of) -> 
                     catalog_files += 1
                     continue
                 row = _source_row(path, stat, attrs_of)
-                unstatted += row is None
-                if row:
+                if row is None:
+                    unstatted.append(path)
+                else:
                     rows.append(row)
     rows.sort(key=lambda row: paths.norm(row.source))
     return _Listing(rows, listed, left_out, catalog_files, unread, unstatted)
@@ -324,8 +327,8 @@ def plan_manifests(
     unread_folders = (*walk.unread, *listing.unread)
     tally = tuple(sorted(walk.not_selected_exts.items(), key=lambda item: (-item[1], item[0])))
     return BackupPlan(
-        roots, outside, unread, len(unread_folders) + listing.unstatted, unread_folders,
-        walk.links, walk.not_selected, tally)
+        roots, outside, unread, len(unread_folders) + len(listing.unstatted), unread_folders,
+        walk.links, walk.not_selected, tally, unread_files=tuple(sorted(listing.unstatted, key=paths.norm)))
 
 
 def _summary_text(plan: BackupPlan) -> str:
@@ -363,7 +366,8 @@ def _summary_text(plan: BackupPlan) -> str:
         "## Not read", "",
         f"- library roots without a complete files scan: {len(plan.unread_roots)}",
         *(f"  - {root}" for root in plan.unread_roots),
-        f"- unlisted folders or files: {plan.unlisted}", "",
+        f"- unlisted folders or files: {plan.unlisted}",
+        *(f"  - {path}" for path in plan.unread_files), "",
     ]
     return "\n".join(lines)
 

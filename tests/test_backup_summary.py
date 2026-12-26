@@ -125,6 +125,21 @@ class WritePlanTest(unittest.TestCase):
         backup_plan.write_plan(self.out, self.plan)
         self.assertNotIn("NOT READ", self._summary())
 
+    def test_unread_files_are_named_under_the_unlisted_count_and_a_plan_without_them_adds_no_line(self):
+        """GIVEN a plan with two unread files and then one without
+        WHEN write_plan writes backup-summary.md
+        THEN each file is named under the unchanged count line, and nothing is added without them: a user can only
+        exclude or repair a file that the summary names (Phase B1 backup-plan)."""
+        files = ("C:/lib/shoot-a/IMG_0003.ARW", "C:/lib/shoot-b/IMG_0004.ARW")
+        self.assertEqual(len({*files, *self.plan.unread_roots}), 4)
+        count = "- unlisted folders or files: 3131"
+        for unread, named in ((files, [f"  - {path}" for path in files]), ((), [])):
+            with self.subTest(files=len(unread)):
+                backup_plan.write_plan(self.out, self.plan._replace(unread_files=unread))
+                lines = self._summary().split("\n")
+                self.assertEqual(lines[lines.index(count):], [count, *named, ""])
+                self.assertNotIn("NOT READ", self._summary())
+
     def test_manifest_of_a_root_missing_from_the_new_plan_is_removed_and_nothing_else(self):
         """GIVEN stale higher-numbered manifests and an unrelated file in out
         WHEN write_plan runs with fewer archive roots
