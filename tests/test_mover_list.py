@@ -190,8 +190,8 @@ class ReadListTest(unittest.TestCase):
         WHEN read_list parses
         THEN each name comes back as it is spelled and each path that names no exact file raises ListError, so one
         photo with an odd name does not refuse the list and no edited row reaches another file (Rule 32)."""
-        exact = ("C:/p/a.arw.", "C:/p/a.arw ", "C:/p/dir./a.arw", "C:/p /a.arw")
-        bad = ("C:/p/a.arw:stream", "C:/p/a:b.arw", "C:/p/../a.arw", "C:/p/./a.arw")
+        exact = ("C:/p/a.arw.", "C:/p/a.arw ", "C:/p/dir./a.arw", "C:/p /a.arw", "\\\\?\\C:\\p\\a.arw")
+        bad = ("C:/p/a.arw:stream", "C:/p/a:b.arw", "C:/p/../a.arw", "C:/p/./a.arw", "a.arw:stream", "../a.arw")
         columns = {
             "source": (lambda p: entry(p), lambda row: row.source),
             "sidecar": (lambda p: entry("C:/p/ok.arw", "C:/p/ok.xmp;" + p), lambda row: row.sidecars[1]),

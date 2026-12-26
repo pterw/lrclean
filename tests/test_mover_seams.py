@@ -113,6 +113,9 @@ class AllowedTests(WorldCase):
         for name, path, kind, expected in cases:
             with self.subTest(name):
                 self.assertIs(mover_seams.allowed(self.folders, path, kind), expected)
+        with self.subTest("a write folder that names no exact folder"):
+            nameless = self.folders._replace(photo_root="photos")
+            self.assertIs(mover_seams.allowed(nameless, "\\\\srv\\share\\x", "source"), False)
 
     def test_rule_38_an_archive_root_and_a_backup_root_are_refused_for_every_kind(self):
         """GIVEN paths under archive or backup roots
