@@ -70,13 +70,11 @@ extended paths. A single trailing separator and another letter case are fine.
 
 A root (`library_roots`, `backup_roots`, `catalog_roots`, `archive_roots`, `photo_root`) and `--base` must not hold a
 folder name ending in a dot or a space: Windows can drop that ending and open another folder. If the folder on the disk
-has no such ending, take the ending out of the configuration. If it has, name the folder above it, or rename the folder.
-Files and folders found below a root keep their exact names.
-
-To rename a root folder, first purge or undo every staged batch. Rename the folder in Lightroom if a catalog records its
-photos, else in Explorer. Correct the configuration. Then run `catalogs`, `inventory` and `hash` again: without `hash`,
-`report` still ends with exit 0, but it finds no duplicates. If you renamed `photo_root` or an archive root, also run
-`backup-plan` and `backup-verify` again. Then run `rejects` or `copies` again before `stage`.
+has no such ending, take the ending out of the configuration. If it has, name the folder above it as the root. For
+`photo_root` or an archive root this gives the copies new places: run `backup-plan`, `backup-run --apply` and
+`backup-verify` again. For `--base`, use a tool folder whose path has no such ending. Do not rename a photo folder only
+for this: see "Renamed photo folders" under [Limits](#limits). Files and folders found below a root keep their exact
+names.
 
 Within `library_roots`, `backup_roots` or `catalog_roots`, keep only the outer folder of an overlapping pair. Library
 and backup roots must be separate. A catalog root inside a library root is fine for a whole-drive layout. The tool
@@ -296,6 +294,11 @@ the full text.
   equal file indexes on such shares then count as one file: the report holds them for a look, and neither counts as a
   copy of the other. A sector copy (a clone) of the library's drive can carry the device number and the file indexes
   of the original. Its files then count as the library files themselves, not as backups (#115).
+- **Renamed photo folders.** A catalog keeps a photo by the path that it records, and Lightroom corrects that path only
+  in the catalog that is open. A shoot catalog that still names the old folder no longer keeps the photos in it. A photo
+  that only this catalog kept can then come on a removal list. After you rename or move a photo folder, first correct it
+  in every catalog that records its photos. Then run `catalogs`, `inventory` and `hash`, and only then `rejects` or
+  `copies`.
 - **Upgrading from 0.1.6 or earlier.** The work database gains columns. Until `catalogs` has run once, every
   command that opens the database stops with exit 4 and says so. Run `catalogs`, `inventory` and `hash` before
   `report` or `verify`. `verify` and `report` refuse a files scan made before the upgrade and name its root
