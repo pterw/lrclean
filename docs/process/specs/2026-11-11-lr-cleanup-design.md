@@ -966,10 +966,11 @@ to 27, 29 and 30) are not repeated here; B2 checks their result again but does n
     when it was hashed; otherwise the row is held with that file's reason and nothing of it is deleted. Then, per
     row, the sidecars are deleted first and the reject last, each as a `begin` line, `os.remove`, an `end` line: the
     deletion is permanent, not a trip to the Recycle Bin (which would free no space). Empty folders below
-    `work/staging/<batch>/` are then removed under their exact names, and nothing else. The purge set's SHA-256 is
-    that of the sorted lines `<staged path>\t<sha256>\n` of the files the dry run lists; `--apply` refuses (exit 2)
-    when it differs from `--approved-sha256`, so what is deleted is what the owner read. Each command places each
-    journal entry once (rule 40); the files listed, the SHA-256 and the deletions all use those same placements.
+    `work/staging/<batch>/` are then removed under their exact names, and nothing else; a link is not entered, the
+    batch folder itself included. The purge set's SHA-256 is that of the sorted lines `<staged path>\t<sha256>\n` of
+    the files the dry run lists; `--apply` refuses (exit 2) when it differs from `--approved-sha256`, so what is
+    deleted is what the owner read. Each command places each journal entry once (rule 40); the files listed, the
+    SHA-256 and the deletions all use those same placements.
 42. **A dry run changes nothing.** Without `--apply`, B2 creates no file or folder anywhere, opens the work
     database read-only without creating, migrating or checkpointing it, and renames and removes nothing (known limit:
     when a crash left a `-wal`, SQLite rewrites the `-shm` index, or creates it when it is missing; the database and

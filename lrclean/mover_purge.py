@@ -173,7 +173,8 @@ def run_purge(looked: list[tuple[Entry, str]], *, roots, ctx: Ctx, journal: Jour
         return results
     journal.write("start", op="purge", batch=ctx.batch, **start)
     stalled = watch(work, ctx=ctx, stall_seconds=stall_seconds, journal_write=journal.write)[1]
-    if not stalled:
+    folder = os.path.join(ctx.base, "work", "staging", ctx.batch)
+    if not stalled and not ctx.seams.is_link(paths.fs_path(folder)):
         with contextlib.suppress(OSError):
-            _prune(os.path.join(ctx.base, "work", "staging", ctx.batch), ctx)
+            _prune(folder, ctx)
     return list(results)

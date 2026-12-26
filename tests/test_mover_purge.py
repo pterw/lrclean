@@ -799,17 +799,19 @@ class PurgeFoldersTests(unittest.TestCase):
             self.assertTrue(fx.untouched(held))
             self.assertTrue(os.path.isdir(os.path.dirname(held[2].staged)))
 
-    def test_rule_41_a_link_inside_the_batch_folder_is_not_entered(self):
-        """GIVEN a linked folder containing a subfolder inside the batch folder,
+    def test_rule_41_a_linked_batch_folder_or_a_link_inside_it_is_not_entered(self):
+        """GIVEN an empty subfolder in a linked folder, which is the batch folder itself or a folder inside it,
         WHEN purged,
-        THEN Rule 41 does not enter or prune inside the link."""
-        with fixture() as fx:
-            batch = os.path.join(fx.world.base, "work", "staging", BATCH)
-            linked = os.path.join(batch, "c", "linked")
-            os.makedirs(os.path.join(linked, "inner"))
-            fx.world.links.add(linked)
-            fx.purge(fx.family(0))
-            self.assertTrue(os.path.isdir(os.path.join(linked, "inner")))
+        THEN the staged files go and the subfolder stays, because it lies where the link leads (Rules 38 and 41)."""
+        for linked in ((), ("c", "linked")):
+            with self.subTest(linked=linked), fixture() as fx:
+                folder = os.path.join(fx.world.base, "work", "staging", BATCH, *linked)
+                os.makedirs(os.path.join(folder, "inner"))
+                fx.world.links.add(folder)
+                items = fx.family(0)
+                self.assertEqual([result.state for result in fx.purge(items)], ["purged"])
+                self.assertTrue(all(fx.gone(entry) for entry in items))
+                self.assertTrue(os.path.isdir(os.path.join(folder, "inner")))
 
     def test_rule_41_a_dry_run_removes_no_folder(self):
         """GIVEN a sound family under apply=False,
