@@ -70,11 +70,10 @@ extended paths. A single trailing separator and another letter case are fine.
 
 A root (`library_roots`, `backup_roots`, `catalog_roots`, `archive_roots`, `photo_root`) and `--base` must not hold a
 folder name ending in a dot or a space: Windows can drop that ending and open another folder. If the folder on the disk
-has no such ending, take the ending out of the configuration. If it has, name the folder above it as the root. For
-`photo_root` or an archive root this gives the copies new places: run `backup-plan`, `backup-run --apply` and
-`backup-verify` again. For `--base`, use a tool folder whose path has no such ending. Do not rename a photo folder only
-for this: see "Renamed photo folders" under [Limits](#limits). Files and folders found below a root keep their exact
-names.
+has no such ending, take the ending out of the configuration. If it has, the tool cannot use that folder as a root or as
+the tool folder. First purge or undo each staged batch with the version that staged it. Then set up a new tool folder,
+name the folder above as the root, and start the process from its first step. Files and folders found below a root keep
+their exact names.
 
 Within `library_roots`, `backup_roots` or `catalog_roots`, keep only the outer folder of an overlapping pair. Library
 and backup roots must be separate. A catalog root inside a library root is fine for a whole-drive layout. The tool
@@ -294,17 +293,19 @@ the full text.
   equal file indexes on such shares then count as one file: the report holds them for a look, and neither counts as a
   copy of the other. A sector copy (a clone) of the library's drive can carry the device number and the file indexes
   of the original. Its files then count as the library files themselves, not as backups (#115).
-- **Renamed photo folders.** A catalog keeps a photo by the path that it records, and Lightroom corrects that path only
-  in the catalog that is open. A shoot catalog that still names the old folder no longer keeps the photos in it. A photo
-  that only this catalog kept can then come on a removal list. After you rename or move a photo folder, first correct it
-  in every catalog that records its photos. Then run `catalogs`, `inventory` and `hash`, and only then `rejects` or
-  `copies`.
+- **Renamed photo folders.** A catalog keeps a photo, or holds it for its develop work or a pick, by the path that it
+  records, and Lightroom corrects that path only in the catalog that is open. A shoot catalog or an old state that
+  still names the old folder can stop doing so, and a photo that only it protected can then come on a removal list.
+  After you rename or move a photo folder, first correct it in every catalog that records its photos, old states
+  included. Then run `catalogs`, `inventory` and `hash`, then `backup-plan`, `backup-run --apply` and `backup-verify`,
+  and only then `rejects` or `copies`. Without the new copies the renamed photos stay off both lists.
 - **Upgrading from 0.1.6 or earlier.** The work database gains columns. Until `catalogs` has run once, every
   command that opens the database stops with exit 4 and says so. Run `catalogs`, `inventory` and `hash` before
   `report` or `verify`. `verify` and `report` refuse a files scan made before the upgrade and name its root
   (exit 4). A removal list made before that `catalogs` run is out of date: run `rejects` or `copies` again before
   `stage`. A batch that is already staged needs only `catalogs` before `purge`, and `undo` needs nothing,
-  unless a root in the configuration ends in a dot or a space: correct that first.
+  unless a root in the configuration ends in a dot or a space: correct that first. A batch that 0.1.5 staged with a
+  `--base` of the form `\\?\Volume{...}` must be finished with 0.1.6.
 - **Upgrading after configuring a root's real path.** Before replacing a linked root in `work/config.json` with its
   real path, purge or undo every staged batch, then run `backup-plan` and `backup-verify` again. Earlier manifests
   and journals keep the spelling they were made with, and a purge of an older batch holds `archive_mismatch`
