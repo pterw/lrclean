@@ -88,6 +88,7 @@ class _Writer:
 
 class CopyRowTest(unittest.TestCase):
     def setUp(self):
+        self.err = self.enterContext(mock.patch("sys.stderr", io.StringIO()))
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.lib = os.path.join(tmp.name, "lib")
@@ -107,6 +108,14 @@ class CopyRowTest(unittest.TestCase):
             with open(dest, "wb") as handle:
                 handle.write(dest_data)
         return Row(source, dest, st.st_size, st.st_mtime_ns, "copy", "")
+
+    def assert_said(self, row, cause):
+        """stderr holds one line on this row: its source, its destination and the cause. Empty it for the next call."""
+        line, = self.err.getvalue().splitlines()
+        for text in (repr(row.source), repr(row.dest), cause):
+            self.assertIn(text, line)
+        self.err.seek(0)
+        self.err.truncate()
 
     def _recording_opener(self, calls, fail_read_of=None):
         def opener(path):
@@ -220,13 +229,15 @@ class CopyRowTest(unittest.TestCase):
     def test_rule19_a_flipped_byte_in_the_part_is_failed_and_leaves_no_dest_or_part(self):
         """GIVEN a writer that corrupts one byte in the part file,
         WHEN copy_row reads back and hashes the part file,
-        THEN the mismatch returns ('failed', '') with neither destination nor part file left (Rule 19)."""
+        THEN the mismatch returns ('failed', '') with neither destination nor part file left, and stderr says that the
+        copy differs (Rules 19 and 23)."""
         row = self._row()
 
         def writer(path):
             return _Writer(open_part(path), flip=True)
 
         self.assertEqual(copy_row(row, writer=writer), ("failed", ""))
+        self.assert_said(row, "the copy differs from its source")
         self.assertFalse(os.path.exists(row.dest))
         self.assertEqual(_parts(self.arc), [])
 
@@ -273,7 +284,8 @@ class CopyRowTest(unittest.TestCase):
     def test_b13_every_oserror_site_is_failed_and_leaves_no_part(self):
         """GIVEN OSError injected at open, read, folder creation, write, flush, rename, and dest open,
         WHEN copy_row hits each I/O failure,
-        THEN it returns 'failed' and leaves no .lrclean-part files behind (Rule 19, Rule 23)."""
+        THEN it returns 'failed', says on stderr which copy failed and why, and leaves no .lrclean-part files behind:
+        without the cause you cannot tell a full drive from a locked photo (Rule 19, Rule 23)."""
         def refuse_open(path):
             raise OSError("open refused")
 
@@ -282,17 +294,22 @@ class CopyRowTest(unittest.TestCase):
 
         row = self._row(name="open")
         self.assertEqual(copy_row(row, opener=refuse_open)[0], "failed")
+        self.assert_said(row, "open refused")
         row = self._row(name="read")
         self.assertEqual(copy_row(row, opener=self._recording_opener([], fail_read_of=row.source))[0], "failed")
+        self.assert_said(row, "read refused")
         row = self._row(name="folder")
         with open(os.path.join(self.arc, "folder"), "wb") as handle:
             handle.write(b"a file where the folder must be")
         self.assertEqual(copy_row(row)[0], "failed")
+        self.assert_said(row, "FileExistsError")
         for site in ("write", "flush"):
             row = self._row(name=site)
             self.assertEqual(copy_row(row, writer=failing_writer(site))[0], "failed", site)
+            self.assert_said(row, f"{site} refused")
         row = self._row(name="rename")
         self.assertEqual(copy_row(row, rename=mock.Mock(side_effect=OSError))[0], "failed")
+        self.assert_said(row, "OSError")  # an error without a text still has its type
         row = self._row(name="existing", dest_data=b"abcde" * 50)
 
         def refuse_dest(path):
@@ -301,6 +318,7 @@ class CopyRowTest(unittest.TestCase):
             return hashing.open_binary(path)
 
         self.assertEqual(copy_row(row, opener=refuse_dest)[0], "failed")
+        self.assert_said(row, "dest unreadable")
         self.assertEqual(_parts(self.arc), [])
 
     def test_b13_a_part_that_cannot_be_removed_still_gives_failed(self):

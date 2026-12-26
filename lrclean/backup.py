@@ -133,6 +133,13 @@ def _remove_part(part: str) -> None:
         os.remove(paths.fs_path(part))
 
 
+def _failed(row: Row, exc: Exception) -> tuple[str, str]:
+    """Name on stderr the copy that failed and its cause (rule 23), and return the row's `(FAILED, "")`."""
+    print(f"backup could not finish the copy of {row.source!r} to {row.dest!r}: "
+          f"{type(exc).__name__}: {paths.error_text(exc)}", file=sys.stderr)
+    return FAILED, ""
+
+
 def copy_row(
     row: Row,
     *,
@@ -156,9 +163,7 @@ def copy_row(
         except OSError:
             pass  # the part may stay; the next run removes it
         if isinstance(exc, OSError):
-            if paths.bad_part(row.source) or paths.bad_part(row.dest):  # an archive drive may refuse such a name
-                print(f"backup could not copy {row.source!r} to {row.dest!r}: {exc.strerror or exc}", file=sys.stderr)
-            return FAILED, ""
+            return _failed(row, exc)
         raise
 
 
@@ -196,8 +201,7 @@ def _copy(row, part, tick, stat, attrs_of, open_, writer, rename, utime) -> tupl
         tick()
     sha = digest.hexdigest()
     if hashing.full_hash(part, open_) != sha:
-        _remove_part(part)
-        return FAILED, ""
+        raise OSError("the copy differs from its source")
     if source_changed(row, stat=stat, attrs_of=attrs_of):
         _remove_part(part)
         return CHANGED, ""
@@ -310,11 +314,11 @@ def _journal_sha(row: Row, verified, stat, attrs_of) -> str:
 
 
 def _run_copy(row: Row, **copy_args) -> tuple[str, str]:
-    """Call `copy_row` and convert unexpected exceptions to `(FAILED, '')`."""
+    """Call `copy_row`; an unexpected error fails its row and not the run (rule 23)."""
     try:
         return copy_row(row, **copy_args)
-    except Exception:
-        return FAILED, ""
+    except Exception as exc:
+        return _failed(row, exc)
 
 
 def run_manifest(
@@ -359,7 +363,8 @@ def run_manifest(
         try:
             _remove_part(row.dest + PART_SUFFIX)
             skip_sha = _journal_sha(row, verified, stat, attrs_of)
-        except Exception:
+        except Exception as exc:
+            _failed(row, exc)
             skip_sha = None  # the row fails below, with its start and end lines
         if skip_sha:
             return Result(i, row.source, row.dest, VERIFIED, skip_sha)

@@ -140,8 +140,10 @@ again; see [Limits](#limits) for one example.
    library scan and walks `photo_root` directly. `backup-plan` refuses if any archive drive is missing. The summary's
    `## Not read` section names each file it could not read. Such a file is in no manifest: make it readable and run
    `backup-plan` again. `backup-run` refuses if its manifest's drive is missing. It copies and checks a file or a folder
-   whose name ends in a dot or a space under that exact name. If an archive drive cannot hold such a name, `backup-run
-   --apply` names the file and ends with exit 6, and the photo stays off both removal lists. `backup-run` and
+   whose name ends in a dot or a space under that exact name. For each copy that failed, `backup-run --apply` names the
+   file and the cause, for example a full drive, and ends with exit 6. Cure the cause and run it again: until each
+   archive drive holds a verified copy, the photo stays off both removal lists. If an archive drive cannot hold a name
+   that ends in a dot or a space, no rerun cures it. `backup-run` and
    `backup-verify` refuse the whole manifest (exit 2) when a row holds a relative path, a colon in a name, or a `.` or
    `..` part. If `out/backup-summary.md` is missing, the last `backup-plan` did not finish: run it again before you
    approve a manifest.

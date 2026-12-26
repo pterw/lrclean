@@ -243,6 +243,16 @@
       ]
     },
     {
+      "name": "a failed copy gives no cause",
+      "edits": [
+        {
+          "file": "lrclean/backup.py",
+          "old": "            return _failed(row, exc)",
+          "new": "            return FAILED, \"\""
+        }
+      ]
+    },
+    {
       "name": "odd names line always written",
       "edits": [
         {
