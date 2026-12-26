@@ -362,7 +362,8 @@ class MoverFixture:
         real = self.w.stat
 
         def stat(target):
-            if target == path and threading.current_thread() is not threading.main_thread() and not workers:
+            in_worker = threading.current_thread() is not threading.main_thread()
+            if paths.norm(target) == paths.norm(path) and in_worker and not workers:
                 workers.append(threading.current_thread())
                 now[0] += 100.0
                 release.wait(20)

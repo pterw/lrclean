@@ -57,7 +57,7 @@ class StageCommandTests(MoverCase):
             copy, real = fx.first.dests[0], fx.w.opener
 
             def opener(path):
-                if os.path.normcase(path) == os.path.normcase(copy):
+                if paths.norm(path) == paths.norm(copy):
                     raise PermissionError(path)
                 return real(path)
             return mock.patch.object(fx.w, "opener", opener), "read_error", copy
@@ -183,7 +183,8 @@ class StageCommandTests(MoverCase):
         real_opener, real_stat = self.w.opener, self.w.stat
         spies = {"processes": lambda: calls.append("processes") or [], "volume_of": lambda path: "one",
                  "stat": lambda path: calls.append(path) or real_stat(path)}
-        with mock.patch.object(self.w, "opener", lambda path: opened.append(path) or real_opener(path)), \
+        with mock.patch.object(self.w, "opener",
+                               lambda path: opened.append(paths.strip_prefix(path)) or real_opener(path)), \
                 self.keywords(**spies):
             for wrong in ("cd" * 32, self.sha[:63], ""):
                 with self.subTest(wrong=wrong):
@@ -218,7 +219,7 @@ class StageCommandTests(MoverCase):
         real_opener = self.w.opener
 
         def opener(path):
-            opened.append(path)
+            opened.append(paths.strip_prefix(path))
             return real_opener(path)
 
         outputs = []
@@ -394,7 +395,7 @@ class StageCommandTests(MoverCase):
                         opened = []
 
                         def guarded_opener(path):
-                            opened.append(path)
+                            opened.append(paths.strip_prefix(path))
                             if paths.norm(path) != paths.norm(fx.list_path):
                                 raise AssertionError(f"unexpected file read before refusal: {path}")
                             return real_opener(path)
@@ -434,7 +435,7 @@ class StageCommandTests(MoverCase):
                     opened = []
 
                     def guarded_opener(path):
-                        opened.append(path)
+                        opened.append(paths.strip_prefix(path))
                         if expect_code == 2 and paths.norm(path) != paths.norm(fx.list_path):
                             raise AssertionError(f"unexpected file read before refusal: {path}")
                         return real_opener(path)
@@ -481,15 +482,15 @@ class StageCommandTests(MoverCase):
                 real_rename, real_stat = fx.w.rename, fx.w.stat
 
                 def rename(src, dst):
-                    if os.path.normcase(src) == os.path.normcase(sidecar):
+                    if paths.norm(src) == paths.norm(sidecar):
                         raise PermissionError("injected forward failure")
-                    if mode != "clean_rollback" and os.path.normcase(src) == os.path.normcase(staged):
+                    if mode != "clean_rollback" and paths.norm(src) == paths.norm(staged):
                         rollback_failed[0] = True
                         raise PermissionError("injected rollback failure")
                     return real_rename(src, dst)
 
                 def stat(path):
-                    if mode == "uncertain" and rollback_failed[0] and os.path.normcase(path) == os.path.normcase(staged):
+                    if mode == "uncertain" and rollback_failed[0] and paths.norm(path) == paths.norm(staged):
                         raise PermissionError("cannot verify staged placement")
                     return real_stat(path)
 
@@ -531,10 +532,9 @@ class StageCommandTests(MoverCase):
             real_rename = fx.w.rename
 
             def rename_clean_then_halt(src, dst):
-                if os.path.normcase(src) in (os.path.normcase(fx.first.sidecars[0]),
-                                             os.path.normcase(row2.sidecars[0])):
+                if paths.norm(src) in (paths.norm(fx.first.sidecars[0]), paths.norm(row2.sidecars[0])):
                     raise PermissionError("injected forward failure")
-                if os.path.normcase(src) == os.path.normcase(row2_staged):
+                if paths.norm(src) == paths.norm(row2_staged):
                     raise PermissionError("injected rollback failure")
                 return real_rename(src, dst)
 
@@ -568,21 +568,22 @@ class StageCommandTests(MoverCase):
                 row = fx.add_row(3, ("xmp", "dop"))
                 fx.list_path, fx.sha = fx.removal_list([row])
                 in_staging = [fx.staged(path) for path in (row.source, row.sidecars[0])]
+                in_staging_norm = {paths.norm(path) for path in in_staging}
                 dop_staged = fx.staged(row.sidecars[1])
                 self.assertEqual(len({os.path.normcase(path) for path in (*in_staging, dop_staged)}), 3)
                 halted = [False]
                 real_rename, real_stat = fx.w.rename, fx.w.stat
 
                 def rename_back_fails(src, dst):
-                    if os.path.normcase(src) == os.path.normcase(row.sidecars[1]):
+                    if paths.norm(src) == paths.norm(row.sidecars[1]):
                         raise PermissionError("injected forward failure")
-                    if src in in_staging:
+                    if paths.norm(src) in in_staging_norm:
                         halted[0] = True
                         raise PermissionError("injected rollback failure")
                     return real_rename(src, dst)
 
                 def stat_one_blind(path):
-                    if blind and halted[0] and os.path.normcase(path) == os.path.normcase(in_staging[1]):
+                    if blind and halted[0] and paths.norm(path) == paths.norm(in_staging[1]):
                         raise PermissionError("cannot verify staged placement")
                     return real_stat(path)
 
@@ -606,14 +607,14 @@ class StageCommandTests(MoverCase):
             write_failed = [False]
 
             def rename_halt(src, dst):
-                if os.path.normcase(src) == os.path.normcase(sidecar):
+                if paths.norm(src) == paths.norm(sidecar):
                     raise PermissionError("injected forward failure")
-                if os.path.normcase(src) == os.path.normcase(staged):
+                if paths.norm(src) == paths.norm(staged):
                     raise PermissionError("injected rollback failure")
                 return real_rename(src, dst)
 
             def fail_csv_write(path, data):
-                if os.path.normcase(path) == os.path.normcase(csv_path):
+                if paths.norm(path) == paths.norm(csv_path):
                     write_failed[0] = True
                     raise PermissionError("injected csv write error")
                 return real_write(path, data)
@@ -637,15 +638,15 @@ class StageCommandTests(MoverCase):
             journal_read_failed = [False]
 
             def rename_halt(src, dst):
-                if os.path.normcase(src) == os.path.normcase(sidecar):
+                if paths.norm(src) == paths.norm(sidecar):
                     raise PermissionError("injected forward failure")
-                if os.path.normcase(src) == os.path.normcase(staged):
+                if paths.norm(src) == paths.norm(staged):
                     rollback_failed[0] = True
                     raise PermissionError("injected rollback failure")
                 return real_rename(src, dst)
 
             def fail_journal_read(path):
-                if rollback_failed[0] and os.path.normcase(path) == os.path.normcase(fx.journal()):
+                if rollback_failed[0] and paths.norm(path) == paths.norm(fx.journal()):
                     journal_read_failed[0] = True
                     raise PermissionError("injected journal read error")
                 return real_opener(path)
@@ -838,7 +839,7 @@ class UndoPurgeCommandTests(MoverCase):
             evidence = str(journal)
 
         def stat(path):
-            if path == share:
+            if paths.norm(path) == paths.norm(share):
                 return SimpleNamespace(st_mode=stat_module.S_IFDIR)
             return fx.w.stat(path)
 
@@ -1000,7 +1001,7 @@ class UndoPurgeCommandTests(MoverCase):
         calls, real = [], self.w.stat
 
         def stat(target):
-            if os.path.normcase(target) == os.path.normcase(path):
+            if paths.norm(target) == paths.norm(path):
                 calls.append(target)
                 if fail_first and len(calls) == 1:
                     raise PermissionError(target)

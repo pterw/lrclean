@@ -53,7 +53,7 @@ class Fixture:
         self.release.set()
 
     def _open(self, path):
-        self.opens.append(path)
+        self.opens.append(paths.strip_prefix(path))
         if self.on_open:
             self.on_open(path)
         return self.world.opener(path)
@@ -61,14 +61,14 @@ class Fixture:
     def _remove(self, path) -> None:
         if self.on_remove:
             self.on_remove(path)
-        self.removed.append(path)
+        self.removed.append(paths.strip_prefix(path))
         self.world.remove(path)
 
     def deny_stat(self, path: str) -> None:
         real = self.ctx.seams.stat
 
         def stat(target):
-            if os.path.normcase(target) == os.path.normcase(path):
+            if paths.norm(target) == paths.norm(path):
                 raise PermissionError(target)
             return real(target)
         self.use(stat=stat)
@@ -219,7 +219,7 @@ class PurgeRowsTests(unittest.TestCase):
         def unreadable(path_of):
             def edit(fx, e):
                 def on_open(path):
-                    if os.path.normcase(path) == os.path.normcase(path_of(e)):
+                    if paths.norm(path) == paths.norm(path_of(e)):
                         raise PermissionError(path)
                 fx.on_open = on_open
             return edit
@@ -230,7 +230,7 @@ class PurgeRowsTests(unittest.TestCase):
 
                 def opener(path):
                     handle = real(path)
-                    return FailingRead(handle) if os.path.normcase(path) == os.path.normcase(path_of(e)) else handle
+                    return FailingRead(handle) if paths.norm(path) == paths.norm(path_of(e)) else handle
                 fx.use(opener=opener)
             return edit
 
@@ -341,7 +341,7 @@ class PurgeRowsTests(unittest.TestCase):
                     real, calls = fx.ctx.seams.stat, []
 
                     def stat(target, real=real, calls=calls, change=change, twin=reject.twin):
-                        if os.path.normcase(target) == os.path.normcase(twin):
+                        if paths.norm(target) == paths.norm(twin):
                             calls.append(target)
                             if len(calls) == 2:
                                 change(fx, victim)
@@ -350,7 +350,7 @@ class PurgeRowsTests(unittest.TestCase):
                 else:
                     trigger = {"copy": reject.dests[0][0], "copy2": reject.dests[1][0], "own": reject.staged}[when]
                     fx.on_open = lambda path, change=change, trigger=trigger: (
-                        change(fx, victim) if path == trigger else None)
+                        change(fx, victim) if paths.norm(path) == paths.norm(trigger) else None)
                 result, = fx.purge(items)
                 self.assertEqual((result.state, result.reason, result.files), ("held", reason, (failing,)))
                 held, = [line for line in fx.lines() if line["event"] == "held"]
@@ -539,7 +539,7 @@ class PurgeFamilyTests(unittest.TestCase):
                 real_append = fx.ctx.seams.append
 
                 def crash(path):
-                    if path == items[0].staged and crash_at == "reject_remove":
+                    if paths.norm(path) == paths.norm(items[0].staged) and crash_at == "reject_remove":
                         raise OSError("the drive went away")
 
                 def append(path, data):
@@ -574,7 +574,8 @@ class PurgeJournalTests(unittest.TestCase):
 
             def inside(path):
                 last = fx.lines()[-1]
-                seen.append((path, last["event"], last["op"], last["original"], last["staged"], last["row"]))
+                seen.append((paths.strip_prefix(path), last["event"], last["op"], last["original"], last["staged"],
+                             last["row"]))
             fx.on_remove = inside
             fx.purge(items)
             self.assertEqual(seen, [(e.staged, "begin", "purge", e.original, e.staged, 3)
@@ -681,7 +682,7 @@ class PurgeDryRunTests(unittest.TestCase):
             real, calls = fx.ctx.seams.stat, []
 
             def stat(path):  # the first look at the open entry's original cannot tell; a second one could
-                if path == open_one.original:
+                if paths.norm(path) == paths.norm(open_one.original):
                     calls.append(path)
                     if len(calls) == 1:
                         raise PermissionError(path)
@@ -714,7 +715,7 @@ class PurgeFoldersTests(unittest.TestCase):
 
                 def stat(path):
                     if not pruning:  # the prune of empty folders afterwards looks at every file
-                        statted.append(path)
+                        statted.append(paths.strip_prefix(path))
                     return real(path)
 
                 def listdir(path):
@@ -758,7 +759,7 @@ class PurgeFoldersTests(unittest.TestCase):
                 real, statted = fx.ctx.seams.stat, []
 
                 def stat(path):
-                    statted.append(path)
+                    statted.append(paths.strip_prefix(path))
                     return real(path)
                 fx.use(stat=stat)
                 result, = fx.purge(items)
@@ -830,7 +831,7 @@ class PurgeStallTests(unittest.TestCase):
         returned = threading.Event()
 
         def on_open(path):
-            if path == target:
+            if paths.norm(path) == paths.norm(target):
                 fx.release.wait(WAIT)
                 returned.set()
         fx.on_open = on_open
