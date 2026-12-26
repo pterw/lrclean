@@ -444,6 +444,21 @@ class UnreadTest(Base):
         self.assertEqual(self.sources(plan), ["shoot-b/IMG_0002.ARW"])
 
 
+class OddNameTest(Base):
+    def test_files_below_a_name_that_ends_in_a_dot_or_a_space_are_counted_once_and_planned(self):
+        """GIVEN two ordinary raws, a raw whose name ends in a dot and a raw in a folder that ends in a space
+        WHEN plan_manifests runs for two archive roots
+        THEN each root gets all four under their exact names, and odd_names counts the two odd ones once, whatever
+        the number of roots (Phase B1 backup-plan)."""
+        made = [self.make("shoot-a", "IMG_0001.ARW"), self.make("shoot-a", "IMG_0002.ARW"),
+                self.make("shoot-a", "IMG_0003.ARW."), self.make("b ", "IMG_0004.ARW")]
+        self.scan()
+        plan = self.plan([self.arc, os.path.join(self.tmp, "arc-b")])
+        for root in plan.roots:
+            self.assertEqual(sorted(row.source for row in root.rows), sorted(made))
+        self.assertEqual(plan.odd_names, 2)
+
+
 class PlaceholderAndDestTest(Base):
     def test_placeholder_attributes_are_skipped_unopened_and_others_are_copied(self):
         """GIVEN files with each placeholder attribute bit and a normal file attribute

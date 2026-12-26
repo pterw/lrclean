@@ -231,6 +231,26 @@
           "new": "counts[\"not_compared\"] = 0"
         }
       ]
+    },
+    {
+      "name": "odd names not counted",
+      "edits": [
+        {
+          "file": "lrclean/backup_plan.py",
+          "old": "sum(bool(paths.bad_part(row.source)) for row in listing.rows)",
+          "new": "0"
+        }
+      ]
+    },
+    {
+      "name": "odd names line always written",
+      "edits": [
+        {
+          "file": "lrclean/backup_plan.py",
+          "old": "such names.\"] if plan.odd_names else []",
+          "new": "such names.\"] if True else []"
+        }
+      ]
     }
   ]
 }

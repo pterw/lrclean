@@ -109,6 +109,18 @@ class WritePlanTest(unittest.TestCase):
             "- links and junctions not followed: 7373", "- folders not selected: 8484",
             "  - txt: 9", "  - (none): 5", "  - xmp: 5", "  - zip: 2"])
 
+    def test_names_that_end_in_a_dot_or_a_space_are_one_line_of_the_selection_and_no_line_without_them(self):
+        """GIVEN a plan with seven files under a name that ends in a dot or a space, and then one with none
+        WHEN write_plan writes backup-summary.md
+        THEN one line ends the Selection section with their number, and nothing is added without them: a user who
+        looks for the copy in Windows Explorer must know why it does not open (Phase B1 backup-plan)."""
+        backup_plan.write_plan(self.out, self.plan._replace(odd_names=7))
+        section = self._summary().split("## Selection\n")[1].split("\n\n## ")[0].splitlines()
+        self.assertEqual(section[-1], "- files under a name that ends in a dot or a space: 7. Each copy keeps that "
+                                      "exact name. Windows Explorer does not support such names.")
+        backup_plan.write_plan(self.out, self.plan)
+        self.assertNotIn("dot or a space", self._summary())
+
     def test_a_plan_with_unread_folders_opens_with_them_and_one_without_has_no_such_section(self):
         """GIVEN a backup plan with unread_folders followed by one without
         WHEN write_plan writes backup-summary.md

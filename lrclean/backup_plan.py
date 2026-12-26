@@ -171,6 +171,7 @@ class BackupPlan(NamedTuple):
     not_selected: int = 0
     not_selected_exts: tuple[tuple[str, int], ...] = ()
     unread_files: tuple[str, ...] = ()
+    odd_names: int = 0
 
 
 class _Listing(NamedTuple):
@@ -328,7 +329,8 @@ def plan_manifests(
     tally = tuple(sorted(walk.not_selected_exts.items(), key=lambda item: (-item[1], item[0])))
     return BackupPlan(
         roots, outside, unread, len(unread_folders) + len(listing.unstatted), unread_folders,
-        walk.links, walk.not_selected, tally, unread_files=tuple(sorted(listing.unstatted, key=paths.norm)))
+        walk.links, walk.not_selected, tally, unread_files=tuple(sorted(listing.unstatted, key=paths.norm)),
+        odd_names=sum(bool(paths.bad_part(row.source)) for row in listing.rows))
 
 
 def _summary_text(plan: BackupPlan) -> str:
@@ -360,7 +362,9 @@ def _summary_text(plan: BackupPlan) -> str:
         f"- extensions that select a folder: {', '.join(sorted(BACKUP_EXTS))}",
         f"- links and junctions not followed: {plan.links}",
         f"- folders not selected: {plan.not_selected}",
-        *(f"  - {ext or '(none)'}: {count}" for ext, count in plan.not_selected_exts), "",
+        *(f"  - {ext or '(none)'}: {count}" for ext, count in plan.not_selected_exts),
+        *([f"- files under a name that ends in a dot or a space: {plan.odd_names}. Each copy keeps that exact name. "
+           "Windows Explorer does not support such names."] if plan.odd_names else []), "",
         "## Outside the photo folder", "",
         f"- raw files left to phase D: {plan.outside_raws}", "",
         "## Not read", "",
