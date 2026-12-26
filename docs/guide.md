@@ -71,9 +71,9 @@ extended paths. A single trailing separator and another letter case are fine.
 A root (`library_roots`, `backup_roots`, `catalog_roots`, `archive_roots`, `photo_root`) and `--base` must not hold a
 folder name ending in a dot or a space: Windows can drop that ending and open another folder. If the folder on the disk
 has no such ending, take the ending out of the configuration. If it has, the tool cannot use that folder as a root or as
-the tool folder. First purge or undo each staged batch with the version that staged it. Then set up a new tool folder,
-name the folder above as the root, and start the process from its first step. Files and folders found below a root keep
-their exact names.
+the tool folder. Purge or undo each staged batch with the version that staged it. Files and folders found below a root
+keep their exact names, so a folder above it can be a root of a new tool folder. Add the old tool folder to `exclude`
+there: otherwise its catalog copies count as catalogs and keep photos.
 
 Within `library_roots`, `backup_roots` or `catalog_roots`, keep only the outer folder of an overlapping pair. Library
 and backup roots must be separate. A catalog root inside a library root is fine for a whole-drive layout. The tool
@@ -304,8 +304,9 @@ the full text.
   `report` or `verify`. `verify` and `report` refuse a files scan made before the upgrade and name its root
   (exit 4). A removal list made before that `catalogs` run is out of date: run `rejects` or `copies` again before
   `stage`. A batch that is already staged needs only `catalogs` before `purge`, and `undo` needs nothing,
-  unless a root in the configuration ends in a dot or a space: correct that first. A batch that 0.1.5 staged with a
-  `--base` of the form `\\?\Volume{...}` must be finished with 0.1.6.
+  unless a root in the configuration or `--base` ends in a dot or a space: see
+  [Configuration](#configuration-workconfigjson) first. A batch that 0.1.5 staged with a `--base` of the form
+  `\\?\Volume{...}` cannot be finished with this version: use 0.1.5 or 0.1.6 with that same `--base`.
 - **Upgrading after configuring a root's real path.** Before replacing a linked root in `work/config.json` with its
   real path, purge or undo every staged batch, then run `backup-plan` and `backup-verify` again. Earlier manifests
   and journals keep the spelling they were made with, and a purge of an older batch holds `archive_mismatch`
