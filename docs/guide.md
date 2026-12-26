@@ -186,6 +186,7 @@ If a run is interrupted, run the same command again: the journal records every s
 | `kept_for_work` | Some catalog holds develop work or a pick for it |
 | `missing` | Rejected, but the file is no longer on disk |
 | `placeholder` | An online-only file: never opened, never moved |
+| `sidecar_name` | The photo has a sidecar file whose name ends in a dot or a space. `rejects.csv` names it. Give it its plain name first: see [Common situations](#common-situations) |
 | `outside_backup` | Not inside the backed-up folders |
 | `changed_since_backup` | Changed after its backup copy was verified |
 | `no_archive_copy` | No verified copy on one of the archive drives |
@@ -257,6 +258,10 @@ the full text.
   keeps its original path as its name.
 - **Exit 6, another mover is running in this tool folder**: a `stage --apply`, `undo --apply` or `purge --apply`
   already holds the work folder. Wait for it to finish, check its batch and journal, then run the command again.
+- **A sidecar name that ends in a dot or a space**: Windows Explorer does not support such a name. In PowerShell, write
+  the full path behind `\\?\`: `Rename-Item -LiteralPath '\\?\D:\Photos\IMG_0001.xmp ' -NewName 'IMG_0001.xmp'`. If a
+  file with the plain name exists already, look at both before you decide which one to keep. Then run `inventory`, do
+  step 2 of the process again and run `rejects`.
 - **A photo you expected on the list is kept**: `out/rejects.csv` says which catalog keeps it and why. Develop
   settings changed in Lightroom (even by opening a photo in Develop) can end a twin's match.
 

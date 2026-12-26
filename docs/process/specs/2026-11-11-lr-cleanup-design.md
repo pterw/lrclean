@@ -589,9 +589,12 @@ role. No configuration key is added.
     names, its own and the photo's (`IMG_0001.ARW.xmp` has the base names `IMG_0001.ARW` and `IMG_0001`), so it is
     a sidecar of both photos and is kept when either is kept. Its sidecars also include the file
     `<the reject's name>.xmp` or `.acr` of the latest complete files scan of the library roots, which no catalog
-    need record (its spelling is the files scan's); only that exact name is read from the files scan. A sidecar
-    that does not exist is ignored. Each existing sidecar must pass the same tests as the reject (not kept, rule
-    26 included, so no develop work or pick on the sidecar's own path; not a placeholder; archive evidence), and
+    need record (its spelling is the files scan's), and each `.xmp` or `.acr` file of that scan with the reject's base
+    name whose own name ends in a dot or a space; no other name is read from the files scan. A sidecar with such an
+    ending, when it exists, holds the row (`sidecar_name`): no catalog records it, and the photo would leave without
+    it. A sidecar that does not exist is ignored. Each existing sidecar must pass the same tests as the reject (not
+    kept, rule 26 included, so no develop work or pick on the sidecar's own path; not a placeholder; archive
+    evidence), and
     one that fails holds the whole row with its reason: a sidecar path that a catalog records as a photo it does
     not reject is kept. A raw and its sidecars
     leave together or not at all: a reject that is also an existing sidecar of a reject that is held, by any reason
@@ -614,7 +617,8 @@ role. No configuration key is added.
     some catalog holds develop work that rule 26a does not lift or a pick, the second sentence of rule 26, on the
     reject or on a sidecar),
     `missing` (the file does not exist),
-    `placeholder` (R4), `outside_backup` (on some root no manifest row with action `copy` and a `dest` inside that
+    `placeholder` (R4), `sidecar_name` (a sidecar's own name ends in a dot or a space),
+    `outside_backup` (on some root no manifest row with action `copy` and a `dest` inside that
     root), `changed_since_backup` (on some root the size or modification time differs from the manifest row),
     `no_archive_copy` (on some root the verified row is absent, not `identical`, or older than its manifest, or the
     destination is absent, of another size or an online-only placeholder). The removal list has one row per reject

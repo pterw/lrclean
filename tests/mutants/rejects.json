@@ -25,6 +25,8 @@
     {"name": "settings compared in the live catalog only, not in every catalog read", "edits": [{"file": "lrclean/rejects.py", "old": "held = {(d, s or None) for v in reads for d, s in _develop_pairs(v, path_norm) if d is None or d == 1}", "new": "held = {(d, s or None) for v in reads if v.role == \"live\" for d, s in _develop_pairs(v, path_norm) if d is None or d == 1}"}]},
     {"name": "double-extension sidecar strip dropped", "edits": [{"file": "lrclean/rejects.py", "old": "if paths.file_type(name) in paths.SIDECAR_EXTS and paths.file_type(stem) in paths.PHOTO_EXTS:", "new": "if False:"}]},
     {"name": "whole-name sidecar loses its plain key", "edits": [{"file": "lrclean/rejects.py", "old": "keys += ((folder, paths.base_name(stem)),)", "new": "keys = ((folder, paths.base_name(stem)),)"}]},
-    {"name": "kept looks at one key only", "edits": [{"file": "lrclean/rejects.py", "old": "return any(not is_rejected(view, photo) for key in _keys(path_norm) for photo in index.get(key, ()))", "new": "return any(not is_rejected(view, photo) for key in _keys(path_norm)[-1:] for photo in index.get(key, ()))"}]}
+    {"name": "kept looks at one key only", "edits": [{"file": "lrclean/rejects.py", "old": "return any(not is_rejected(view, photo) for key in _keys(path_norm) for photo in index.get(key, ()))", "new": "return any(not is_rejected(view, photo) for key in _keys(path_norm)[-1:] for photo in index.get(key, ()))"}]},
+    {"name": "odd sidecar name holds nothing", "edits": [{"file": "lrclean/rejects.py", "old": "not s.is_reject and s.norm.endswith((\".\", \" \"))", "new": "False"}]},
+    {"name": "odd sidecar of the files scan not looked up", "edits": [{"file": "lrclean/rejects.py", "old": "if n.endswith((\".\", \" \"))", "new": "if False"}]}
   ]
 }

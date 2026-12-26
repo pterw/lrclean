@@ -20,6 +20,7 @@ ROOTS = ["d:/arch1", "d:/arch2", "d:/arch3"]
 P = "d:/lib/shoot-a/img_0001.arw"
 SIDE = "d:/lib/shoot-a/img_0001.xmp"
 SIDE_ORIG = "D:/Lib/shoot-a/IMG_0001.xmp"
+ODD = "d:/lib/shoot-a/img_0001.xmp "
 OK, OUTSIDE, CHANGED, NOCOPY = "ok", "outside_backup", "changed_since_backup", "no_archive_copy"
 
 
@@ -40,6 +41,7 @@ class World:
         self.files = {}
         self.rows = [{} for _ in range(n)]
         self.verified = [set() for _ in range(n)]
+        self.files_sidecars = {}
 
     def stat(self, path):
         found = self.files.get(paths.norm(path))
@@ -76,7 +78,8 @@ class World:
         return [RootEvidence(ROOTS[i], self.rows[i], frozenset(self.verified[i])) for i in range(self.n)]
 
     def decide(self, views, complete=True, **kw):
-        out = decide(views, self.evidence(), coverage_complete=complete, stat=self.stat, **kw)
+        out = decide(views, self.evidence(), coverage_complete=complete, stat=self.stat,
+                     files_sidecars=self.files_sidecars, **kw)
         return {r.path_norm: r for r in out}
 
 
@@ -114,6 +117,11 @@ def _side_placeholder(world, views, root):
     world.file(SIDE, attrs=PLACEHOLDER_ATTR)
 
 
+def _odd_sidecar(world, views, root):
+    world.clean(ODD)
+    world.files_sidecars[ODD] = ODD
+
+
 def _archive(bad):
     def mutate(world, views, root):
         world.archive(P, root, bad)
@@ -131,6 +139,7 @@ MUTATORS = {
     "kept_for_work": _old_state_work,
     "missing": _missing,
     "placeholder": _side_placeholder,
+    "sidecar_name": _odd_sidecar,
     "outside_backup": _archive("outside"),
     "changed_since_backup": _archive("changed"),
     "no_archive_copy": _archive("nocopy"),
@@ -236,6 +245,28 @@ class SidecarHoldTest(unittest.TestCase):
         for name, (mutate, verdict) in cases.items():
             with self.subTest(name):
                 self.check(mutate, verdict)
+
+    def test_rule29_a_sidecar_whose_name_ends_in_a_dot_or_a_space_holds_its_photo(self):
+        """GIVEN a clean reject and, in the files scan only, a clean sidecar whose name ends in a dot or a space
+        WHEN decide runs
+        THEN the row is held as sidecar_name by that file, and is on_list once the file is gone or belongs to
+        another photo: no catalog records such a sidecar, so the photo would leave without it (Rule 29)."""
+        folder = "D:/Lib/shoot-a/"
+        for name in ("IMG_0001.xmp ", "IMG_0001.xmp.", "IMG_0001.XMP. .", "IMG_0001.acr ", "IMG_0001.ARW.xmp "):
+            with self.subTest(name):
+                world, views = scene()
+                world.clean(folder + name)
+                world.files_sidecars[paths.norm(folder + name)] = folder + name
+                got = verdict_of(world, views)
+                self.assertEqual((got.verdict, got.held_by), ("sidecar_name", folder + name))
+                del world.files[paths.norm(folder + name)]
+                self.assertEqual(verdict_of(world, views).verdict, "on_list")
+        for other in (folder + "IMG_0002.xmp ", "D:/Lib/shoot-b/IMG_0001.xmp "):
+            with self.subTest(other):
+                world, views = scene()
+                world.clean(other)
+                world.files_sidecars[paths.norm(other)] = other
+                self.assertEqual(verdict_of(world, views).verdict, "on_list")
 
     def test_an_absent_sidecar_is_ignored_and_not_listed(self):
         """GIVEN a sidecar record missing from disk

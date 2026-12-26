@@ -169,6 +169,30 @@ class MoverEndToEndTests(MoverTreeCase):
         self.assertEqual(self.tree(), {p: v for p, v in before.items() if p not in staged})
         self.assertEqual(os.listdir(os.path.join(self.staging, SECOND_BATCH)), [])
 
+    def test_rule29_a_sidecar_with_an_odd_name_holds_its_photo_until_it_is_renamed(self):
+        """GIVEN a reject whose recorded sidecar gets a name that ends in a space or a dot on the disk
+        WHEN the real commands run up to `rejects`, and again after the sidecar has its plain name back
+        THEN the photo is held as sidecar_name and named with that file, then is listed with its sidecar: it must
+        not leave the disk without the file that holds its edits (Rule 29)."""
+        plain = "\\\\?\\" + self.sidecar
+        self.addCleanup(shutil.rmtree, "\\\\?\\" + self.top)  # the plain removal cannot open such a name
+
+        def row():
+            self.check_rejects()
+            verdict = {paths.norm(r["path"]): r for r in read_csv(self.out("rejects.csv"))}[paths.norm(self.raws[0])]
+            listed = {paths.norm(r["source"]): r["sidecars"] for r in read_csv(self.list_path)}
+            return verdict, listed.get(paths.norm(self.raws[0]))
+
+        for end in (" ", "."):
+            with self.subTest(end=end):
+                os.rename(plain, plain + end)
+                verdict, listed = row()
+                self.assertEqual((verdict["verdict"], listed), ("sidecar_name", None))
+                self.assertIn(f"held by: {self.sidecar}{end}", verdict["how_decided"])
+                os.rename(plain + end, plain)
+                verdict, listed = row()
+                self.assertEqual((verdict["verdict"], paths.norm(listed)), ("on_list", paths.norm(self.sidecar)))
+
     def test_a_failed_literal_archive_name_yields_no_archive_evidence_for_that_photo(self):
         """GIVEN an archive drive that refuses the name of a folder ending in a space
         WHEN backup-run, backup-verify and rejects run

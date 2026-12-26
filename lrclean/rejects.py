@@ -15,7 +15,7 @@ from typing import NamedTuple
 from lrclean import classify, paths, reject_archive, reject_twin, store
 
 VERDICTS = ("on_list", "coverage_incomplete", "kept_in_live", "kept", "kept_for_work", "missing",
-            "placeholder", "outside_backup", "changed_since_backup", "no_archive_copy")
+            "placeholder", "sidecar_name", "outside_backup", "changed_since_backup", "no_archive_copy")
 
 _FLAG_ROLES = ("live", "shoot")
 
@@ -319,6 +319,7 @@ def _verdict(subjects, views, photo_ix, coverage_complete, attrs_of, lifted) -> 
         "kept_for_work": lambda s: not (s.is_reject and lifted) and any(work_of(v, s.norm) for v in views),
         "missing": lambda s: s.is_reject and s.gone,
         "placeholder": lambda s: _is_placeholder(s, attrs_of),
+        "sidecar_name": lambda s: not s.is_reject and s.norm.endswith((".", " ")),
         "outside_backup": lambda s: reject_archive.OUTSIDE_BACKUP in s.states,
         "changed_since_backup": lambda s: reject_archive.CHANGED_SINCE_BACKUP in s.states,
         "no_archive_copy": lambda s: reject_archive.NO_ARCHIVE_COPY in s.states,
@@ -414,7 +415,11 @@ def decide(views, evidence, *, coverage_complete: bool, stat=os.stat, attrs_of=N
     found: dict[str, Reject] = {}
     owned: dict[str, list[str]] = {}
     rejected = reject_set(views)
-    direct = {pn: sidecars_of(views, pn, indexes, files_sidecars=files_sidecars) for pn in rejected}
+    # No catalog records a sidecar whose name ends in a dot or a space. It holds its photo (rule 29), because the
+    # photo must not leave without it.
+    odd = base_index(n for n in files_sidecars if n.endswith((".", " ")))
+    direct = {pn: sidecars_of(views, pn, indexes, files_sidecars=files_sidecars)
+              | {n: files_sidecars[n] for key in _keys(pn) for n in odd.get(key, ())} for pn in rejected}
     travelling: dict[str, list[str]] = {}
     for pn, rejecters in rejected.items():
         chain = _chain(pn, direct)
