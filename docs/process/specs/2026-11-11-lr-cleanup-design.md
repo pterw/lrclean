@@ -50,22 +50,55 @@ Python 3.13, standard library only, `unittest`. Package `lrclean`, run as `pytho
 
 ### Modules
 
-The initial phase A layout below has since grown dedicated modules under `lrclean/` for backups (`backup.py`,
-`backup_plan.py`, `backup_verify.py`, `backups.py`), report views and orchestration (`catalog_views.py`,
-`file_views.py`, `verdict_views.py`, `report_build.py`, `scan_state.py`), rejects and copies (`rejects.py`,
-`reject_archive.py`, `reject_out.py`, `reject_twin.py`, `copies.py`, `copy_out.py`, `list_proof.py`), the B2
-mover (`mover_*.py`), and split CLI handlers (`cli_analysis.py`, `cli_backup.py`, `cli_common.py`, `cli_mover.py`).
+Every module of the package, of every phase. `cli.py` and the `cli_*` modules are the outer layer: no other module
+except `__main__.py` imports them, so a decision never depends on a command. Only `mover_stage`, `mover_undo` and
+`mover_purge` move or delete a photo. Only `backup.py` writes to an archive drive.
 
-| File | Does | Depends on |
-|---|---|---|
-| `lrclean/store.py` | The work database `work/lrclean.sqlite` and its schema | none |
-| `tests/synth.py` | Builds a synthetic photo tree and synthetic `.lrcat` files | none |
-| `lrclean/catalogs.py` | Finds `.lrcat` files, snapshots each, reads the snapshot, stores status and records | store |
-| `lrclean/inventory.py` | Walks roots under a scan record and stores one row per file of interest | store |
-| `lrclean/hashing.py` | Sample and full hashes, resumable, never opens a placeholder | store |
-| `lrclean/classify.py` | Joins records, files and hashes into the report's classes | store |
-| `lrclean/report.py` | One CSV per section and `summary.md`; every row carries `how_decided` | classify |
-| `lrclean/cli.py`, `lrclean/__main__.py` | Entry point and dispatch for all subcommands: `catalogs`, `inventory`, `hash`, `report`, `verify` (phase A); `backup-plan`, `backup-run`, `backup-verify` (phase B1); `rejects` (reject check); `copies` (phase D1); `stage`, `undo`, `purge` (phase B2) | all |
+| File | Its one job |
+|---|---|
+| `lrclean/__init__.py` | Marks the package and holds its version |
+| `lrclean/__main__.py` | Starts the tool for `python -m lrclean` |
+| `lrclean/cli.py` | Parses the arguments, checks the roots against the tool folder and for links, dispatches the command, and maps an error to its exit code |
+| `lrclean/cli_common.py` | What the command modules share: the exit codes, the run context and the opening of the work database |
+| `lrclean/cli_analysis.py` | The commands `catalogs`, `inventory`, `hash`, `verify`, `report`, `rejects` and `copies` |
+| `lrclean/cli_backup.py` | The commands `backup-plan`, `backup-run` and `backup-verify` |
+| `lrclean/cli_mover.py` | The commands `stage`, `undo` and `purge`, and the sentence for each reason |
+| `lrclean/config.py` | Reads and checks `work/config.json` and returns the typed configuration |
+| `lrclean/paths.py` | Path rules: comparison, the form that Windows opens, file types, and whether a path lies inside a folder |
+| `lrclean/store.py` | The work database `work/lrclean.sqlite`: its schema, its opening, and the latest scans and catalogs |
+| `lrclean/outputs.py` | Writes a set of files of `out/` whole, the summary last |
+| `lrclean/catalogs.py` | Finds the catalogs, copies each one, reads the copy and stores what it holds; says whether Lightroom runs |
+| `lrclean/inventory.py` | Walks the roots and stores one row per photo, sidecar and container |
+| `lrclean/hashing.py` | Sample and full hashes, and whether a stored hash still belongs to its file (rule 9) |
+| `lrclean/scan_state.py` | What the stored scans and the disk say now: stale and appeared catalogs, coverage, and whether each root has a files scan with device numbers |
+| `lrclean/classify.py` | Decides coverage and the verdict of each library file |
+| `lrclean/verdict_views.py` | Report sections 3, 4 and 7 |
+| `lrclean/catalog_views.py` | Report sections 1, 2 and 8 |
+| `lrclean/backups.py` | Report section 5 and the decision of `verify` |
+| `lrclean/file_views.py` | Report sections 6, 9, 10 and 11 |
+| `lrclean/report_build.py` | Checks that the scans are fresh and builds the sections of the report |
+| `lrclean/report.py` | The names and columns of the report files, the text of `summary.md`, and the writing of the report |
+| `lrclean/backup_plan.py` | Plans the backup; writes and reads the manifests; checks the archive roots |
+| `lrclean/backup.py` | Checks a manifest, copies its rows and keeps the backup journal |
+| `lrclean/backup_verify.py` | Compares each source with its copy; writes and reads the verified list |
+| `lrclean/rejects.py` | Decides the verdict of each reject; holds the view of each catalog that `copies` reads too, and the freshness check of the flags (rule 25) |
+| `lrclean/reject_archive.py` | Reads the archive evidence of a file (rule 27) |
+| `lrclean/reject_twin.py` | Finds the identical files of a reject or a copy (rule 26a) |
+| `lrclean/reject_out.py` | The three outputs of the reject check |
+| `lrclean/copies.py` | Decides which unrecorded copies can leave (rules 46 to 48) |
+| `lrclean/copy_out.py` | The two outputs of the copies pass |
+| `lrclean/list_proof.py` | Writes and reads the proof in a list's summary: its scans and its SHA-256 |
+| `lrclean/mover_list.py` | Reads the approved removal list |
+| `lrclean/mover_gate.py` | The refusals of a whole run, and the two approvals |
+| `lrclean/mover_check.py` | Checks each file of a row against its archive copies and its twin |
+| `lrclean/mover_files.py` | Batch names, staged paths, volumes, and links on a path |
+| `lrclean/mover_journal.py` | Writes and reads the journal, places a step that did not finish, and writes the results file of a batch |
+| `lrclean/mover_seams.py` | The replaceable file operations, the folders a write is allowed in, the stall watch, and the reservation of the work folder |
+| `lrclean/mover_stage.py` | `stage`: moves the rows into staging |
+| `lrclean/mover_undo.py` | `undo`: moves them back |
+| `lrclean/mover_purge.py` | `purge`: checks the staged files again and deletes them |
+
+`tests/synth.py` and `tests/mover_world.py` build the synthetic photo trees and catalogs of the tests.
 
 ### Run configuration
 
