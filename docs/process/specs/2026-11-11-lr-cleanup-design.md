@@ -981,9 +981,10 @@ to 27, 29 and 30) are not repeated here; B2 checks their result again but does n
     reparse attribute alone, which a sync client's folders may carry), which would send the file to a folder that
     rule 38 never allowed. A file already restored is skipped (a second `undo` finds nothing to do and exits 0). A
     `begin` of `stage` with no `end` (a crash between the journal line and the rename) is placed by looking: the
-    original exists and the staged does not (nothing happened: skipped), the staged exists and the original does not
-    (it moved: restored as any staged file, with the journal's size and time), both or neither (its row is refused,
-    `unplaced`, reported, exit 6; `undo` goes on with the other rows). A `begin` of `purge` or `restore` with no
+    original exists and the staged does not (nothing happened: skipped, reason `never_moved`), the staged exists and
+    the original does not (it moved: restored as any staged file, with the journal's size and time), both or neither
+    (its row is refused, `unplaced`, reported, exit 6; `undo` goes on with the other rows). A `begin` of `purge` or
+    `restore` with no
     `end` is placed the same way: for `purge`, the file is gone (done) or present (not done); for `restore`, the
     file is at the original path (done) or at the staged path (not done). A purged file is gone: `undo` refuses
     every row of a family any file of which was purged (`purged`) and leaves its staged files staged; the owner
