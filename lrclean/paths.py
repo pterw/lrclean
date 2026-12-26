@@ -90,7 +90,8 @@ def file_key(path: str) -> str:
         return ""
     if bad_file_parts(tail):
         return ""
-    return ntpath.normcase(ntpath.normpath(plain))
+    # normcase also folds letters beyond U+FFFF, which NTFS keeps apart.
+    return re.sub("[\0-\uffff]+", lambda part: ntpath.normcase(part[0]), ntpath.normpath(plain))
 
 
 def fs_path(path: str) -> str:

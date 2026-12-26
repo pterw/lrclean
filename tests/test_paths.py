@@ -217,6 +217,7 @@ class FileKeyTests(unittest.TestCase):
             "a folder that ends in a dot": ("C:\\a.\\x", "C:\\a\\x"),
             "a name that ends in a space": ("C:\\a ", "C:\\a"),
             "the Kelvin sign and the letter k": ("C:\\wor\u212a\\x", "C:\\work\\x"),
+            "a Deseret capital and its small letter": ("C:\\\U00010400\\x", "C:\\\U00010428\\x"),
         }
         no_key = ("", "a\\b", "C:a", "C:", "\\a", "C:\\a\\..\\b", "C:\\a\\.\\b", "C:\\a:s", "C:\\a::$DATA",
                   "\\\\.\\C:\\a", "//?/C:/a", "\\\\?\\C:/a", "\\\\?\\C:\\a\\\\b", "C:\\a*b", "C:\\a\x1fb",
