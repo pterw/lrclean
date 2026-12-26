@@ -7,6 +7,7 @@ done by hand and are not repeated here.
 Contents: [Requirements](#requirements) · [Running](#running) · [Folders](#folders) ·
 [Configuration](#configuration-workconfigjson) · [Commands](#commands) · [Exit codes](#exit-codes) ·
 [The process, end to end](#the-process-end-to-end) · [Reject check verdicts](#reject-check-verdicts) ·
+[Report files](#report-files) ·
 [The rules in detail](#the-rules-in-detail) · [Common situations](#common-situations) · [Limits](#limits) ·
 [Tests](#tests)
 
@@ -91,7 +92,7 @@ Every command that changes something is a dry run unless given `--apply`.
 | Phase | Command | Reads | Writes |
 |---|---|---|---|
 | Report | `catalogs` | Every `.lrcat` under `catalog_roots` (as copies) | Snapshots in `work/catalogs/`, rows in the work database |
-| Report | `inventory` | The raw, JPEG and sidecar (`xmp`, `acr`) files under `library_roots` and `backup_roots`. Dots and spaces at the end of a name do not count for its type | Rows in the work database |
+| Report | `inventory` | The raw, JPEG and sidecar (`xmp`, `acr`) files under `library_roots` and `backup_roots`, and the size of each Lightroom data folder (`.lrdata`). Dots and spaces at the end of a name do not count for its type | Rows in the work database |
 | Report | `hash` | Files that need a sample or full hash (resumable) | Rows in the work database |
 | Report | `report` | The work database | `out/01_catalogs.csv` to `out/11_not_read.csv` and `out/summary.md` |
 | Report | `verify <folder>` | The raw files under the folder as you spell it, a dot or a space at its end included, and their copies on the backup roots, in full | Rows in the work database |
@@ -195,6 +196,26 @@ If a run is interrupted, run the same command again: the journal records every s
 | `changed_since_backup` | Changed after its backup copy was verified |
 | `no_archive_copy` | No verified copy on one of the archive drives |
 | `coverage_incomplete` | Some catalog could not be read, so nobody can say no catalog keeps it |
+
+## Report files
+
+`report` writes these files to `out/`. Read `summary.md` first. In the CSV files, the column `how_decided` says how each
+row was decided. No file of the report is a removal list.
+
+| File | What it lists |
+|---|---|
+| `summary.md` | What the tool could and could not read, then the totals of each CSV file |
+| `01_catalogs.csv` | Each catalog: its role, its status, its number of records, and why it could not be read |
+| `02_shoot_catalogs.csv` | Each shoot catalog: how many records of its photos and sidecars are present or not read (usually two records for one file), how many of those files are missing, its root folders, and the number of photos in those folders that no catalog records |
+| `03_safe_candidates.csv` | Photos that no catalog records and that are identical to a recorded photo. The file is empty while `summary.md` names a cause under "Limiting causes". |
+| `04_needs_your_eye.csv` | Files that you must look at: identical copies, two names of one file, files that changed after the scan, files that could not be compared, and files that wait until every catalog can be read |
+| `05_external_copies.csv` | Each folder group: how many raw files have a copy on the backup roots. It also counts the raw files that are only on a backup root. |
+| `06_raw_jpeg_pairs.csv` | Each folder: the JPEG files beside a raw file of the same name, their size, and how many of them a catalog records |
+| `07_large_unreferenced.csv` | Folders with photos that no catalog records and that match no other library file, largest first |
+| `08_missing.csv` | Photos and sidecars that the main catalog records and that the scans did not find: missing, on a drive that is not connected, or in a place that was not read |
+| `09_containers.csv` | Lightroom data folders (`.lrdata`): the type, the size, and whether Lightroom can build the folder again |
+| `10_loose_photos.csv` | Folders outside `photo_root` that hold photos |
+| `11_not_read.csv` | What the tool did not read: online-only files, unreadable folders, links, roots and catalogs |
 
 ## The rules in detail
 
