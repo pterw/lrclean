@@ -7,6 +7,7 @@ done by hand and are not repeated here.
 Contents: [Requirements](#requirements) · [Running](#running) · [Folders](#folders) ·
 [Configuration](#configuration-workconfigjson) · [Commands](#commands) · [Exit codes](#exit-codes) ·
 [The process, end to end](#the-process-end-to-end) · [Reject check verdicts](#reject-check-verdicts) ·
+[Held and refused rows](#held-and-refused-rows) · [Copies that stay](#copies-that-stay) ·
 [Report files](#report-files) ·
 [The rules in detail](#the-rules-in-detail) · [Common situations](#common-situations) · [Limits](#limits) ·
 [Tests](#tests)
@@ -197,6 +198,64 @@ If a run is interrupted, run the same command again: the journal records every s
 | `no_archive_copy` | No verified copy on one of the archive drives |
 | `coverage_incomplete` | Some catalog could not be read, so nobody can say no catalog keeps it |
 
+## Held and refused rows
+
+`stage` and `purge` hold a row that fails a check. `undo` refuses it. The other rows continue, and the command ends with
+exit 6. The output gives one of these reasons for each row. "Make the list again" means: run `catalogs`, then `rejects`.
+If you added a sidecar after the last `inventory`, run `inventory` before `rejects`. If you restored a photo from an
+archive drive, run `inventory` and `hash` before `rejects`.
+For a list of copies, run `catalogs`, `inventory`, `hash` and `copies`. Then approve the new list.
+
+An archive copy can differ from the photo on your drive. Then `backup-run` says `conflict`, or
+`out/backup-verified-<n>.csv` says `different`. To replace the archive copy:
+
+1. Open the photo on your drive. If it is damaged, stop and leave the archive copy: it can be the only good one.
+2. Move the archive copy to a folder outside the archive, and keep it.
+3. Run `backup-run` with `--apply`, then `backup-verify`.
+
+| Reason | Given by | What it means | What to do |
+|---|---|---|---|
+| `missing` | `stage` | The file or a sidecar is not in its folder, or it or the folder could not be read. | If an earlier batch staged the file, do nothing. If you moved the file, put it back. If the file or the folder cannot be read, make it readable and run the command again. In every other case, make the list again. |
+| `changed` | `stage` | The file or a sidecar changed after the list or the backup was made. | Do step 2 of the process again. If the archive copy differs, replace it as described above this table. Then make the list again. |
+| `placeholder` | `stage` | The file is online-only. Its content is not on this disk. | Do nothing: the tool never opens or moves it. To include it, download it with the sync client, then do step 2 of the process and make the list again. |
+| `name_ambiguous` | `stage` | Two names in the folder are the same except for upper and lower case, or for the way an accent is stored. | Rename one of the files in Lightroom or, if Lightroom does not show the file, in Explorer. Then do step 2 of the process again and make the list again. |
+| `shared_sidecar` | `stage` | Two rows of the list name the same sidecar. | Do nothing: both photos stay. The tool does not choose between them. |
+| `no_archive_copy` | `stage` | An archive drive has no verified copy of the file, or the copy changed after it was verified. | Connect both archive drives. Do step 2 of the process again. If the archive copy differs, replace it as described above this table. Then make the list again. |
+| `archive_mismatch` | `stage`, `purge` | The named archive copy is missing or different, or it is on the same drive as the file or as the other copy. | Connect both archive drives, and make sure that each archive root is on a drive of its own. If the row is staged, run `undo` first. Do step 2 of the process again. If the archive copy differs, replace it as described above this table. Then make the list again. |
+| `twin_mismatch` | `stage`, `purge` | The identical photo that stays is missing or different. | Leave this photo where it is. Check the identical photo that the output names, and restore it from an archive drive if it is gone or damaged. If this one is staged, run `undo`. Then make the list again. |
+| `read_error` | `stage`, `purge` | The named file could not be read. | Close other programs that use the file. Check that its drive is connected. Then run the command again. If the reason stays, the file or its drive may be damaged; the row is not moved or deleted. |
+| `other_volume` | `stage` | The tool folder is not on the same drive as the file. | Undo or purge every staged batch. Move the tool folder to the drive of the photos, then make the list again. |
+| `parent_link` | `stage`, `undo` | A folder on the path of the file is a junction or a symbolic link. | Put a real folder in place of the link, then run the command again. |
+| `staging_exists` | `stage` | A file is already at the place in the staging folder where this file would go, or that place could not be read. | Run `stage` again. Each run uses a new batch folder. |
+| `rename_failed` | `stage` | A file could not be moved. The files of the row were put back. | Close other programs that use the file, then run `stage` again. |
+| `rollback_failed` | `stage` | A file could not be moved, and the row could not be put back. The run stopped. | Run `undo <batch>` as a dry run, then with `--apply`. If `undo` refuses the row, read the journal that the output names. `out/stage-<batch>.csv` shows this row as `rename_failed` or `changed`. |
+| `family_incomplete` | `purge` | Not every file of the row is staged, or a step did not finish. | Run `undo <batch> --apply`, then make the list again. |
+| `staged_changed` | `undo`, `purge` | The staged file changed, or it could not be read. For `purge`, it can also be gone. | Close other programs that use the file and run the command again. If the reason stays, copy the photo from an archive drive by hand if you want it back. If files of the photo are still in the staging folder of the batch, do not delete them. |
+| `staged_missing` | `undo` | The staged file is gone. | Copy the photo from an archive drive by hand if you want it back. If files of the photo are still in the staging folder of the batch, do not delete them. |
+| `unplaced` | `undo`, `purge` | A step did not finish, and the disk does not show where the file is. | Connect the drive and run the command again. If the reason stays, read the original path and the staged path in the journal. If both files exist, move one of them to another folder by hand. If neither exists, copy the photo from an archive drive. |
+| `outside_folders` | `undo`, `purge` | The journal names a path outside `photo_root` or outside the staging folder. | Set `photo_root` to the folder it named when you staged the batch, and put the tool folder back in its place. Then run the command again. |
+| `purged` | `undo` | A file of the row was deleted by `purge`. | Copy the photo from an archive drive by hand if you want it back. If files of the photo are still in the staging folder of the batch, do not delete them. |
+| `parent_missing` | `undo` | The folder of the original file is gone or cannot be read. | If the folder is gone, make it again at the same path. If it cannot be read, make it readable. Then run `undo` again. |
+| `original_exists` | `undo` | A file is already at the original path, or the path could not be read. | If a file is there, move it to another folder. If the path cannot be read, make it readable. Then run `undo` again. |
+| `never_moved` | `undo` | The file is at its original path. `stage` never moved it. | Do nothing. This row is not an error. |
+
+## Copies that stay
+
+`out/copies-summary.md` counts the files that `copies` examined and did not put on the list, under the first of these
+reasons that applies.
+
+| Reason | What it means | What to do |
+|---|---|---|
+| `outside_photo_root` | The file is outside `photo_root`. | Do nothing: the tool moves only files inside `photo_root`. |
+| `placeholder` | The file is online-only. | Do nothing: the tool never opens or moves it. |
+| `recorded` | The main catalog or a shoot catalog records the file. | Do nothing. The identical photos that a catalog records are counted here too. |
+| `work` | A catalog holds develop work or a pick for the file, or its develop state cannot be read. | Do nothing: the photo stays. |
+| `sidecar` | A sidecar of the file is on the disk or in a catalog. | Do nothing: a copy with a sidecar stays. |
+| `twin_rejected` | The main catalog rejects an identical photo and keeps none. | Finish the reject first with steps 4 to 8 of the process. Then do step 9 again. |
+| `changed` | The file changed or went away after the last `inventory`, or it could not be read. | Run `inventory` and `hash`, then `copies`. |
+| `no_archive_copy` | An archive drive has no verified copy of the file, or the file or the copy changed after the backup. | Connect both archive drives. Do step 2 of the process again. If the archive copy differs, replace it as described in [Held and refused rows](#held-and-refused-rows). Then run `copies`. |
+| `no_keeper` | No identical photo is kept in the main catalog, and the file is not a copy of a reject that the reject check lets leave. | To keep one of the identical files, import it into the main catalog. Then do step 9 of the process again. |
+
 ## Report files
 
 `report` writes these files to `out/`. Read `summary.md` first. In the CSV files, the column `how_decided` says how each
@@ -280,7 +339,8 @@ the full text.
   not be read (`read_error`: another program holds it, a bad sector, a drive removed during the read). The row stays
   where it is and the other rows go on; read the named file and reason. The line under a held row names that file;
   for a `purge` row held on a file in staging (`family_incomplete`, for example) it is the staged path, while the row
-  keeps its original path as its name.
+  keeps its original path as its name. The table [Held and refused rows](#held-and-refused-rows) says what to do for
+  each reason.
 - **Exit 6, another mover is running in this tool folder**: a `stage --apply`, `undo --apply` or `purge --apply`
   already holds the work folder. Wait for it to finish, check its batch and journal, then run the command again.
 - **A photo kept at an old path**: its folder was renamed or moved, the drive with that path is not connected, or the
