@@ -38,17 +38,19 @@ def check_manifest(
     free_bytes=backup_plan.free_space,
     exists=os.path.exists,
 ) -> None:
-    """Validate manifest destination paths, uniqueness, and free space (rule 16); raise ManifestError on failure."""
-    real_root = os.path.realpath(archive_roots[n - 1])
-    real_libraries = [os.path.realpath(library) for library in library_roots]
+    """Validate manifest paths, uniqueness, and free space (rule 16); raise ManifestError on failure.
+
+    Source and destination must be absolute file paths. All disk checks use their literal names."""
+    real_root = os.path.realpath(paths.fs_path(archive_roots[n - 1]))
+    real_libraries = [os.path.realpath(paths.fs_path(library)) for library in library_roots]
     seen: set[str] = set()
     needed = 0
     for row in rows:
+        backup_plan.check_row_paths(row)
         if any(paths.is_inside(row.dest, library) for library in library_roots):
             raise ManifestError(f"dest is in a library root: {row.dest}")
         name = os.path.basename(os.path.normpath(row.dest))
-        # Windows drops a final dot or space and reads a colon as a stream: each can open the part file.
-        if name.endswith((".", " ")) or ":" in name or name.casefold().endswith(PART_SUFFIX):
+        if name.rstrip(". ").casefold().endswith(PART_SUFFIX):
             raise ManifestError(f"dest has the name of a part file: {row.dest} (source {row.source})")
         if paths.name_units(name + PART_SUFFIX) > paths.NAME_LIMIT:
             raise ManifestError(f"dest name too long for its part file: {row.dest} (source {row.source})")
@@ -154,6 +156,8 @@ def copy_row(
         except OSError:
             pass  # the part may stay; the next run removes it
         if isinstance(exc, OSError):
+            if paths.bad_part(row.source) or paths.bad_part(row.dest):  # an archive drive may refuse such a name
+                print(f"backup could not copy {row.source!r} to {row.dest!r}: {exc.strerror or exc}", file=sys.stderr)
             return FAILED, ""
         raise
 

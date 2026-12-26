@@ -274,16 +274,18 @@ class NotSelectedTest(Base):
 
 class CatalogFileTest(Base):
     def test_each_catalog_suffix_is_no_row_and_is_counted_for_every_root(self):
-        """GIVEN a selected folder containing all five Lightroom catalog suffixes and two archive roots
+        """GIVEN a selected folder containing all five Lightroom catalog suffixes, two of them also before a dot or a
+        space at the end of the name, and two archive roots
         WHEN plan_manifests runs
         THEN none becomes a row and catalog_files is counted on every root (Phase B1 backup-plan)."""
         self.make("shoot-a", "IMG_0001.ARW")
-        for name in ("a.lrcat", "a.lrcat-wal", "a.lrcat-shm", "a.lrcat.lock", "a.LRCAT-journal"):
+        for name in ("a.lrcat", "a.lrcat-wal", "a.lrcat-shm", "a.lrcat.lock", "a.LRCAT-journal", "b.lrcat.",
+                     "b.lrcat-wal "):
             self.make("shoot-a", name)
         self.scan()
         plan = self.plan(archive_roots=[self.arc, os.path.join(self.tmp, "arc-b")])
         self.assertEqual(self.sources(plan), ["shoot-a/IMG_0001.ARW"])
-        self.assertEqual([root.catalog_files for root in plan.roots], [5, 5])
+        self.assertEqual([root.catalog_files for root in plan.roots], [7, 7])
 
     def test_a_name_that_only_contains_or_begins_with_a_suffix_is_a_row(self):
         """GIVEN files whose names only contain or begin with a catalog suffix inside a selected folder

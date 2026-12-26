@@ -13,6 +13,7 @@ import re
 import shutil
 from collections import Counter
 from collections.abc import Sequence
+from pathlib import PureWindowsPath
 from types import SimpleNamespace
 from typing import NamedTuple
 
@@ -107,6 +108,14 @@ def check_archive_roots(
         if not volume or volume in seen:
             raise ValueError(f"archive root shares a volume or has none: {root}")
         seen[volume] = root
+
+
+def check_row_paths(row: Row) -> None:
+    """Require one absolute file path per endpoint, free of stream syntax and traversal (rule 16)."""
+    for side, path in (("source", row.source), ("dest", row.dest)):
+        if not paths.file_key(path):
+            raise ManifestError(f"{side} is not an absolute file path without streams or traversal: {path}"
+                                f" (source {row.source})")
 
 
 def archive_index(rows: Sequence[Row], archive_roots: list[str]) -> int:
@@ -256,7 +265,7 @@ def _list_folders(selected: dict[str, str], pruned, scandir, stat, attrs_of) -> 
                 key = _key(path)
                 left_out += key not in selected and key not in pruned
             elif entry.is_file(follow_symlinks=False):
-                if entry.name.casefold().endswith(CATALOG_SUFFIXES):
+                if entry.name.rstrip(". ").casefold().endswith(CATALOG_SUFFIXES):
                     catalog_files += 1
                     continue
                 row = _source_row(path, stat, attrs_of)
@@ -268,9 +277,11 @@ def _list_folders(selected: dict[str, str], pruned, scandir, stat, attrs_of) -> 
 
 
 def _root_plan(archive_root: str, listing: _Listing, photo_root: str, free_bytes) -> RootPlan:
-    """Build a `RootPlan` mapping `listing.rows` into `archive_root` relative to `photo_root`."""
+    """Build a `RootPlan` mapping `listing.rows` into `archive_root` relative to `photo_root`.
+
+    The path below `photo_root` is cut as it is spelled: `os.path.relpath` would drop a dot or a space at its end."""
     rows = [
-        row._replace(dest=os.path.join(archive_root, os.path.relpath(row.source, photo_root)))
+        row._replace(dest=os.path.join(archive_root, PureWindowsPath(row.source).relative_to(photo_root)))
         for row in listing.rows
     ]
     return RootPlan(

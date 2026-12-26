@@ -93,6 +93,27 @@ class AllowedTests(WorldCase):
             with self.subTest(kind=kind, case="slashes"):
                 self.assertTrue(mover_seams.allowed(self.folders, folder.replace("\\", "/") + "/f", kind))
 
+    def test_rule_38_containment_uses_literal_names_and_refuses_streams(self):
+        """GIVEN paths whose folder or name ends in a dot or a space, and a stream
+        WHEN allowed checks them
+        THEN `staging.` is another folder than `staging`, an odd name below the folder is allowed, and a stream is
+        refused, because the file calls open each name as it is spelled (Rule 38)."""
+        staging, photos = self.dirs["staging"], self.dirs["source"]
+        beside = os.path.join(staging + ".", "x")
+        self.assertEqual(os.path.abspath(beside), os.path.join(staging, "x"))  # what a check by `abspath` would see
+        cases = [
+            ("beside staging", beside, "staging", False),
+            ("beside staging, with the prefix", "\\\\?\\" + beside, "staging", False),
+            ("a folder ending in a dot", os.path.join(staging, "b.", "x"), "staging", True),
+            ("a folder ending in a space and a name in a dot", os.path.join(staging, "b ", "x."), "staging", True),
+            ("a stream", os.path.join(staging, "x:stream"), "staging", False),
+            ("beside the photo root", os.path.join(photos + ".", "x"), "source", False),
+            ("a photo ending in a space", os.path.join(photos, "x "), "source", True),
+        ]
+        for name, path, kind, expected in cases:
+            with self.subTest(name):
+                self.assertIs(mover_seams.allowed(self.folders, path, kind), expected)
+
     def test_rule_38_an_archive_root_and_a_backup_root_are_refused_for_every_kind(self):
         """GIVEN paths under archive or backup roots
         WHEN allowed checks any kind

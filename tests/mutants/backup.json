@@ -97,8 +97,18 @@
       "edits": [
         {
           "file": "lrclean/backup.py",
-          "old": "if name.endswith((\".\", \" \")) or \":\" in name or name.casefold().endswith(PART_SUFFIX):",
+          "old": "if name.rstrip(\". \").casefold().endswith(PART_SUFFIX):",
           "new": "if False:"
+        }
+      ]
+    },
+    {
+      "name": "unsafe manifest endpoint accepted",
+      "edits": [
+        {
+          "file": "lrclean/backup.py",
+          "old": "        backup_plan.check_row_paths(row)",
+          "new": "        pass"
         }
       ]
     },

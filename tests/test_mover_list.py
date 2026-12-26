@@ -185,19 +185,25 @@ class ReadListTest(unittest.TestCase):
         self.assertEqual([r.source for r in rows], ["C:/p/a.arw", "C:/p/b.arw"])
         self.assertEqual(rows[0].sidecars, ("c:\\P\\A.ARW",))
 
-    def test_rule32_bad_names_refused_in_every_path_column(self):
-        """GIVEN trailing dots, trailing spaces, streams, or extra colons in any path column
+    def test_rule32_exact_file_names_and_invalid_syntax_in_every_path_column(self):
+        """GIVEN names that end in a dot or a space, and streams or '.' and '..' parts, in any path column
         WHEN read_list parses
-        THEN Rule 32 raises ListError."""
-        bad = ("C:/p/a.arw.", "C:/p/a.arw ", "C:/p/a.arw:stream", "C:/p/dir./a.arw", "C:/p /a.arw", "C:/p/a:b.arw")
+        THEN each name comes back as it is spelled and each path that names no exact file raises ListError, so one
+        photo with an odd name does not refuse the list and no edited row reaches another file (Rule 32)."""
+        exact = ("C:/p/a.arw.", "C:/p/a.arw ", "C:/p/dir./a.arw", "C:/p /a.arw")
+        bad = ("C:/p/a.arw:stream", "C:/p/a:b.arw", "C:/p/../a.arw", "C:/p/./a.arw")
         columns = {
-            "source": lambda p: entry(p),
-            "sidecar": lambda p: entry("C:/p/ok.arw", "C:/p/ok.xmp;" + p),
-            "dest_1": lambda p: entry("C:/p/ok.arw", d1=p),
-            "dest_2": lambda p: entry("C:/p/ok.arw", d2=p),
-            "twin": lambda p: entry("C:/p/ok.arw", twin=p),
+            "source": (lambda p: entry(p), lambda row: row.source),
+            "sidecar": (lambda p: entry("C:/p/ok.arw", "C:/p/ok.xmp;" + p), lambda row: row.sidecars[1]),
+            "dest_1": (lambda p: entry("C:/p/ok.arw", d1=p), lambda row: row.dests[0]),
+            "dest_2": (lambda p: entry("C:/p/ok.arw", d2=p), lambda row: row.dests[1]),
+            "twin": (lambda p: entry("C:/p/ok.arw", twin=p), lambda row: row.twin),
         }
-        for column, build in columns.items():
+        for column, (build, cell) in columns.items():
+            for name in exact:
+                with self.subTest(column=column, name=name):
+                    row, = read([build(name)])
+                    self.assertEqual(cell(row), name)
             for name in bad:
                 with self.subTest(column=column, name=name), self.assertRaises(ListError):
                     read([build(name)])

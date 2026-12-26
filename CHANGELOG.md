@@ -21,6 +21,8 @@
 - Fixed: photos and sidecars whose name ends in a dot or a space are now inventoried by their type, and a folder
   that holds only such photos is selected for the backup. A sidecar holds its photo, and the report pairs a raw
   with its JPEG, past the same ends (#32).
+- Fixed: files and folders whose names end in a dot or a space are backed up, staged, restored and purged under those
+  exact names. Before, the backup left them out or stopped (#32).
 - Fixed: a configured root or `--base` with a folder name ending in a dot or a space is refused (exit 2) instead of
   naming another folder.
 - Fixed: `verify` answers for the folder as it is spelled and no longer for a neighbour without the dot or the space at

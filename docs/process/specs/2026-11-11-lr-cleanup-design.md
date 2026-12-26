@@ -321,11 +321,10 @@ The key is optional for the phase A subcommands and required by the three below.
     to approve until the folder is listed or the owner accepts its absence.
   - Each selected folder is listed afresh. Every regular file directly in it becomes a row, whatever its type,
     except a Lightroom catalog file (a name ending in `.lrcat`, `.lrcat-wal`, `.lrcat-shm`, `.lrcat.lock` or
-    `.lrcat-journal`, ignoring case): it is never a row, and the summary counts it. Catalogs are archived by their
-    own rule (R5, R23).
-    Subfolders are not descended: one that holds a photo or a video is selected by itself, any other is
-    counted in the summary as left out. Links and junctions are not followed. The tool's own folder is never
-    selected.
+    `.lrcat-journal`, ignoring case and any dots or spaces after it): it is never a row, and the summary counts it.
+    Catalogs are archived by their own rule (R5, R23). Subfolders are not descended: one that holds a photo or a video
+    is selected by itself, any other is counted in the summary as left out. Links and junctions are not followed. The
+    tool's own folder is never selected.
   - A plan is made afresh and holds every selected folder, those an earlier backup copied included. A rerun of
     `backup-run` then copies only what is not there yet (rules 18 and 20), and `backup-verify` reads every row
     again, so the verified list is not older than its manifest, as rule 27 of the reject check asks. Before a
@@ -333,7 +332,8 @@ The key is optional for the phase A subcommands and required by the three below.
     the new plan until `backup-verify` has run on every new manifest, rule 27 holds every archive row, and the
     reject check is not run.
   - A placeholder (rule 7) becomes a row with action `skip_placeholder` and is never opened.
-  - The destination is the archive root joined with the file's path relative to `photo_root`.
+  - The destination is the archive root joined with the file's path relative to `photo_root`. Each name in it keeps
+    its exact spelling, a dot or a space at its end included.
   - Columns: `source`, `dest`, `bytes`, `mtime_ns`, `action` (`copy` or `skip_placeholder`), `reason`.
   - The summary gives, per archive root: folders, files, bytes, placeholders skipped, subfolders left out,
     catalog files left out, and the free space of the destination volume. Once for the plan it gives the
@@ -354,15 +354,16 @@ Each rule gets one test that names it.
 
 16. **Approved destinations only.** `backup-run` refuses the whole manifest, before any write, when a `dest` is
     not inside a configured archive root, is inside a library root, or when two rows share a `dest`; and when
-    the bytes to copy exceed the free space of the destination volume. It also refuses when the last component
-    of a `dest` ends in `.lrclean-part` (in any letter case), ends in a dot or a space, or holds a colon: Windows
-    opens each of those as another file, among them the part file of rule 19, whose cleanup would then delete a
-    destination. It also refuses a `dest` whose last component plus `.lrclean-part` is longer than 255 UTF-16 code
-    units (a name of 243 units or more; a character outside the Basic Multilingual Plane counts 2): the part file
-    of rule 19 could not be created. The planner still lists every file but a catalog file (a folder is copied
-    whole), so such a file must be renamed in the library before its manifest can run. `backup-run` also refuses
-    a `dest` that, with links resolved (a junction or a symbolic link followed in the part of the path that
-    exists, the `dest` itself included), is not inside its archive root or is inside a library root, both also
+    the bytes to copy exceed the free space of the destination volume. It also refuses a `source` or a `dest` that is
+    not an absolute file path, or that holds a stream (a colon), a device name space or a `.` or `..` part. A name
+    that ends in a dot or a space is kept as it is spelled. It also refuses when the last component of a `dest` ends
+    in `.lrclean-part`, in any letter case and also before dots or spaces: it could be the part file of rule 19, whose
+    cleanup would then delete a destination. It also refuses a `dest` whose last component plus `.lrclean-part` is
+    longer than 255 UTF-16 code units (a name of 243 units or more; a character outside the Basic Multilingual Plane
+    counts 2): the part file of rule 19 could not be created. The planner still lists every file but a catalog file (a
+    folder is copied whole), so such a file must be renamed in the library before its manifest can run. `backup-run`
+    also refuses a `dest` that, with links resolved (a junction or a symbolic link followed in the part of the path
+    that exists, the `dest` itself included), is not inside its archive root or is inside a library root, both also
     with links resolved: the copy would be written where the link leads, and an existing `dest` that is a link
     would have its modification time set on the file the link leads to. A `dest` that, so resolved, is its archive
     root itself (a junction inside the root that leads back to it) is refused too: a copy is a file below the root,
@@ -401,8 +402,10 @@ Each rule gets one test that names it.
     it copies that row. `--stall-seconds` takes only a finite number greater than 0; anything else is a usage
     error before the manifest is read.
 23. **Exit codes.** `0` every row is verified, already there or a skipped placeholder; `2` configuration or
-    manifest refused; `5` stalled; `6` finished with a `conflict`, `changed`, `failed` or `dest_placeholder`
-    row. `backup-verify` exits `0` only when every `copy` row is identical on both sides.
+    manifest refused; `5` stalled; `6` finished with a `conflict`, `changed`, `failed` or `dest_placeholder` row. A
+    failed copy of a name that ends in a dot or a space is named on stderr with its cause. `backup-verify` refuses a
+    manifest with an unsafe path as rule 16 does (exit 2), and exits `0` only when every `copy` row is identical on
+    both sides.
 
 ### Verification
 
@@ -761,11 +764,11 @@ to 27, 29 and 30) are not repeated here; B2 checks their result again but does n
     `n` the number of `archive_roots` (at least two); any other header, an unreadable row or a negative size is
     refused with exit 2. A list in which one path (compared as in rule 35) appears twice as a `source`, or as the
     `source` of one row and a sidecar of another, is refused the same way. A sidecar that two rows both list holds
-    both rows (`shared_sidecar`, rule 36); the other rows go on. A name ending in a dot or a space, or holding a
-    colon, cannot reach the list (B1 rule 16 gives it no archive copy); if one does, the list is refused. B2 never
-    edits, sorts or extends the list, and never moves a path the list does not name (a file or a sidecar of a row,
-    nothing else). Rule 52 admits one more list, `out/copy-removal-list.csv`, and rule 53 one more refusal. A list
-    of no row stages nothing and exits 0.
+    both rows (`shared_sidecar`, rule 36); the other rows go on. A name may end in a dot or a space. A list with a
+    path that holds a stream (a colon), a device name space or a `.` or `..` part is refused. B2 never edits, sorts or
+    extends the list, and never moves a path the list does not name (a file or a sidecar of a row, nothing else). Rule
+    52 admits one more list, `out/copy-removal-list.csv`, and rule 53 one more refusal. A list of no row stages
+    nothing and exits 0.
 33. **Refusals of the whole run.** `stage` and `purge` refuse the whole run, before they read a file's content or
     write anything, in this order, with the exit code named: the list is not `out/reject-removal-list.csv` or its
     SHA-256 is not the approved one (2, rule 32, before any other read; the message prints the SHA-256 computed, so
@@ -790,18 +793,19 @@ to 27, 29 and 30) are not repeated here; B2 checks their result again but does n
     wrongly is refused (exit 2) until the spelling is corrected. It does not refuse a linked root at the start. It still
     refuses a row with a link on the way from `photo_root` down, `photo_root` included (`parent_link`, rule 40). It
     keeps the link test of rule 38 and, for `undo --apply`, the reservation below, which refuses it while another
-    mover apply runs in the tool folder. A refusal changes nothing, in `out/` included, and says what to run. The configuration refusals, with the link check of the four required roots, run before the
-    tool-folder link test of rule 38, which comes before every refusal above (a linked `archive_roots` is refused with
-    the archive roots), and, for `stage` and `purge`, every refusal that needs no database (approval, archive roots,
-    configuration, Lightroom) runs before the work database is opened. After those configuration and link checks, and
-    before a mover command reads its list or journal or decides from either, an `--apply` run of `stage`, `undo` or
-    `purge` reserves the tool folder's `work` directory (rule 38). The reservation spans the whole command, including
-    the last journal and results writes, pruning and error recovery, and is released on return, error or process
-    termination, except while a worker started by `watch` still runs (rule 38). Contention is exit 6, names the command
-    and advises letting the other mover finish and checking the batch before retrying, and changes nothing; it takes
-    precedence over an invalid approval or a missing journal, which are refused with exit 2 only once the reservation is
-    held. Inability to establish the guard (the work directory cannot be stat-ed, its file index is zero, or the system
-    gives no mutex) is exit 6 naming the cause and has no command effects. A dry run bypasses the reservation and may
+    mover apply runs in the tool folder. A refusal changes nothing, in `out/` included, and says what to run. The
+    configuration refusals, with the link check of the four required roots, run before the tool-folder link test of
+    rule 38, which comes before every refusal above (a linked `archive_roots` is refused with the archive roots), and,
+    for `stage` and `purge`, every refusal that needs no database (approval, archive roots, configuration, Lightroom)
+    runs before the work database is opened. After those configuration and link checks, and before a mover command
+    reads its list or journal or decides from either, an `--apply` run of `stage`, `undo` or `purge` reserves the tool
+    folder's `work` directory (rule 38). The reservation spans the whole command, including the last journal and
+    results writes, pruning and error recovery, and is released on return, error or process termination, except while
+    a worker started by `watch` still runs (rule 38). Contention is exit 6, names the command and advises letting the
+    other mover finish and checking the batch before retrying, and changes nothing; it takes precedence over an
+    invalid approval or a missing journal, which are refused with exit 2 only once the reservation is held. Inability
+    to establish the guard (the work directory cannot be stat-ed, its file index is zero, or the system gives no
+    mutex) is exit 6 naming the cause and has no command effects. A dry run bypasses the reservation and may
     see a changing state.
 34. **Fresh evidence (rule 25 again).** A run is stale when the removal list was made from scans that are not the
     latest ones. `stage` therefore requires `out/rejects-summary.md` to exist (the reject check removes it before it
@@ -873,14 +877,14 @@ to 27, 29 and 30) are not repeated here; B2 checks their result again but does n
     volume of the staging folder (R1). It never writes to an archive root, a backup root or the unreliable drive
     (R11): every other file is opened for reading only, and `undo` refuses to write outside the folders above even
     for a journal that names one. Every path B2 writes is tested against these folders before the call, so a wrong
-    path is a refusal, not a write. That test reads the spelling of a path, so the folders themselves must be what
-    they say: when the tool's folder, `work`, `work/staging`, `work/journal` or `out` exists and is a junction or a
-    symbolic link, `stage`, `undo` and `purge` refuse the run, exit 2, before anything is written; `stage` and
-    `purge` do so before the work database is opened (`undo` never opens it; `catalogs` checks for a link and for
-    Lightroom before it opens or creates it, rule 6).
-    The six folders (these five and `work/catalogs`, rule 6) are tested for a link before `work/catalogs` is
-    listed, so a link is named as a link even when its target cannot be listed; a folder that is no link and
-    cannot be listed is refused as in rule 6.
+    path is a refusal, not a write. That test compares each name as it is spelled, so `staging.` is another folder
+    than `staging`, and it refuses a stream, a device name space and a `.` or `..` part. It does not follow links, so
+    the folders themselves must be what they say: when the tool's folder, `work`, `work/staging`, `work/journal` or
+    `out` exists and is a junction or a symbolic link, `stage`, `undo` and `purge` refuse the run, exit 2, before
+    anything is written; `stage` and `purge` do so before the work database is opened (`undo` never opens it;
+    `catalogs` checks for a link and for Lightroom before it opens or creates it, rule 6). The six folders (these five
+    and `work/catalogs`, rule 6) are tested for a link before `work/catalogs` is listed, so a link is named as a link
+    even when its target cannot be listed; a folder that is no link and cannot be listed is refused as in rule 6.
     B2 creates no lock file: the reservation of rule 33 is a Windows named mutex
     `Global\lrclean-mover-<volume>-<file index>` for the existing `work` directory, identified by its `st_dev` and
     full `st_ino` as plain decimal integers and never by path spelling, batch, user or command. Only the creator
@@ -940,8 +944,8 @@ to 27, 29 and 30) are not repeated here; B2 checks their result again but does n
     that a crash left partly purged: it lists what is still staged, the owner approves that set's SHA-256 as before,
     and every check below runs again for the files left. Every file of the family that is left is checked first, in
     full: the staged file exists with the journal's size, time and file index and is not an online-only placeholder
-    (R4), its SHA-256 is the journal's, every
-    destination named by the journal is a file inside its archive root, now of that size and hashing to the same
+    (R4), its SHA-256 is the journal's, every destination named by the journal, and the twin, is a path that rule 38
+    could compare; each destination is a file inside its archive root, now of that size and hashing to the same
     SHA-256, and the twin, when the row has one, still exists with that hash. The staged file, each destination and
     the twin are pairwise different files (`st_dev`, `st_ino`), and each destination lies on another volume than the
     staged file and than every other destination, as at `stage` (rule 35). The first `begin` of a row (rule 39) gave
@@ -962,10 +966,10 @@ to 27, 29 and 30) are not repeated here; B2 checks their result again but does n
     when it was hashed; otherwise the row is held with that file's reason and nothing of it is deleted. Then, per
     row, the sidecars are deleted first and the reject last, each as a `begin` line, `os.remove`, an `end` line: the
     deletion is permanent, not a trip to the Recycle Bin (which would free no space). Empty folders below
-    `work/staging/<batch>/` are then removed, and nothing else. The purge set's SHA-256 is that of the sorted lines
-    `<staged path>\t<sha256>\n` of the files the dry run lists; `--apply` refuses (exit 2) when it differs from
-    `--approved-sha256`, so what is deleted is what the owner read. Each command places each journal entry once
-    (rule 40); the files listed, the SHA-256 and the deletions all use those same placements.
+    `work/staging/<batch>/` are then removed under their exact names, and nothing else. The purge set's SHA-256 is
+    that of the sorted lines `<staged path>\t<sha256>\n` of the files the dry run lists; `--apply` refuses (exit 2)
+    when it differs from `--approved-sha256`, so what is deleted is what the owner read. Each command places each
+    journal entry once (rule 40); the files listed, the SHA-256 and the deletions all use those same placements.
 42. **A dry run changes nothing.** Without `--apply`, B2 creates no file or folder anywhere, opens the work
     database read-only without creating, migrating or checkpointing it, and renames and removes nothing (known limit:
     when a crash left a `-wal`, SQLite rewrites the `-shm` index, or creates it when it is missing; the database and

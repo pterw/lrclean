@@ -108,7 +108,8 @@ def _verify(path, size, dests, twin, *, expect, roots, ctx, tick, hash_content, 
         sha = digest(path)
         if expect and sha != expect:
             return "staged_changed", path
-        stray = next((d for d, r in zip(dests, roots) if not paths.is_inside(d, r, below_only=True)), "")
+        stray = next((d for d, r in zip(dests, roots)
+                      if not paths.file_key(d) or not paths.is_inside(d, r, below_only=True)), "")
         if len(dests) != len(roots) or stray:
             return "archive_mismatch", stray or path
         copies = []
@@ -118,7 +119,7 @@ def _verify(path, size, dests, twin, *, expect, roots, ctx, tick, hash_content, 
                 return "archive_mismatch", dest
             copies.append(copy)
             seen.append(Seen(dest, "archive_mismatch", copy))
-        twin_st = _sound_copy(ctx, twin, size, digest, sha) if twin else None
+        twin_st = _sound_copy(ctx, twin, size, digest, sha) if paths.file_key(twin) else None
         if twin and twin_st is None:
             return "twin_mismatch", twin
         if twin:

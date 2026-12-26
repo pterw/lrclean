@@ -38,8 +38,8 @@ class CheckManifestTest(unittest.TestCase):
         for folder in (self.arc, self.arc2, self.lib):
             os.makedirs(folder)
 
-    def _row(self, dest, size=5, action="copy"):
-        return Row(os.path.join(self.lib, "shoot-a", "IMG_0001.ARW"), dest, size, 7, action, "")
+    def _row(self, dest, size=5, action="copy", source=None):
+        return Row(source or os.path.join(self.lib, "shoot-a", "IMG_0001.ARW"), dest, size, 7, action, "")
 
     def _check(self, rows, *, archive_roots=None, library_roots=None, free=10**9, exists=os.path.exists):
         roots = archive_roots or [self.arc]
@@ -76,10 +76,11 @@ class CheckManifestTest(unittest.TestCase):
                 self._check(rows, archive_roots=[self.arc, self.arc2] if name == "other archive root" else None)
         self.assertEqual(_listing(self.top), before)
 
-    def test_rule18_dest_named_like_a_part_file_is_refused_by_its_last_component_only(self):
-        """GIVEN dests with .lrclean-part, trailing dot/space, colon, or >=243 UTF-16 units,
+    def test_rule16_valid_literal_destinations_are_distinct_from_part_names_and_streams(self):
+        """GIVEN dests with .lrclean-part, a dot or a space at the end of a name, a colon, or >=243 UTF-16 units,
         WHEN check_manifest validates them,
-        THEN only matching last components and over-limit names raise ManifestError (Rule 16, docs/guide.md)."""
+        THEN a name that ends in a dot or a space passes as it is spelled, and only part names, streams and names over
+        the limit raise ManifestError, because each could open or need another file (Rule 16, docs/guide.md)."""
         shoot = os.path.join(self.arc, "shoot-a")
         astral_fits = "\U0001F4F7" * 121
         astral_too_long = "\U0001F4F7" * 122
@@ -88,14 +89,15 @@ class CheckManifestTest(unittest.TestCase):
             "suffix in another case": (os.path.join(shoot, "IMG_0001.ARW.LRCLEAN-PART"), True),
             "text in the middle": (os.path.join(shoot, "IMG_0001.lrclean-part.bak"), False),
             "folder component with the suffix": (os.path.join(shoot, "x.lrclean-part", "IMG_0001.ARW"), False),
-            "name ending in a dot": (os.path.join(shoot, "IMG_0001.ARW."), True),
-            "name ending in a space": (os.path.join(shoot, "IMG_0001.ARW "), True),
+            "name ending in a dot": (os.path.join(shoot, "IMG_0001.ARW."), False),
+            "name ending in a space": (os.path.join(shoot, "IMG_0001.ARW "), False),
             "suffix then a dot": (os.path.join(shoot, "IMG_0001.ARW.lrclean-part."), True),
             "suffix then a space": (os.path.join(shoot, "IMG_0001.ARW.lrclean-part "), True),
             "colon, a stream": (os.path.join(shoot, "a.ARW:x"), True),
             "colon, the data stream": (os.path.join(shoot, "a.ARW::$DATA"), True),
             "dot and space in the middle": (os.path.join(shoot, "my photo.v2.ARW"), False),
             "folder component ending in a dot": (os.path.join(shoot, "x.", "IMG_0001.ARW"), False),
+            "folder component ending in a space": (os.path.join(shoot, "x ", "IMG_0001.ARW"), False),
             "243 ASCII characters": (os.path.join(shoot, "a" * 243), True),
             "242 ASCII characters": (os.path.join(shoot, "a" * 242), False),
             "121 astral characters": (os.path.join(shoot, astral_fits), False),
@@ -113,6 +115,29 @@ class CheckManifestTest(unittest.TestCase):
                     self._check(rows)
         self.assertNotEqual(paths.name_units(astral_fits), len(astral_fits))
         self.assertNotEqual(paths.name_units(astral_too_long), len(astral_too_long))
+
+    def test_rule16_sources_accept_literal_endings_and_refuse_streams_and_traversal(self):
+        """GIVEN sources whose names end in a dot or a space, and sources that are relative, a stream or climb,
+        WHEN check_manifest validates them,
+        THEN the exact names pass and each other one raises ManifestError that names it, because a manifest edited by
+        hand must not make the backup read another file (Rule 16)."""
+        dest = os.path.join(self.arc, "shoot-a", "IMG_0001.ARW")
+        cases = {
+            "folder ending in a dot": (os.path.join(self.lib, "shoot-a.", "IMG_0001.ARW"), False),
+            "name ending in a space": (os.path.join(self.lib, "shoot-a", "IMG_0001.ARW "), False),
+            "relative": (os.path.join("shoot-a", "IMG_0001.ARW"), True),
+            "a stream": (os.path.join(self.lib, "shoot-a", "IMG_0001.ARW:x"), True),
+            "a climb": (os.path.join(self.lib, "..", "lib", "IMG_0001.ARW"), True),
+        }
+        for name, (source, refused) in cases.items():
+            with self.subTest(name):
+                rows = [self._row(dest, source=source)]
+                if refused:
+                    with self.assertRaises(ManifestError) as caught:
+                        self._check(rows)
+                    self.assertIn(source, str(caught.exception))
+                else:
+                    self._check(rows)
 
     def test_rule16_dest_in_library_root_raises_even_inside_an_archive_root(self):
         """GIVEN a dest inside a library root (directly or via a junction) under an archive root,

@@ -2,6 +2,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import tempfile
 import unittest
 
@@ -45,7 +46,7 @@ class MoverTreeCase(E2eCase):
         return self.world.main("stage", self.list_path, "--approved-sha256", approval or self.approval(), *flags)
 
     def files(self, *roots):
-        found = listing([root for root in roots if os.path.isdir(root)], None)
+        found = listing(["\\\\?\\" + root for root in roots if os.path.isdir(root)], None)  # exact names
         return {paths.norm(path): rest for path, *rest in found if rest[-1]}  # files only: a folder has no digest
 
     def tree(self):
@@ -107,11 +108,12 @@ class MoverEndToEndTests(MoverTreeCase):
         os.makedirs(self.cats)
         root = self.photos.replace("\\", "/") + "/"
 
-        def entry(folder, base, *, pick=-1.0, sidecars=""):
-            return {"root": root, "root_relative": None, "folder": f"{folder}/", "base": base, "ext": "ARW",
+        def entry(folder, base, *, ext="ARW", pick=-1.0, sidecars=""):
+            return {"root": root, "root_relative": None, "folder": f"{folder}/", "base": base, "ext": ext,
                     "sidecars": sidecars, "pick": pick, "developed": None, "developed_ex": -1.0}
 
-        recorded = [entry("shoot-a", "IMG_0001", sidecars="xmp"), entry("shoot-a", "IMG_0002"),
+        self.entry = entry
+        self.recorded = recorded = [entry("shoot-a", "IMG_0001", sidecars="xmp"), entry("shoot-a", "IMG_0002"),
                     entry("shoot-a", "IMG_0003", pick=0.0), entry("other", "IMG_0004")]
         synth.make_catalog(self.shoot, recorded)
         synth.make_catalog(self.live, recorded)
@@ -125,6 +127,77 @@ class MoverEndToEndTests(MoverTreeCase):
         """The real commands, `catalogs` to `rejects`, with every file backed up and verified on both roots."""
         self.archived()
         self.assertEqual(self.backup_cli("rejects"), (0, ""))
+
+    def add_exact(self, files, rejected):
+        """Write photos under exact names, which only the extended prefix can make, and record `rejected` in both
+        catalogs as rejects; `rejected` holds (folder, base, ext)."""
+        self.addCleanup(shutil.rmtree, "\\\\?\\" + self.top)  # the plain removal cannot open such a name
+        synth.make_tree("\\\\?\\" + self.photos, files)
+        for catalog in (self.shoot, self.live):
+            os.remove(catalog)
+            synth.make_catalog(catalog, [*self.recorded, *(self.entry(folder, base, ext=ext)
+                                                           for folder, base, ext in rejected)])
+
+    def test_literal_photo_endings_survive_the_whole_backup_and_mover_chain(self):
+        """GIVEN rejects whose folder and file names end in a dot or a space, beside photos under the plain names
+        WHEN backup, stage, undo, stage and purge run end-to-end
+        THEN each reject is copied, moved, restored and deleted under its exact name, no neighbour and no archive copy
+        changes, and no staged folder is left (Rules 4, 16, 38 and 41, #32)."""
+        rejects = ("other./IMG_0171.ARW.", "other./IMG_0172.ARW ")
+        neighbours = ("other./IMG_0171.ARW", "other./IMG_0172.ARW", "other/IMG_0171.ARW")
+        self.add_exact({rel: b"%d" % n * (170 + n) for n, rel in enumerate((*rejects, *neighbours), start=1)},
+                       [("other.", "IMG_0171", "ARW."), ("other.", "IMG_0172", "ARW ")])
+        self.check_rejects()
+        listed = {paths.norm(self.world.path(rel)) for rel in rejects}
+        rows = read_csv(self.list_path)
+        self.assertEqual({paths.norm(row["source"]) for row in rows}, listed | {paths.norm(p) for p in self.raws})
+        before = self.tree()
+        for rel in (*rejects, *neighbours):
+            here = before[paths.norm(self.world.path(rel))]
+            for root in self.archives:
+                self.assertEqual(before[paths.norm(os.path.join(root, *rel.split("/")))], here, rel)
+        self.assertEqual(self.stage(None, "--apply")[0], 0)
+        staged = {line["original"]: line["staged"] for line in self.journal(BATCH) if line["event"] == "begin"}
+        self.assertLess(listed, set(staged))
+        self.assertEqual(self.tree(), {**{p: v for p, v in before.items() if p not in staged},
+                                       **{staged[p]: before[p] for p in staged}})
+        self.assertEqual(self.world.main("undo", BATCH, "--apply")[0], 0)
+        self.assertEqual(self.tree(), before)
+        self.world.now = lambda: SECOND_BATCH_NOW
+        self.assertEqual(self.stage(None, "--apply")[0], 0)
+        self.assertEqual(self.purge_with_approval(SECOND_BATCH), 0)
+        self.assertEqual(self.tree(), {p: v for p, v in before.items() if p not in staged})
+        self.assertEqual(os.listdir(os.path.join(self.staging, SECOND_BATCH)), [])
+
+    def test_a_failed_literal_archive_name_yields_no_archive_evidence_for_that_photo(self):
+        """GIVEN an archive drive that refuses the name of a folder ending in a space
+        WHEN backup-run, backup-verify and rejects run
+        THEN backup-run names the file and the cause and copies the rest, and the photo stays off the removal list
+        while the others are on it, because it has no copy on that drive (Rules 23 and 29, #32)."""
+        self.add_exact({"other /IMG_0173.ARW": b"7" * 173}, [("other ", "IMG_0173", "ARW")])
+        photo = self.world.path("other /IMG_0173.ARW")
+        dest = os.path.join(self.archives[0], "other ", "IMG_0173.ARW")
+
+        def rename(source, target):
+            if paths.norm(target) == paths.norm(dest):
+                raise OSError(22, "the drive refuses this name")
+            os.rename(source, target)
+        self.run_steps("catalogs", "inventory", "hash")
+        self.assertEqual(self.backup_cli("backup-plan"), (0, ""))
+        first, second = (self.out(f"backup-manifest-{n}.csv") for n in (1, 2))
+        code, err = self.backup_cli("backup-run", first, "--apply", rename=rename)
+        self.assertEqual(code, 6)
+        self.assertIn(repr(photo), err)
+        self.assertIn("the drive refuses this name", err)
+        self.assertEqual(self.backup_cli("backup-verify", first)[0], 6)
+        self.assertEqual(self.backup_cli("backup-run", second, "--apply"), (0, ""))
+        self.assertEqual(self.backup_cli("backup-verify", second), (0, ""))
+        copied = [{path.removeprefix(paths.norm(root)) for path in self.files(root)} for root in self.archives]
+        self.assertEqual(copied[1] - copied[0], {"/other /img_0173.arw"})
+        self.assertEqual(copied[0] - copied[1], set())  # no part file either
+        self.assertEqual(self.backup_cli("rejects"), (0, ""))
+        self.assertEqual({paths.norm(row["source"]) for row in read_csv(self.list_path)},
+                         {paths.norm(p) for p in self.raws})
 
     def test_a_list_edited_by_one_byte_is_exit_2_with_the_old_approval_rule_32(self):
         """GIVEN a verified reject-removal-list.csv edited by one byte after approval

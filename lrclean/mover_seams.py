@@ -190,11 +190,6 @@ def new_ctx(seams: Seams, folders: Folders, base: str, batch: str) -> Ctx:
     return Ctx(seams, folders, base, batch, threading.Event())
 
 
-def _key(path: str) -> str:
-    """Return the normalized absolute path key for `path`."""
-    return paths.norm(os.path.abspath(path))
-
-
 def _folder(folders: Folders, kind: str):
     """Return the configured folder root for `kind`, or None if `kind` is unknown."""
     return {"journal": os.path.join(folders.base, "work", "journal"),
@@ -204,12 +199,16 @@ def _folder(folders: Folders, kind: str):
 
 
 def allowed(folders: Folders, path: str, kind: str) -> bool:
-    """Decide whether absolute `path` lies within the folder allowed for `kind`; returns bool."""
+    """Decide whether absolute `path` lies within the folder allowed for `kind` (rule 38); returns bool.
+
+    Each name is compared as it is spelled, because `fs_path` opens it so. A path that names no exact file (a stream,
+    a device, a `.` or `..` part) is refused, also when it seems to lie in the folder.
+    """
     folder = _folder(folders, kind)
-    if folder is None or not os.path.isabs(path):
+    if folder is None:
         return False
-    key, root = _key(path), _key(folder).rstrip("/")
-    return key.startswith(root + "/") or (kind != "source" and key == root)
+    key, root = paths.file_key(path), paths.file_key(folder).rstrip("\\")
+    return bool(key and root and (key.startswith(root + "\\") or (kind != "source" and key == root)))
 
 
 def check_write(folders: Folders, path: str, kind: str) -> None:

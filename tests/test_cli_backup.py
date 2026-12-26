@@ -632,6 +632,21 @@ class BackupVerifyTests(BackupCase):
         self.assertIn("manifest", err)
         self.assertFalse(os.path.exists(self.verified))
 
+    def test_a_manifest_with_a_stream_or_a_climb_exits_two_before_any_read(self):
+        """GIVEN a manifest whose source or destination names a stream or climbs with '..',
+        WHEN backup-verify runs,
+        THEN it exits 2 naming the path, reads no file and writes no verification CSV (Rule 23)."""
+        good = backup_plan.read_manifest(self.manifest)[0]
+        climb = os.path.join(self.arch1, "shoot-a", "..", "shoot-a", "IMG_0001.ARW")
+        for bad in (good._replace(source=good.source + ":x"), good._replace(dest=good.dest + ":x"),
+                    good._replace(dest=climb)):
+            with self.subTest(source=bad.source, dest=bad.dest):
+                backup_plan.write_manifest(self.manifest, [bad])
+                code, err = self.go("backup-verify", self.manifest, opener=lambda p: self.fail("read"))
+                self.assertEqual(code, 2)
+                self.assertIn(bad.source if bad.source != good.source else bad.dest, err)
+                self.assertFalse(os.path.exists(self.verified))
+
     def test_a_report_path_that_is_a_manifest_source_or_dest_is_refused_and_nothing_is_written(self):
         """GIVEN a manifest whose source or destination collides with backup-verified-1.csv or its .tmp name,
         WHEN backup-verify runs,

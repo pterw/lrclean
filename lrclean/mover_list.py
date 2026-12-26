@@ -11,8 +11,6 @@ from typing import NamedTuple
 from lrclean import paths
 
 _SHA = re.compile(r"[0-9a-fA-F]{64}")
-_DRIVE = re.compile(r"[A-Za-z]:")
-_SEPARATORS = re.compile(r"[\\/]")
 
 
 class ListKind(NamedTuple):
@@ -74,9 +72,8 @@ def _header(roots: int) -> list[str]:
 
 
 def _bad_name(path: str) -> bool:
-    """Return True if path contains a colon past the drive prefix or a segment ending in '.' or space."""
-    rest = path[2:] if _DRIVE.match(path) else path
-    return ":" in rest or any(part.endswith((".", " ")) for part in _SEPARATORS.split(rest))
+    """Refuse a path that names no exact file (rule 32); rule 35 holds a piece of a sidecar path split at a `;`."""
+    return not paths.file_key(path) if os.path.isabs(path) else paths.bad_file_parts(path)
 
 
 def _number(cell: str, what: str, signed: bool = False) -> int:
@@ -93,7 +90,7 @@ def _row(cells: list[str], roots: int, kind: str) -> ListRow:
     row = ListRow(cells[0], _number(cells[1], "bytes"), _number(cells[2], "mtime_ns", signed=True), sidecars,
                   _number(cells[4], "sidecar_bytes"), tuple(cells[5:5 + roots]), cells[-1], kind)
     if any(_bad_name(p) for p in (row.source, *row.sidecars, *row.dests, row.twin) if p):
-        raise ListError(f"a name that Windows would change or read as a stream: {row.source}")
+        raise ListError(f"a removal path has a stream or unsafe syntax: {row.source}")
     return row
 
 

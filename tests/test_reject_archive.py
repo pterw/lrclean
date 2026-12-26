@@ -95,7 +95,7 @@ class ArchiveStateFieldTests(unittest.TestCase):
 
 class ArchiveStateEvidenceTests(unittest.TestCase):
     def test_manifest_without_a_copy_inside_the_root_is_outside_backup(self):
-        """GIVEN missing, skip_placeholder, outside-root, root-equal, or duplicate copy manifest rows
+        """GIVEN missing, skip_placeholder, outside-root, root-equal, stream, or duplicate copy manifest rows
         WHEN archive_state runs
         THEN it returns OUTSIDE_BACKUP (Rule 27)."""
         with tempfile.TemporaryDirectory() as base:
@@ -106,6 +106,7 @@ class ArchiveStateEvidenceTests(unittest.TestCase):
                 "skip_placeholder row": [world.row(action="skip_placeholder")],
                 "dest outside the root": [world.row(dest=os.path.join(base, "elsewhere", "a.ARW"))],
                 "dest equal to the root": [world.row(dest=world.roots[0])],
+                "dest is a stream": [world.row(dest=world.dest + ":x")],
                 "two copy rows": [world.row(), world.row(dest=other)],
             }
             for label, rows in cases.items():

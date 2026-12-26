@@ -739,6 +739,35 @@ class PurgeFoldersTests(unittest.TestCase):
                 else:
                     self.assertEqual((held, fx.removed, fx.opens), ([], [], []))
 
+    def test_purge_refuses_stream_spellings_of_archive_and_twin_evidence_before_stat(self):
+        """GIVEN a journal that names a stream as an archive copy or as the twin,
+        WHEN purged,
+        THEN the row is held, the stream is never looked at and nothing is removed, because a stream is no copy of the
+        photo (Rule 41)."""
+        def stream_dest(entry):
+            return entry._replace(dests=((entry.dests[0][0] + ":x", entry.sha256), *entry.dests[1:]))
+
+        def stream_twin(entry):
+            return entry._replace(twin=entry.twin + ":x")
+
+        for reason, edit, failing in (("archive_mismatch", stream_dest, lambda e: e.dests[0][0]),
+                                      ("twin_mismatch", stream_twin, lambda e: e.twin)):
+            with self.subTest(reason), fixture() as fx:
+                items = fx.family(0)
+                items[0] = edit(items[0])
+                real, statted = fx.ctx.seams.stat, []
+
+                def stat(path):
+                    statted.append(path)
+                    return real(path)
+                fx.use(stat=stat)
+                result, = fx.purge(items)
+                self.assertEqual((result.state, result.reason, result.files), ("held", reason, (failing(items[0]),)))
+                self.assertIn(items[0].staged, statted)
+                self.assertFalse([path for path in statted if path.endswith(":x")])
+                self.assertEqual(fx.removed, [])
+                self.assertTrue(fx.untouched(items))
+
     def test_rule_41_empty_folders_below_the_batch_folder_go_and_the_batch_folder_and_others_stay(self):
         """GIVEN a purged family and another batch's folder,
         WHEN purged,

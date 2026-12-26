@@ -82,7 +82,15 @@ def _backup_run(run: cli_common._Run) -> int:
 def _backup_verify(run: cli_common._Run) -> int:
     """Execute `backup-verify`, write `backup-verified-<n>.csv`, and return its verification exit code."""
     roots = cli_common._require_archive_roots(run)
-    rows, n = _manifest_rows(run, lambda rows: backup_plan.archive_index(rows, roots))
+
+    def check(rows):
+        """Return the archive root index, after every path is known to name one exact file (rule 23)."""
+        n = backup_plan.archive_index(rows, roots)
+        for row in rows:
+            backup_plan.check_row_paths(row)
+        return n
+
+    rows, n = _manifest_rows(run, check)
     path = os.path.join(run.base, "out", f"backup-verified-{n}.csv")
     written = {paths.norm(path), paths.norm(path + ".tmp")}
     if any(paths.norm(name) in written for row in rows for name in (row.source, row.dest)):
