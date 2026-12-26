@@ -21,16 +21,18 @@ P = "d:/lib/shoot-a/img_0001.arw"
 SIDE = "d:/lib/shoot-a/img_0001.xmp"
 SIDE_ORIG = "D:/Lib/shoot-a/IMG_0001.xmp"
 ODD = "d:/lib/shoot-a/img_0001.xmp "
+OLD = "d:/lib/before/shoot-a/img_0001.arw"
+TAKEN = "2024-05-01T10:00:00"
 OK, OUTSIDE, CHANGED, NOCOPY = "ok", "outside_backup", "changed_since_backup", "no_archive_copy"
 
 
 def view(source="C:/cats/a.lrcat", role="shoot", status="ok", excluded=False, picks=None,
-         developed=None, photos=(), sidecars=(), orig=None):
+         developed=None, photos=(), sidecars=(), orig=None, taken=None):
     picks = picks or {}
     developed = developed if developed is not None else {k: [0] * len(v) for k, v in picks.items()}
     return CatalogView(source, role, status, excluded, picks, developed,
                        set(photos) | set(picks), set(sidecars), orig or {},
-                       frozenset(picks), {k: len(v) for k, v in picks.items()})
+                       frozenset(picks), {k: len(v) for k, v in picks.items()}, taken=taken or {})
 
 
 class World:
@@ -42,6 +44,10 @@ class World:
         self.rows = [{} for _ in range(n)]
         self.verified = [set() for _ in range(n)]
         self.files_sidecars = {}
+        self.inos = {}
+
+    def ino(self, path):
+        return self.inos.setdefault(paths.norm(path), len(self.inos) + 1)
 
     def stat(self, path):
         found = self.files.get(paths.norm(path))
@@ -50,7 +56,8 @@ class World:
         if isinstance(found, Exception):
             raise found
         size, mtime, attrs = found
-        return types.SimpleNamespace(st_size=size, st_mtime_ns=mtime, st_file_attributes=attrs)
+        return types.SimpleNamespace(st_size=size, st_mtime_ns=mtime, st_file_attributes=attrs, st_dev=1,
+                                     st_ino=self.ino(path))
 
     def file(self, path, size=SIZE, attrs=0):
         self.files[paths.norm(path)] = (size, MTIME, attrs)
@@ -88,7 +95,7 @@ def scene(n=2):
     world = World(n)
     world.clean(P)
     world.clean(SIDE)
-    rejecting = view(picks={P: [-1]}, sidecars=[SIDE], orig={P: P, SIDE: SIDE})
+    rejecting = view(picks={P: [-1]}, sidecars=[SIDE], orig={P: P, SIDE: SIDE}, taken={P: TAKEN})
     return world, [rejecting]
 
 
@@ -107,6 +114,10 @@ def _other_keeps(world, views, root):
 
 def _old_state_work(world, views, root):
     views.append(view("C:/cats/old.lrcat", "old_state", picks={P: [0]}, developed={P: [1]}))
+
+
+def _picked_at_old_path(world, views, root):
+    views.append(view("C:/cats/moved.lrcat", picks={OLD: [1]}, taken={OLD: TAKEN}))
 
 
 def _missing(world, views, root):
@@ -137,6 +148,7 @@ MUTATORS = {
     "kept_in_live": _live_keeps,
     "kept": _other_keeps,
     "kept_for_work": _old_state_work,
+    "kept_at_old_path": _picked_at_old_path,
     "missing": _missing,
     "placeholder": _side_placeholder,
     "sidecar_name": _odd_sidecar,
@@ -526,6 +538,67 @@ class WorkTest(unittest.TestCase):
             with self.subTest(name):
                 self.check(views, "kept_for_work", developed_in)
 
+    def test_rule26b_work_at_a_path_without_a_file_holds_the_same_photo_at_its_new_path(self):
+        """GIVEN a clean reject and another catalog with a pick or develop work on a photo of the same file name and
+        capture time, at an old path
+        WHEN decide runs
+        THEN the reject is held as kept_at_old_path, naming the catalog, the work and the old path, unless another
+        file is found there: a folder renamed in one catalog must not end what another one protects (Rule 26b)."""
+        moved, unreadable = "C:/cats/moved.lrcat", PermissionError(OLD)
+        cases = (
+            ("a pick", {"picks": {OLD: [1]}}, None, "pick"),
+            ("a pick on a virtual copy", {"picks": {OLD: [-1, 1]}}, None, "pick"),
+            ("develop work", {"picks": {OLD: [0]}, "developed": {OLD: [1]}}, None, "develop"),
+            ("a develop state that cannot be read", {"picks": {OLD: [0]}, "developed": {OLD: [None]}}, None, "develop"),
+            ("an old state", {"role": "old_state", "picks": {OLD: [1]}}, None, "pick"),
+            ("a file that cannot be read there", {"picks": {OLD: [1]}}, unreadable, "pick"),
+            ("a file there", {"picks": {OLD: [1]}}, (SIZE, MTIME, 0), ""),
+            ("neither pick nor develop work", {"picks": {OLD: [0]}}, None, ""),
+            ("an excluded catalog", {"excluded": True, "picks": {OLD: [1]}}, None, ""),
+            ("another capture time", {"picks": {OLD: [1]}, "taken": {OLD: "2024-05-01T10:00:01"}}, None, ""),
+            ("another file name", {"picks": {OLD[:-5] + "2.arw": [1]}, "taken": {OLD[:-5] + "2.arw": TAKEN}}, None, ""),
+        )
+        for name, facts, there, work in cases:
+            with self.subTest(name):
+                world, views = scene()
+                if there is not None:
+                    world.files[OLD] = there
+                role = facts.get("role", "shoot")
+                got = verdict_of(world, [*views, view(moved, **{"taken": {OLD: TAKEN}, **facts})])
+                want = ("kept_at_old_path", [(moved, role, f"{work} at {OLD}")]) if work else ("on_list", [])
+                self.assertEqual((got.verdict, got.developed_in), want)
+        with self.subTest("a pick at the reject's own path, where the file is gone"):
+            world, views = scene()
+            del world.files[P]
+            got = verdict_of(world, [*views, view(moved, "old_state", picks={P: [1]}, taken={P: TAKEN})])
+            self.assertEqual((got.verdict, got.developed_in), ("kept_for_work", [(moved, "old_state", "pick")]))
+        with self.subTest("the reject itself there, through a junction at the old folder"):
+            world, views = scene()
+            world.clean(OLD)
+            world.inos[OLD] = world.ino(P)
+            got = verdict_of(world, [*views, view(moved, picks={OLD: [1]}, taken={OLD: TAKEN})])
+            self.assertEqual((got.verdict, [w[2] for w in got.developed_in]), ("kept_at_old_path", [f"pick at {OLD}"]))
+        with self.subTest("another file there, while the reject itself is gone"):
+            world, views = scene()
+            del world.files[P]
+            world.clean(OLD)
+            got = verdict_of(world, [*views, view(moved, picks={OLD: [1]}, taken={OLD: TAKEN})])
+            self.assertEqual((got.verdict, got.developed_in), ("missing", []))
+        with self.subTest("a capture time that only the second catalog records for the reject"):
+            world, views = scene()
+            later = "2024-05-01T11:00:00"
+            views += [view("C:/cats/old.lrcat", "old_state", picks={P: [0]}, taken={P: later}),
+                      view(moved, picks={OLD: [1]}, taken={OLD: later})]
+            self.assertEqual(verdict_of(world, views).verdict, "kept_at_old_path")
+
+    def test_rule26b_photos_without_a_capture_time_are_never_matched(self):
+        """GIVEN a reject and a pick at an old path, both under one file name and without a capture time
+        WHEN decide runs
+        THEN the reject stays on_list: a file name alone, which cameras use again, names no photo (Rule 26b)."""
+        world, views = scene()
+        views = [views[0]._replace(taken={P: ""}), view("C:/cats/moved.lrcat", picks={OLD: [1]}, taken={OLD: ""})]
+        self.assertEqual(verdict_of(world, views).verdict, "on_list")
+
     def test_no_work_when_developed_is_0_and_the_pick_is_0_or_minus_1(self):
         """GIVEN an old_state row with developed=0 and pick 0 or -1
         WHEN decide runs
@@ -565,9 +638,9 @@ class CatalogDevelopTest(Tmp):
     ENTRY = {"base": "IMG_0001", "root_relative": None}
     PATH = "c:/shoot-a/img_0001.arw"
 
-    def verdict(self, old_entry):
+    def read(self, old_entry, **reject):
         shoot, old = self.path("shoot", "a.lrcat"), self.path("old", "b.lrcat")
-        synth.make_catalog(shoot, [{**self.ENTRY, "pick": -1, "developed": 0}])
+        synth.make_catalog(shoot, [{**self.ENTRY, "pick": -1, "developed": 0, **reject}])
         synth.make_catalog(old, [{**self.ENTRY, **old_entry}])
         conn = store.connect(os.path.join(self.work, "work.db"))
         self.addCleanup(conn.close)
@@ -576,6 +649,10 @@ class CatalogDevelopTest(Tmp):
         world.clean(self.PATH)
         views = latest_views(conn, excluded_catalogs=[])
         self.assertEqual([v.role for v in views], ["shoot", "old_state"])
+        return world, views
+
+    def verdict(self, old_entry):
+        world, views = self.read(old_entry)
         return world.decide(views)[self.PATH]
 
     def test_an_old_state_row_with_an_unusable_value_keeps_for_work_rc18(self):
@@ -598,6 +675,35 @@ class CatalogDevelopTest(Tmp):
         THEN verdict is kept_for_work (Rule 26)."""
         got = self.verdict({"pick": 0, "developed_ex": 1.0})
         self.assertEqual(got.verdict, "kept_for_work")
+
+
+    def test_rule26b_only_the_absolute_form_of_a_record_is_an_old_path(self):
+        """GIVEN a picked photo of the same file name and capture time in another folder, with and without a file at
+        its absolute path; its catalog-relative form never names a file
+        WHEN scanned via catalogs and decided
+        THEN the reject is held only without the file: the relative form of a moved catalog names a path that never
+        held the photo (Rule 26b)."""
+        world, views = self.read({"folder": "before/", "pick": 1, "developed_ex": -1.0, "root_relative": "elsewhere/"})
+        there = "c:/shoot-a/before/img_0001.arw"
+        self.assertEqual(len(views[1].picks), 2)  # both forms were read
+        got = world.decide(views)[self.PATH]
+        self.assertEqual((got.verdict, [paths.norm(w[2]) for w in got.developed_in]),
+                         ("kept_at_old_path", [paths.norm(f"pick at {there}")]))
+        world.clean(there)
+        self.assertEqual(world.decide(views)[self.PATH].verdict, "on_list")
+
+    def test_rule26b_a_jpeg_picked_as_a_photo_at_an_old_path_holds_the_raw_that_takes_it_along(self):
+        """GIVEN a rejected raw whose JPEG is only its sidecar in that catalog, and another catalog that picked the
+        JPEG as a photo of its own, at an old path without a file
+        WHEN scanned via catalogs and decided
+        THEN the raw is held by the JPEG, and developed_in names the pick and the old path: the JPEG would leave with
+        the raw, and only that column says where its pick is (Rules 26b and 29)."""
+        jpg = "c:/shoot-a/img_0001.jpg"
+        world, views = self.read({"folder": "before/", "ext": "JPG", "pick": 1, "developed_ex": -1.0}, sidecars="JPG")
+        world.clean(jpg)
+        got = world.decide(views)[self.PATH]
+        self.assertEqual((got.verdict, paths.norm(got.held_by), [paths.norm(w[2]) for w in got.developed_in]),
+                         ("kept_at_old_path", jpg, [paths.norm("pick at c:/shoot-a/before/img_0001.jpg")]))
 
 
 class FamilyHoldTest(unittest.TestCase):

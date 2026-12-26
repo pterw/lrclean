@@ -24,6 +24,8 @@
   with its JPEG, past the same ends (#32).
 - Fixed: photos and folders whose names end in a dot or a space are backed up, staged, restored and purged under those
   exact names. Before, the backup left them out or stopped (#32).
+- Fixed: `rejects` holds a photo that another catalog picked or edited under an old path, after its folder was renamed
+  or moved (`kept_at_old_path`). Before, it could come on the removal list without a warning (#117).
 - Fixed: `rejects` holds a photo whose sidecar file has a name that ends in a dot or a space. Before, the photo left
   without its sidecar.
 - Fixed: a configured root or `--base` with a folder name ending in a dot or a space is refused (exit 2) instead of

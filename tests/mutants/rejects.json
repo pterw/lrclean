@@ -27,6 +27,14 @@
     {"name": "whole-name sidecar loses its plain key", "edits": [{"file": "lrclean/rejects.py", "old": "keys += ((folder, paths.base_name(stem)),)", "new": "keys = ((folder, paths.base_name(stem)),)"}]},
     {"name": "kept looks at one key only", "edits": [{"file": "lrclean/rejects.py", "old": "return any(not is_rejected(view, photo) for key in _keys(path_norm) for photo in index.get(key, ()))", "new": "return any(not is_rejected(view, photo) for key in _keys(path_norm)[-1:] for photo in index.get(key, ()))"}]},
     {"name": "odd sidecar name holds nothing", "edits": [{"file": "lrclean/rejects.py", "old": "not s.is_reject and s.norm.endswith((\".\", \" \"))", "new": "False"}]},
-    {"name": "odd sidecar of the files scan not looked up", "edits": [{"file": "lrclean/rejects.py", "old": "if n.endswith((\".\", \" \"))", "new": "if False"}]}
+    {"name": "odd sidecar of the files scan not looked up", "edits": [{"file": "lrclean/rejects.py", "old": "if n.endswith((\".\", \" \"))", "new": "if False"}]},
+    {"name": "work at an old path holds nothing", "edits": [{"file": "lrclean/rejects.py", "old": "\"kept_at_old_path\": lambda s: bool(old_work[s.norm]),", "new": "\"kept_at_old_path\": lambda s: False,"}]},
+    {"name": "a file at the old path does not end the hold", "edits": [{"file": "lrclean/rejects.py", "old": "            if not _is_another_file(_stat_of(old, stat)[0], subject.st)]", "new": "            ]"}]},
+    {"name": "an old path that cannot be read counts as a file", "edits": [{"file": "lrclean/rejects.py", "old": "            if not _is_another_file(_stat_of(old, stat)[0], subject.st)]", "new": "            if _stat_of(old, stat)[1]]"}]},
+    {"name": "the photo itself at the old path ends the hold", "edits": [{"file": "lrclean/rejects.py", "old": "    return found is not None and (st is None or (found.st_dev, found.st_ino) != (st.st_dev, st.st_ino))", "new": "    return found is not None"}]},
+    {"name": "the relative form of a record is an old path too", "edits": [{"file": "lrclean/rejects.py", "old": "        if row[\"via\"] == \"absolute\":  # a sidecar too: it has the capture time of its photo", "new": "        if True:"}]},
+    {"name": "a JPEG that is a sidecar has no capture time", "edits": [{"file": "lrclean/rejects.py", "old": "        if row[\"via\"] == \"absolute\":  # a sidecar too: it has the capture time of its photo", "new": "        if row[\"via\"] == \"absolute\" and not row[\"is_sidecar\"]:"}]},
+    {"name": "developed_in does not name the work of a sidecar at an old path", "edits": [{"file": "lrclean/rejects.py", "old": "        + [m for marks in old_work.values() for m in marks],", "new": "        + old_work[pn],"}]},
+    {"name": "the capture time is not compared", "edits": [{"file": "lrclean/rejects.py", "old": "    return (paths.split_path(path_norm)[1], taken) if taken else None", "new": "    return (paths.split_path(path_norm)[1], \"\") if taken else None"}]}
   ]
 }

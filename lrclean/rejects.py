@@ -14,8 +14,8 @@ from typing import NamedTuple
 
 from lrclean import classify, paths, reject_archive, reject_twin, store
 
-VERDICTS = ("on_list", "coverage_incomplete", "kept_in_live", "kept", "kept_for_work", "missing",
-            "placeholder", "sidecar_name", "outside_backup", "changed_since_backup", "no_archive_copy")
+VERDICTS = ("on_list", "coverage_incomplete", "kept_in_live", "kept", "kept_for_work", "kept_at_old_path",
+            "missing", "placeholder", "sidecar_name", "outside_backup", "changed_since_backup", "no_archive_copy")
 
 _FLAG_ROLES = ("live", "shoot")
 
@@ -38,6 +38,7 @@ class CatalogView(NamedTuple):
     absolute_images: Mapping[str, int] = MappingProxyType({})
     settings: Mapping[str, list[str | None]] = MappingProxyType({})
     absolute_settings: Mapping[str, tuple[tuple[int | None, str | None], ...]] = MappingProxyType({})
+    taken: Mapping[str, str] = MappingProxyType({})  # capture time by the absolute path, of photos and sidecars
 
 
 class Reject(NamedTuple):
@@ -78,17 +79,21 @@ def _view(conn, cat, excluded: set[str]) -> CatalogView:
         settings.setdefault(row["path_norm"], []).append(row["settings"])
     photos, sidecars = set(picks), set()
     orig: dict[str, str] = {}
-    for row in conn.execute('SELECT path_norm, path_orig, is_sidecar FROM "record" '
+    taken: dict[str, str] = {}
+    for row in conn.execute('SELECT path_norm, path_orig, is_sidecar, via, capture_time FROM "record" '
                             'WHERE catalog_id = ? ORDER BY rowid', (cat["id"],)):
         (sidecars if row["is_sidecar"] else photos).add(row["path_norm"])
         orig.setdefault(row["path_norm"], row["path_orig"])
+        if row["via"] == "absolute":  # a sidecar too: it has the capture time of its photo
+            taken[row["path_norm"]] = row["capture_time"]
     for name in photos:
         orig.setdefault(name, name)
     return CatalogView(cat["source_path"], cat["role"], cat["status"],
                        paths.norm(cat["source_path"]) in excluded, picks, developed,
                        photos, sidecars, orig, frozenset(absolute),
                        MappingProxyType(absolute_images), settings,
-                       MappingProxyType({k: tuple(v) for k, v in absolute_settings.items()}))
+                       MappingProxyType({k: tuple(v) for k, v in absolute_settings.items()}),
+                       MappingProxyType(taken))
 
 
 def latest_views(conn, *, excluded_catalogs) -> list[CatalogView]:
@@ -151,6 +156,44 @@ def work_of(view: CatalogView, path_norm: str) -> str:
     has_develop = any(d is None or d == 1 for d in developed)
     has_pick = any(pick == 1 for pick in picks)
     return "+".join(name for name, held in (("develop", has_develop), ("pick", has_pick)) if held)
+
+
+def _photo_key(view: CatalogView, path_norm: str) -> tuple[str, str] | None:
+    """What names one photo at any path: its file name and capture time; None without a capture time (rule 26b).
+
+    A sidecar has a key too, so that a JPEG is found where another catalog has it as a photo.
+    """
+    taken = view.taken.get(path_norm)
+    return (paths.split_path(path_norm)[1], taken) if taken else None
+
+
+def _work_index(views) -> dict[tuple[str, str], list[tuple[CatalogView, str, str]]]:
+    """Index every photo with develop work or a pick as `(view, path_norm, work)` by its `_photo_key` (rule 26b)."""
+    index: dict[tuple[str, str], list[tuple[CatalogView, str, str]]] = {}
+    for view in views:
+        for path_norm in view.taken:
+            if (work := work_of(view, path_norm)) and (key := _photo_key(view, path_norm)):
+                index.setdefault(key, []).append((view, path_norm, work))
+    return index
+
+
+def _old_path_work(views, index, stat, subject: _Subject) -> list[tuple[str, str, str]]:
+    """Rule 26b: `(source, role, "<work> at <old path>")` for each catalog with develop work or a pick on this photo
+    at another path where no other file is found now.
+
+    Another file at that path is what the catalog protects. The subject itself can be found there too, through a
+    junction, a mapped letter or a share. A path that cannot be looked at counts as one without a file.
+    """
+    keys = {key for view in views if (key := _photo_key(view, subject.norm))}
+    marks = sorted((view.source, view.role, view.orig.get(old, old), work)
+                   for key in keys for view, old, work in index.get(key, ()) if old != subject.norm)
+    return [(source, role, f"{work} at {old}") for source, role, old, work in marks
+            if not _is_another_file(_stat_of(old, stat)[0], subject.st)]
+
+
+def _is_another_file(found, st) -> bool:
+    """Return True if `found` is the stat of a file, and not of the file that `st` describes."""
+    return found is not None and (st is None or (found.st_dev, found.st_ino) != (st.st_dev, st.st_ino))
 
 
 def reject_set(views) -> dict[str, list[CatalogView]]:
@@ -310,13 +353,16 @@ def _lift(path_norm, views, hashes, stat, attrs_of) -> tuple[str, str]:
     return (twin.path_orig, settings) if twin else ("", "")
 
 
-def _verdict(subjects, views, photo_ix, coverage_complete, attrs_of, lifted) -> tuple[str, str]:
-    """Evaluate ordered hold rules across `subjects`, returning `(verdict, held_by_path)`."""
+def _verdict(subjects, views, photo_ix, coverage_complete, attrs_of, lifted, old_work) -> tuple[str, str]:
+    """Evaluate ordered hold rules across `subjects`, returning `(verdict, held_by_path)`.
+
+    `old_work` holds the `_old_path_work` of each subject by its `norm`."""
     tests = {
         "coverage_incomplete": lambda s: not coverage_complete,
         "kept_in_live": lambda s: s.is_reject and any(v.role == "live" and is_kept(v, s.norm, photo_ix[v.source]) for v in views),
         "kept": lambda s: any(is_kept(v, s.norm, photo_ix[v.source]) for v in views),
         "kept_for_work": lambda s: not (s.is_reject and lifted) and any(work_of(v, s.norm) for v in views),
+        "kept_at_old_path": lambda s: bool(old_work[s.norm]),
         "missing": lambda s: s.is_reject and s.gone,
         "placeholder": lambda s: _is_placeholder(s, attrs_of),
         "sidecar_name": lambda s: not s.is_reject and s.norm.endswith((".", " ")),
@@ -350,19 +396,21 @@ def _chain(pn: str, direct: dict[str, dict[str, str]]) -> dict[str, str]:
 
 
 def _one(pn, rejecters, views, photo_ix, evidence, coverage_complete, stat, attrs_of, hashes,
-         sides, direct) -> tuple[Reject, list[str]]:
+         sides, direct, index) -> tuple[Reject, list[str]]:
     """Decide one `Reject` row and return `(Reject, direct_reject_sidecars)`."""
     path = rejecters[0].orig.get(pn, pn)
     subjects = _subjects(evidence, pn, path, sides, stat, attrs_of)
     twin, twin_settings = _lift(pn, views, hashes, stat, attrs_of)
-    verdict, held_by = _verdict(subjects, views, photo_ix, coverage_complete, attrs_of, bool(twin))
+    old_work = {s.norm: _old_path_work(views, index, stat, s) for s in subjects}
+    verdict, held_by = _verdict(subjects, views, photo_ix, coverage_complete, attrs_of, bool(twin), old_work)
     head = subjects[0]
     return Reject(
         path, pn, head.st.st_size if head.st else 0, head.st.st_mtime_ns if head.st else 0, verdict,
         [(v.source, v.role) for v in rejecters],
         [(v.source, v.role) for v in views if is_kept(v, pn, photo_ix[v.source])],
         [_root_state(subjects, n) for n in range(len(evidence))],
-        [(v.source, v.role, w) for v in views if (w := work_of(v, pn))],
+        [(v.source, v.role, w) for v in views if (w := work_of(v, pn))]
+        + [m for marks in old_work.values() for m in marks],
         [(v.source, v.absolute_images.get(pn, 0)) for v in views if pn in v.picks],
         [s.orig for s in subjects[1:]], sum(s.st.st_size for s in subjects[1:] if s.st), held_by, head.dests,
         twin, twin_settings,
@@ -412,6 +460,7 @@ def decide(views, evidence, *, coverage_complete: bool, stat=os.stat, attrs_of=N
         raise ValueError("the reject check needs the evidence of at least two archive roots")
     indexes = {v.source: base_index(v.sidecars) for v in views}
     photo_ix = {v.source: base_index(v.photos) for v in views}
+    index = _work_index(views)
     found: dict[str, Reject] = {}
     owned: dict[str, list[str]] = {}
     rejected = reject_set(views)
@@ -424,7 +473,7 @@ def decide(views, evidence, *, coverage_complete: bool, stat=os.stat, attrs_of=N
     for pn, rejecters in rejected.items():
         chain = _chain(pn, direct)
         found[pn], owned[pn] = _one(pn, rejecters, views, photo_ix, evidence, coverage_complete, stat, attrs_of,
-                                    hashes, chain, direct[pn])
+                                    hashes, chain, direct[pn], index)
         travelling[pn] = [n for n in map(paths.norm, found[pn].sidecars) if n in direct]
     _hold_family(found, owned, travelling)
     return [found[pn] for pn in sorted(found)]

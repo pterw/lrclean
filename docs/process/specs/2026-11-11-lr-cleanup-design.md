@@ -568,6 +568,18 @@ role. No configuration key is added.
     The twin named is the first by `path_norm` among the paths for which all five hold. The rule lifts only the
     develop hold on the reject itself: coverage (rule 5), archive evidence (rule 27) and its sidecars (rule 29,
     whose own develop work or pick still holds the row) are tested as for any reject.
+26b. **Work at an old path (#117).** Lightroom corrects a renamed or moved folder only in the open catalog. So another
+    catalog can hold develop work or a pick (rule 26, the same catalogs read, those in `old_states` included) on the
+    same photo at a path where the file no longer is. Such work keeps the reject too. *The same photo* is one with the
+    same file name (compared as in rule 3) and the same capture time, which is not empty, at another path; both paths
+    count only in the absolute form (rule 2), because the relative form of a moved catalog names a path that never held
+    the photo. Another file found at the old path ends the hold: the catalog protects that file. A path that leads to
+    the reject itself (the same volume and file index, through a junction, a mapped letter or a share) does not end it,
+    and a path that cannot be looked at, on a drive that is not connected for example, counts as one without a file.
+    Rule 26a does not lift this hold.
+    A photo that a catalog only records at its old path, without develop work or a pick, does not keep the reject.
+    The same work on a sidecar of the reject keeps the reject, because the sidecar leaves with it: a JPEG can be a
+    sidecar in one catalog and a photo in another. The capture time of a sidecar is the one recorded for its photo.
 27. **Archive evidence.** `rejects` refuses with exit 2 unless `archive_roots` names at least two roots. A reject
     has a verified copy on root `n` (its position in `archive_roots`) when: its path is a `source` of
     `out/backup-manifest-<n>.csv` (compared as in rule 3) with action `copy` and a `dest` inside root `n`;
@@ -579,10 +591,11 @@ role. No configuration key is added.
     from `stat` holds the row, never passes it.
 28. **Develop work and picks.** For each reject, every catalog that has an image of that path with `developed` `1`
     or empty, or with pick `1`, is named with its role and which of the two it holds, the live catalog included.
+    The same holds for work at an old path (rule 26b), on the reject or on a sidecar, named with that path.
     Either keeps the reject (rule 26), except develop work that rule 26a lifts; such a reject also names its twin and
     the shared `settings`.
 29. **The removal list.** A reject goes on `out/reject-removal-list.csv` only when catalog coverage is complete
-    (rule 5), no catalog keeps it (rule 26: develop work and picks included, except as rule 26a lifts develop work),
+    (rule 5), no catalog keeps it (rules 26 and 26b: develop work and picks, except as rule 26a lifts develop work),
     it exists and is not a placeholder (R4), and it has a verified copy on every archive root (rule 27). Its
     sidecars are the sidecar records (`is_sidecar` 1, either path form) of each catalog that rejects the reject, in
     the same folder with the same base name as the reject. A sidecar named after a whole photo name has two base
@@ -593,8 +606,8 @@ role. No configuration key is added.
     with the reject's base name whose own name ends in a dot or a space; no other name is read from the files scan. A
     sidecar with such an ending, when it exists, holds the row (`sidecar_name`): no catalog records it, and the photo
     would leave without it. A sidecar that does not exist is ignored. Each existing sidecar must pass the same tests as
-    the reject (not kept, rule 26 included, so no develop work or pick on the sidecar's own path; not a placeholder;
-    archive evidence), and
+    the reject (not kept, rules 26 and 26b included, so no develop work or pick on the sidecar's own path or at an old
+    one; not a placeholder; archive evidence), and
     one that fails holds the whole row with its reason: a sidecar path that a catalog records as a photo it does
     not reject is kept. A raw and its sidecars
     leave together or not at all: a reject that is also an existing sidecar of a reject that is held, by any reason
@@ -615,7 +628,7 @@ role. No configuration key is added.
     (rule 5 does not hold), `kept_in_live` (the live catalog keeps it), `kept` (another catalog keeps it, rule 24
     and the first sentence of rule 26, or a sidecar as in rule 29), `kept_for_work` (no catalog keeps it so, but
     some catalog holds develop work that rule 26a does not lift or a pick, the second sentence of rule 26, on the
-    reject or on a sidecar),
+    reject or on a sidecar), `kept_at_old_path` (rule 26b),
     `missing` (the file does not exist),
     `placeholder` (R4), `sidecar_name` (a sidecar's own name ends in a dot or a space),
     `outside_backup` (on some root no manifest row with action `copy` and a `dest` inside that

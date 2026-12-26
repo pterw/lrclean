@@ -184,6 +184,7 @@ If a run is interrupted, run the same command again: the journal records every s
 | `kept_in_live` | Rejected in a shoot catalog, but the live catalog records it without rejecting it |
 | `kept` | Another catalog records it without rejecting it |
 | `kept_for_work` | Some catalog holds develop work or a pick for it |
+| `kept_at_old_path` | Some catalog holds develop work or a pick for it, or for its sidecar, under an old path, where no other file is now. `developed_in` in `rejects.csv` names the catalog and the path: see [Common situations](#common-situations) |
 | `missing` | Rejected, but the file is no longer on disk |
 | `placeholder` | An online-only file: never opened, never moved |
 | `sidecar_name` | The photo has a sidecar file whose name ends in a dot or a space. `rejects.csv` names it. Rename it first: see [Common situations](#common-situations) |
@@ -258,6 +259,11 @@ the full text.
   keeps its original path as its name.
 - **Exit 6, another mover is running in this tool folder**: a `stage --apply`, `undo --apply` or `purge --apply`
   already holds the work folder. Wait for it to finish, check its batch and journal, then run the command again.
+- **A photo kept at an old path**: its folder was renamed or moved, the drive with that path is not connected, or the
+  catalog names the photo through a junction, a mapped letter or a share. Connect the drive, or open the catalog that
+  `developed_in` names and point the folder to its new place there. Then do step 2 of the process again and run
+  `catalogs` and `rejects`. If you want the photo gone all the same, reject it in that catalog too; develop work there
+  still keeps it.
 - **A sidecar name that ends in a dot or a space**: Windows Explorer does not support such a name. In PowerShell, write
   the full path behind `\\?\` and give the file the whole name of its photo, here for `IMG_0001.ARW`: `Rename-Item
   -LiteralPath '\\?\D:\Photos\IMG_0001.xmp ' -NewName 'IMG_0001.ARW.xmp'`. `rejects` finds that name in the files scan,
@@ -305,6 +311,9 @@ the full text.
 - **Renamed photo folders.** A catalog keeps a photo, or holds it for its develop work or a pick, by the path that it
   records, and Lightroom corrects that path only in the catalog that is open. A shoot catalog or an old state that
   still names the old folder can stop doing so, and a photo that only it protected can then come on a removal list.
+  `rejects` recognizes such a photo by its file name and capture time and holds it when that catalog has develop work
+  or a pick on it (`kept_at_old_path`). It does not hold a photo that the catalog only records, one that was renamed
+  itself, or one without a capture time, and `copies` does not look for old paths (#117).
   After you rename or move a photo folder, first correct it in every catalog that records its photos, old states
   included. Then run `catalogs`, `inventory` and `hash`, then `backup-plan`, `backup-run --apply` and `backup-verify`,
   and only then `rejects` or `copies`. Without the new copies the renamed photos stay off both lists.
