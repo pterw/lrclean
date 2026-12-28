@@ -26,41 +26,49 @@ jobs:
         with:
           python-version: "3.13"
 
-      # Three test groups create paths over 260 characters without the
-      # extended prefix, so the runner needs long paths switched on.
-      - name: Enable long paths
+      # Most users have long paths off. Only then does a path that the tool
+      # opens without the extended prefix fail (#21).
+      - name: Turn long paths off
         shell: pwsh
+        run: Set-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' -Name LongPathsEnabled -Value 0
+
+      - name: Check that long paths are off
+        shell: python
         run: |
-          $key = 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem'
-          Get-ItemProperty -Path $key -Name LongPathsEnabled -ErrorAction SilentlyContinue | Select-Object LongPathsEnabled
-          Set-ItemProperty -Path $key -Name LongPathsEnabled -Value 1
-          Get-ItemProperty -Path $key -Name LongPathsEnabled | Select-Object LongPathsEnabled
+          import ctypes
+          import sys
+
+          enabled = ctypes.WinDLL("ntdll").RtlAreLongPathsEnabled() & 255
+          print(f"long paths enabled in this process: {enabled}")
+          sys.exit(enabled != 0)
 
       - name: Run the unit suite
         shell: pwsh
         run: python -m unittest discover -s tests -v
 
-      # Reads the first dated heading of the changelog and the project
-      # version; on a tag, the tag without its leading v is the third value.
+      # Reads the first dated heading of the changelog and the version line of
+      # the package; on a tag, the tag without its leading v is the third value.
       - name: Check the version
         shell: python
         run: |
           import os
           import re
           import sys
-          import tomllib
 
           heading = re.compile(r"## ([0-9]+\.[0-9]+\.[0-9]+) - [0-9]{4}-[0-9]{2}-[0-9]{2}")
           plain = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
-          found = {"CHANGELOG.md": None, "pyproject.toml": None}
+          version = re.compile(r'^__version__ = "(.*)"$', re.MULTILINE)
+          found = {"CHANGELOG.md": None, "lrclean/__init__.py": None}
           with open("CHANGELOG.md", encoding="utf-8") as f:
               for line in f:
                   m = heading.fullmatch(line.rstrip("\r\n"))
                   if m:
                       found["CHANGELOG.md"] = m.group(1)
                       break
-          with open("pyproject.toml", "rb") as f:
-              found["pyproject.toml"] = tomllib.load(f).get("project", {}).get("version")
+          with open("lrclean/__init__.py", encoding="utf-8") as f:
+              m = version.search(f.read())
+              if m:
+                  found["lrclean/__init__.py"] = m.group(1)
           if os.environ.get("GITHUB_REF_TYPE") == "tag":
               found["tag"] = os.environ.get("GITHUB_REF_NAME", "").removeprefix("v")
           bad = [k for k, v in found.items() if not (isinstance(v, str) and plain.fullmatch(v))]

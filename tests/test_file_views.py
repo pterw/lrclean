@@ -24,7 +24,7 @@ class Scene:
         return sid
 
     def file(self, path, root=LIB, size=100, mtime=0, ext=None, container="", placeholder=0):
-        ext = ext if ext is not None else path.rpartition(".")[2].lower()
+        ext = ext if ext is not None else paths.file_type(path)
         return store.insert_row(
             self.conn, "file", scan_id=self.scans[root], volume=paths.volume(path),
             path_norm=paths.norm(path), path_orig=path, ext=ext, size=size, mtime_ns=mtime,
@@ -59,19 +59,22 @@ class PairTests(unittest.TestCase):
                                     coverage_complete=coverage_complete)
 
     def test_pairs_match_case_insensitively_and_ignore_other_names_folders_and_backup(self):
-        """GIVEN library and backup RAW+JPEG files with mixed case, other names, and other folders,
+        """GIVEN library and backup RAW+JPEG files with mixed case, other names, other folders, and a dot or a space at
+        the end of a name,
         WHEN pair_rows runs,
-        THEN only same-folder case-insensitive library pairs are counted (Rule 12)."""
+        THEN only same-folder case-insensitive library pairs are counted, past such an end (Rule 12)."""
         s = lib_scene(self)
         s.file(f"{LIB}/shoot-a/IMG_0001.ARW")
         s.file(f"{LIB}/shoot-a/img_0001.JPG", size=7)
         s.file(f"{LIB}/shoot-a/IMG_0002.jpg")
         s.file(f"{LIB}/shoot-b/IMG_0001.jpg")
+        s.file(f"{LIB}/shoot-c/IMG_0003.ARW . ")
+        s.file(f"{LIB}/shoot-c/IMG_0003.JPG ", size=9)
         s.file(f"{BAK}/shoot-a/IMG_0001.ARW", root=BAK)
         s.file(f"{BAK}/shoot-a/IMG_0001.jpg", root=BAK)
         rows = self.rows(s)
         self.assertEqual([(r["folder"], r["pairs"], r["jpeg_bytes"]) for r in rows],
-                         [(f"{LIB}/shoot-a", 1, 7)])
+                         [(f"{LIB}/shoot-a", 1, 7), (f"{LIB}/shoot-c", 1, 9)])
 
     def test_three_way_split_sums_to_pairs_and_bytes(self):
         """GIVEN pairs recorded as sidecar, own photo, uncatalogued, or only in excluded catalogs under complete and incomplete coverage,

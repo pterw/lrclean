@@ -6,6 +6,7 @@ from typing import Any
 
 from lrclean import (backups, catalog_views, catalogs, classify, file_views, paths, scan_state,
                      store, verdict_views)
+from lrclean.config import Config
 
 AS_STORED = "; describes the scans as stored: a file deleted, changed or excluded since is not read again (run inventory and hash again)"
 
@@ -25,22 +26,6 @@ LIMITS = {
     10: "library photo files outside the photo root" + AS_STORED,
     11: "roots, folders, files and catalogs the scans could not read",
 }
-
-
-@dataclass(frozen=True)
-class ReportConfig:
-    """Configuration inputs required to verify freshness and build all report sections."""
-
-    library_roots: list[str]
-    backup_roots: list[str]
-    catalog_roots: list[str]
-    photo_root: str
-    group_depth: int
-    exclude: list[str]
-    own_dir: str
-    live_catalog: str | None
-    old_states: list[str]
-    excluded_catalogs: list[str]
 
 
 @dataclass(frozen=True)
@@ -76,7 +61,7 @@ def _check_one_inventory(conn, scan_roots: list[str]) -> None:
         seen = scan_id
 
 
-def _check_fresh(conn, config: ReportConfig) -> None:
+def _check_fresh(conn, config: Config) -> None:
     """Decide whether stored scans are complete and fresh relative to config; raise ReportNotFresh otherwise."""
     file_ids, missing = scan_state.library_scan_ids(conn, config.library_roots)
     if missing:
@@ -94,15 +79,18 @@ def _check_fresh(conn, config: ReportConfig) -> None:
     bad = catalogs.unmatched_entry(
         config.live_catalog,
         config.old_states,
-        [c["source_path"] for c in scan_state.latest_catalogs(conn)],
+        [c["source_path"] for c in store.latest_catalogs(conn)],
     )
     if bad:
         raise ReportNotFresh(bad, note_old_report=True)
+    no_device = scan_state.scan_without_device(conn, [*config.library_roots, *config.backup_roots])
+    if no_device:
+        raise ReportNotFresh(scan_state.NO_DEVICE.format(root=no_device), note_old_report=True)
 
 
 def _coverage(
     conn,
-    config: ReportConfig,
+    config: Config,
     stale: list[str],
     cov: classify.Coverage,
     *,
@@ -113,7 +101,7 @@ def _coverage(
     skip = {paths.norm(p) for p in config.excluded_catalogs}
     stale_set = set(stale)
     cats = []
-    for cat in scan_state.latest_catalogs(conn):
+    for cat in store.latest_catalogs(conn):
         counted = paths.norm(cat["source_path"]) not in skip
         limits = counted and (cat["status"] in ("unreadable", "partial") or cat["source_path"] in stale_set)
         cats.append(
@@ -142,7 +130,8 @@ def _coverage(
 
 def build_report(
     conn,
-    config: ReportConfig,
+    config: Config,
+    own_dir: str,
     *,
     stat=os.stat,
     exists=os.path.exists,
@@ -152,20 +141,14 @@ def build_report(
     """Verify scan freshness, observe current disk state via seams, classify verdicts, and return a ReportResult."""
     _check_fresh(conn, config)
     stale = scan_state.stale_catalogs(conn, stat=stat)
-    unseen, unlisted = scan_state.unseen_catalogs(
-        conn,
-        catalog_roots=config.catalog_roots,
-        own_dir=config.own_dir,
-        exclude=[*config.exclude, config.own_dir],
-        scandir=scandir,
-    )
-    cov = scan_state.coverage_of(
+    cov = scan_state.coverage_now(
         conn,
         catalog_roots=config.catalog_roots,
         excluded_catalogs=config.excluded_catalogs,
+        own_dir=own_dir,
+        exclude=[*config.exclude, own_dir],
         stale=stale,
-        unseen=unseen,
-        unlisted=unlisted,
+        scandir=scandir,
         stat=stat,
     )
     coverage = _coverage(conn, config, stale, cov, now=now)

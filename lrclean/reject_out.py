@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-import csv
 import hashlib
-import os
 from collections import Counter
 from collections.abc import Sequence
 from typing import NamedTuple
 
-from lrclean import list_proof, paths
+from lrclean import list_proof, outputs, paths
 from lrclean.report import GENERATED
 from lrclean.rejects import VERDICTS, CatalogView, Reject, partly_rejected, relative_only_flags
 
@@ -94,38 +92,17 @@ def _summary(rejects: Sequence[Reject], summary: SummaryInput, list_sha256: str)
     return "\n".join(lines) + "\n"
 
 
-def write_csv(path: str, header: list[str], rows: list[list]) -> None:
-    """Write `header` and `rows` to CSV `path` with UTF-8 BOM encoding; returns None."""
-    with open(path, "w", encoding="utf-8-sig", newline="") as handle:
-        writer = csv.writer(handle)
-        writer.writerow(header)
-        writer.writerows(rows)
-
-
 def write_outputs(out_dir: str, rejects: Sequence[Reject], *, roots: int, summary: SummaryInput) -> list[str]:
     """Atomically write the three reject-check output files in `out_dir`, returning their paths."""
     if any(len(r.archive) != roots or len(r.dests) != roots for r in rejects):
         raise ValueError("a reject does not carry one archive state and one destination per root")
     ordered = sorted(rejects, key=lambda r: paths.norm(r.path))
-    names = (REJECTS, REMOVAL, SUMMARY)
-    targets = [os.path.join(out_dir, name) for name in names]
-    os.makedirs(out_dir, exist_ok=True)
-    try:
-        write_csv(targets[0] + ".tmp", *_rejects_rows(ordered, roots))
-        write_csv(targets[1] + ".tmp", *_removal_rows(ordered, roots))
-        with open(targets[1] + ".tmp", "rb") as handle:
-            list_sha256 = hashlib.sha256(handle.read()).hexdigest()
-        with open(targets[2] + ".tmp", "w", encoding="utf-8", newline="\n") as handle:
-            handle.write(_summary(ordered, summary, list_sha256))
-        if os.path.exists(targets[2]):
-            os.remove(targets[2])  # a folder without the summary is never taken for a finished run
-        for target in targets:
-            os.replace(target + ".tmp", target)
-    except OSError:
-        for target in targets:
-            try:
-                os.remove(target + ".tmp")
-            except OSError:
-                pass  # already replaced, never created, or a folder: the original error is raised
-        raise
-    return targets
+    rejects_bytes = outputs.csv_bytes(*_rejects_rows(ordered, roots))
+    list_bytes = outputs.csv_bytes(*_removal_rows(ordered, roots))
+    list_sha256 = hashlib.sha256(list_bytes).hexdigest()
+    files = {
+        REJECTS: rejects_bytes,
+        REMOVAL: list_bytes,
+        SUMMARY: _summary(ordered, summary, list_sha256).encode("utf-8"),
+    }
+    return outputs.replace_all(out_dir, files, last=SUMMARY)

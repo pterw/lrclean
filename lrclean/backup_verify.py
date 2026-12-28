@@ -10,7 +10,7 @@ import os
 from collections.abc import Sequence
 from typing import NamedTuple
 
-from lrclean import hashing, paths
+from lrclean import hashing, outputs, paths
 from lrclean.backup_plan import VERIFIED_COLUMNS, ManifestError, Row
 
 OK_STATES = ("identical", "skipped_placeholder")
@@ -72,13 +72,7 @@ def verify_manifest(rows: Sequence[Row], *, stat=os.stat, attrs_of=None,
 
 def write_verified(path: str, items: Sequence[Verified]) -> None:
     """Write verified `items` as UTF-8 CSV with header `VERIFIED_COLUMNS` to `path` and return None."""
-    folder = os.path.dirname(path)
-    if folder:
-        os.makedirs(paths.fs_path(folder), exist_ok=True)
-    with open(paths.fs_path(path), "w", encoding="utf-8-sig", newline="") as handle:
-        writer = csv.writer(handle)
-        writer.writerow(VERIFIED_COLUMNS)
-        writer.writerows(items)
+    outputs.replace_all(os.path.dirname(path), {os.path.basename(path): outputs.csv_bytes(VERIFIED_COLUMNS, items)})
 
 
 def read_verified_list(path: str) -> list[Verified]:
@@ -87,7 +81,7 @@ def read_verified_list(path: str) -> list[Verified]:
         with open(paths.fs_path(path), encoding="utf-8-sig", newline="") as handle:
             records = list(csv.reader(handle))
     except (OSError, UnicodeError, csv.Error) as error:
-        raise ManifestError(f"cannot read verified list {path}: {error}") from error
+        raise ManifestError(f"cannot read verified list {path}: {paths.error_text(error)}") from error
     if not records or tuple(records[0]) != VERIFIED_COLUMNS:
         raise ManifestError(f"verified list {path}: header differs from {','.join(VERIFIED_COLUMNS)}")
     items = []

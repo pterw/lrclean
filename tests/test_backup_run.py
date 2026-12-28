@@ -436,7 +436,8 @@ class RunManifestTest(unittest.TestCase):
     def test_b13_an_error_in_one_row_is_failed_and_later_rows_still_copy(self):
         """GIVEN a manifest whose second row raises RuntimeError on open,
         WHEN run_manifest processes the manifest,
-        THEN row 1 is journaled as 'failed', remaining rows still copy, and no part files remain (Rule 23)."""
+        THEN row 1 is journaled as 'failed' and stderr names it with the error, remaining rows still copy, and no part
+        files remain (Rule 23)."""
         rows = [self._row("IMG_0001.ARW"), self._row("IMG_0002.ARW"), self._row("IMG_0003.ARW")]
 
         def opener(path):
@@ -445,8 +446,12 @@ class RunManifestTest(unittest.TestCase):
             return hashing.open_binary(path)
 
         codes = []
-        got = self._run(rows, opener=opener, abort=codes.append)
+        with mock.patch("sys.stderr", io.StringIO()) as err:
+            got = self._run(rows, opener=opener, abort=codes.append)
         self.assertEqual([r.state for r in got.results], ["verified", "failed", "verified"])
+        line, = err.getvalue().splitlines()
+        for text in (repr(rows[1].source), repr(rows[1].dest), "RuntimeError", "boom"):
+            self.assertIn(text, line)
         self.assertEqual((codes, got.stalled), ([], False))
         ends = [(e["row"], e["state"], e["sha256"]) for e in self._journal() if e["event"] == "end"]
         self.assertEqual(ends[1], (1, "failed", ""))
@@ -455,7 +460,8 @@ class RunManifestTest(unittest.TestCase):
     def test_b13_a_part_file_that_cannot_be_removed_fails_the_row_and_the_run_goes_on(self):
         """GIVEN a leftover .lrclean-part file on row 0 whose os.remove raises PermissionError,
         WHEN run_manifest processes row 0 and row 1,
-        THEN row 0 is recorded as 'failed' and row 1 still copies and verifies (Rule 22, Rule 23)."""
+        THEN row 0 is recorded as 'failed', stderr names it with the error, and row 1 still copies and verifies
+        (Rule 22, Rule 23)."""
         rows = [self._row("IMG_0001.ARW"), self._row("IMG_0002.ARW")]
         real = os.remove
 
@@ -468,9 +474,12 @@ class RunManifestTest(unittest.TestCase):
             os.makedirs(os.path.dirname(row.dest), exist_ok=True)
         with open(rows[0].dest + PART_SUFFIX, "wb") as handle:
             handle.write(b"left over")
-        with mock.patch("lrclean.backup.os.remove", remove):
+        with mock.patch("lrclean.backup.os.remove", remove), mock.patch("sys.stderr", io.StringIO()) as err:
             got = self._run(rows)
         self.assertEqual([r.state for r in got.results], ["failed", "verified"])
+        line, = err.getvalue().splitlines()
+        for text in (repr(rows[0].source), repr(rows[0].dest), "held"):
+            self.assertIn(text, line)
         self.assertEqual([e["event"] for e in self._journal() if e["row"] == 0], ["start", "end"])
 
     def test_rule21_an_error_of_the_journal_reaches_the_caller(self):

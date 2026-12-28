@@ -37,7 +37,7 @@ to the catalogs and to the backups, so the owner can choose what leaves the driv
 | Reject check | The owner's rejects in the live and shoot catalogs, with the evidence for each and a removal list | none | shape approved 2026-11-18 (R14); built; rule 26a (R22) built 2026-11-19 (2208da1); the symmetric hold of a shared sidecar (rule 29) 2026-11-20 (a26ed91) |
 | B2 | Stage the reject check's approved removal list, verify against both archive copies, purge from the system drive | from approved lists | design and plan 2026-11-19; built 2026-11-20 on the owner's word (4acace8); run on the library 2026-11-20: a ten-row pilot staged, undone, staged and purged, then the whole approved list staged and purged |
 | C | Catalog tidy, pilot first | yes | the owner's word |
-| D1 | Unrecorded copies: byte-identical copies that no live or shoot catalog records, removed by B2's mover | yes | shape approved 2026-11-23 (R24 to R28); design and plan first; nothing built or run |
+| D1 | Unrecorded copies: byte-identical copies that no live or shoot catalog records, removed by B2's mover | yes | shape approved 2026-11-23 (R24 to R28); `copies` and mover support (rules 52 and 53) implemented; real runs remain gated on review, pilot and approval |
 | D | Loose photos and the larger levers the report sizes | yes | the owner's word |
 
 Only a move off the system drive frees space. Staging on the same drive, the catalog tidy and the consolidation
@@ -46,20 +46,59 @@ detailed when their gate opens.
 
 ## Phase A: the report tool
 
-Python 3.13, standard library only, `unittest`. Package `lrdup`, run as `python -m lrdup <subcommand>`.
+Python 3.13, standard library only, `unittest`. Package `lrclean`, run as `python -m lrclean <subcommand>`.
 
 ### Modules
 
-| File | Does | Depends on |
-|---|---|---|
-| `lrdup/store.py` | The work database `work/lrdup.sqlite` and its schema | none |
-| `tests/synth.py` | Builds a synthetic photo tree and synthetic `.lrcat` files | none |
-| `lrdup/catalogs.py` | Finds `.lrcat` files, snapshots each, reads the snapshot, stores status and records | store |
-| `lrdup/inventory.py` | Walks roots under a scan record and stores one row per file of interest | store |
-| `lrdup/hashing.py` | Sample and full hashes, resumable, never opens a placeholder | store |
-| `lrdup/classify.py` | Joins records, files and hashes into the report's classes | store |
-| `lrdup/report.py` | One CSV per section and `summary.md`; every row carries `how_decided` | classify |
-| `lrdup/cli.py`, `lrdup/__main__.py` | Subcommands: `catalogs`, `inventory`, `hash`, `report`, `verify` (phase A); `backup-plan`, `backup-run`, `backup-verify` (phase B1); `rejects` (the reject check) | all |
+Every module of the package, of every phase. `cli.py` and the `cli_*` modules are the outer layer: no other module
+except `__main__.py` imports them, so a decision never depends on a command. Only `mover_stage`, `mover_undo` and
+`mover_purge` move or delete a photo. Only `backup.py` writes to an archive drive.
+
+| File | Its one job |
+|---|---|
+| `lrclean/__init__.py` | Marks the package and holds its version |
+| `lrclean/__main__.py` | Starts the tool for `python -m lrclean` |
+| `lrclean/cli.py` | Parses the arguments, checks the roots against the tool folder and for links, dispatches the command, and maps an error to its exit code |
+| `lrclean/cli_common.py` | What the command modules share: the exit codes, the run context and the opening of the work database |
+| `lrclean/cli_analysis.py` | The commands `catalogs`, `inventory`, `hash`, `verify`, `report`, `rejects` and `copies` |
+| `lrclean/cli_backup.py` | The commands `backup-plan`, `backup-run` and `backup-verify` |
+| `lrclean/cli_mover.py` | The commands `stage`, `undo` and `purge`, and the sentence for each reason |
+| `lrclean/config.py` | Reads and checks `work/config.json` and returns the typed configuration |
+| `lrclean/paths.py` | Path rules: comparison, the form that Windows opens, file types, and whether a path lies inside a folder |
+| `lrclean/store.py` | The work database `work/lrclean.sqlite`: its schema, its opening, and the latest scans and catalogs |
+| `lrclean/outputs.py` | Writes a set of files of `out/` whole, the summary last |
+| `lrclean/catalogs.py` | Finds the catalogs, copies each one, reads the copy and stores what it holds; says whether Lightroom runs |
+| `lrclean/inventory.py` | Walks the roots and stores one row per photo, sidecar and container |
+| `lrclean/hashing.py` | Sample and full hashes, and whether a stored hash still belongs to its file (rule 9) |
+| `lrclean/scan_state.py` | What the stored scans and the disk say now: stale and appeared catalogs, coverage, and whether each root has a files scan with device numbers |
+| `lrclean/classify.py` | Decides coverage and the verdict of each library file |
+| `lrclean/verdict_views.py` | Report sections 3, 4 and 7 |
+| `lrclean/catalog_views.py` | Report sections 1, 2 and 8 |
+| `lrclean/backups.py` | Report section 5 and the decision of `verify` |
+| `lrclean/file_views.py` | Report sections 6, 9, 10 and 11 |
+| `lrclean/report_build.py` | Checks that the scans are fresh and builds the sections of the report |
+| `lrclean/report.py` | The names and columns of the report files, the text of `summary.md`, and the writing of the report |
+| `lrclean/backup_plan.py` | Plans the backup; writes and reads the manifests; checks the archive roots |
+| `lrclean/backup.py` | Checks a manifest, copies its rows and keeps the backup journal |
+| `lrclean/backup_verify.py` | Compares each source with its copy; writes and reads the verified list |
+| `lrclean/rejects.py` | Decides the verdict of each reject; holds the view of each catalog that `copies` reads too, and the freshness check of the flags (rule 25) |
+| `lrclean/reject_archive.py` | Reads the archive evidence of a file (rule 27) |
+| `lrclean/reject_twin.py` | Finds the identical files of a reject or a copy (rule 26a) |
+| `lrclean/reject_out.py` | The three outputs of the reject check |
+| `lrclean/copies.py` | Decides which unrecorded copies can leave (rules 46 to 48) |
+| `lrclean/copy_out.py` | The two outputs of the copies pass |
+| `lrclean/list_proof.py` | Writes and reads the proof in a list's summary: its scans and its SHA-256 |
+| `lrclean/mover_list.py` | Reads the approved removal list |
+| `lrclean/mover_gate.py` | The refusals of a whole run, and the two approvals |
+| `lrclean/mover_check.py` | Checks each file of a row against its archive copies and its twin |
+| `lrclean/mover_files.py` | Batch names, staged paths, volumes, and links on a path |
+| `lrclean/mover_journal.py` | Writes and reads the journal, places a step that did not finish, and writes the results file of a batch |
+| `lrclean/mover_seams.py` | The replaceable file operations, the folders a write is allowed in, the stall watch, and the reservation of the work folder |
+| `lrclean/mover_stage.py` | `stage`: moves the rows into staging |
+| `lrclean/mover_undo.py` | `undo`: moves them back |
+| `lrclean/mover_purge.py` | `purge`: checks the staged files again and deletes them |
+
+`tests/synth.py` and `tests/mover_world.py` build the synthetic photo trees and catalogs of the tests.
 
 ### Run configuration
 
@@ -76,6 +115,10 @@ Real paths are private, so they live in an untracked JSON file, `work/config.jso
   given here, never guessed from a name or a folder.
 - `excluded_catalogs`: catalogs the owner has excluded from protection, by path. The list is read from the
   configuration every time a verdict is made; it is never stored with a scan.
+
+A root key (`library_roots`, `backup_roots`, `catalog_roots`, `archive_roots`, `photo_root`) and `--base` are refused
+(exit 2) if a folder name in them ends in a dot or a space; `exclude`, `excluded_catalogs`, `live_catalog` and
+`old_states` are not, so they still match a catalog that lies in such a folder.
 
 The tool's own folder is always excluded, whatever the configuration says. Verdicts (sections 3, 4, 6, 7, 9 and
 10) are about files on library roots only; files on backup roots appear only in sections 2, 5 and 11. Every command
@@ -94,10 +137,14 @@ These tables cross tasks. A task that needs one changed returns NEEDS_CONTEXT.
   `unreadable`. `reason` is one plain line saying why for an `unreadable` catalog, and empty otherwise (0.1.1).
 - `catalog_root(catalog_id, path_norm, path_orig, via)`: each root folder a catalog records, by its absolute
   path and by its catalog-relative path.
-- `record(catalog_id, path_norm, path_orig, via, ext, capture_time, is_sidecar)`. `via` is `absolute` or
-  `relative`.
+- `record(catalog_id, path_norm, path_orig, via, ext, capture_time, is_sidecar, catalog_file_id)`. `via` is `absolute`
+  or `relative`. `catalog_file_id` is the `id_local` of the `AgLibraryFile` row the record came from, the same for both
+  path forms and for its sidecars. It is empty only in a record stored before 0.1.7.
 - `file(id, scan_id, volume, path_norm, path_orig, ext, size, mtime_ns, attrs, placeholder, container, file_index,
-  nlink, checked_at)`.
+  nlink, checked_at, device)`. `device` is `st_dev` of the `stat` that gives `file_index`, as a signed 64-bit number.
+  It is 0 for a marker, a link and a container, and empty only in a row stored before 0.1.7. `ext` of a file is its
+  type: its extension in lower case, read after dots and spaces at the end of the name are dropped
+  (`paths.file_type`). `path_orig` keeps the name as it is spelled, and `path_norm` keeps those dots and spaces.
 - `hash(file_id, file_index, size, mtime_ns, sample, full, hashed_at)`.
 - `image(catalog_id, path_norm, via, pick, developed, settings)`: added for the reject check (see there);
   `settings` added for R22 (rule 26a).
@@ -121,8 +168,10 @@ Each rule gets one test that names it.
 3. **Recorded** means equality of normalised paths (case folded, one slash direction, Unicode NFC) with a record
    of any catalog that is `ok` or `partial` and not excluded by the owner, older states included. Never by a
    folder or file name.
-4. **Long paths.** A path over 260 characters is read with the `\\?\` prefix, never skipped silently. Every
-   `stat`, open and listing of a stored path goes through that one helper.
+4. **Exact and long paths.** An absolute path is opened with the `\\?\` prefix, after `ntpath.normpath`, when it is
+   over 247 UTF-16 units, or when Windows would shorten a name in it or read one as a device. It is never skipped
+   silently. Every `stat`, open and listing of a stored path goes through that one helper, and a comparison or a join
+   keeps each name as it is spelled.
 5. **Catalog coverage.** Reference status is unknown, not "unreferenced", while any of these holds: a catalog is
    `unreadable` or `partial` and the owner has not excluded it by path; a configured catalog root was never
    scanned, is not connected, is not a folder, or had a folder that could not be listed; a catalog's source has changed since its
@@ -170,18 +219,27 @@ Each rule gets one test that names it.
    placeholder no longer counts as copied. Nothing in phase A treats a stored hash as proof for a later move. On a library root every photo file is sampled, and
    files that collide with another library file on size and sample are hashed in full. On a backup root a file is
    sampled only when its size equals that of some library photo file, and is hashed in full only by `verify`.
-10. **Same file, two names.** Two paths with the same volume and file index are one file. They are reported as
-    such and never as duplicates. `file_index` and `nlink` come from `os.stat`, because `os.DirEntry.stat`
-    returns zero for both on Windows.
+   `verify` first samples each raw on a complete backup root that has no valid sample and whose size equals that of
+   a raw under its folder, so it needs no `hash` after a new `inventory`. One that it cannot sample (a placeholder,
+   changed or unreadable) is counted in `not_compared`, because it can be the copy of a file counted in `no_copy`.
+10. **Same file, two names.** Two paths with the same device number (`st_dev`) and file index are one file,
+    however the paths are spelled: a drive letter, a `subst` or mapped letter, or a share. They are reported as
+    such and never as duplicates. `file_index`, `nlink` and `device` come from `os.stat`, because
+    `os.DirEntry.stat` returns zero for them on Windows. A files scan stored before 0.1.7 has no device numbers:
+    `verify` and `report` refuse it with exit 4 for a library or a backup root, and `rejects` and `copies` for a
+    library root, naming the root, until `inventory` runs again. A scan that holds no row is not refused. A scan
+    stored before 0.1.7 also lists no sidecar whose name ends in a dot or a space, so `rejects` and `copies` could
+    not hold its photo.
 11. **`.lrdata` containers** are entered like any folder and typed by evidence. `Mobile Downloads.lrdata`, and any
-    container in which a catalog records a file, is photo storage: its photos are inventoried. A folder named
-    `<catalog> Previews.lrdata` or `<catalog> Smart Previews.lrdata` in which no catalog records a file is a
-    preview cache: its size is summed and its contents are not photos. Anything else is an unknown container:
+    container in which a catalog records a file, is photo storage: its photos are inventoried. A folder whose name
+    ends in `previews.lrdata` (ignoring case) in which no catalog records a file is a preview cache: its size is
+    summed and its contents are not photos. Anything else is an unknown container:
     sized, its photos inventoried, never called cache.
-12. **RAW+JPEG pair.** A JPEG in the same folder as a raw with the same base name. Lightroom's own sidecar record
-    is shown when present. A pair whose two files were written within two seconds of each other is counted as
-    written together, a sign of a camera JPEG; a pair with other times may be an export. A pair never makes the
-    raw a candidate; the raw is the keeper.
+12. **RAW+JPEG pair.** A JPEG in the same folder as a raw with the same base name. The base name is read as the
+    type is, after dots and spaces at the end of the name are dropped (`paths.base_name`). Lightroom's own
+    sidecar record is shown when present. A pair whose two files were written within two seconds of each other is
+    counted as written together, a sign of a camera JPEG; a pair with other times may be an export. A pair never
+    makes the raw a candidate; the raw is the keeper.
 13. **Fresh at report time.** Every file in an actionable row, and its keeper twin, is read again with `os.stat`
     when the report is written. A row whose file is gone, changed or now an online-only placeholder moves to
     "changed since scan". The other sections describe the scans as stored: a file deleted, changed or excluded in
@@ -200,9 +258,11 @@ Each rule gets one test that names it.
 1. **Catalog inventory.** Every `.lrcat`: role, status, version, records, pending write-ahead bytes, stale lock.
 2. **Shoot catalogs.** Per catalog: records present; missing records split into "same photo (file name and
    capture time) now at a path another catalog records", "only a same-named file exists", "nothing of that name
-   on a library root"; each recorded root folder and whether it exists. Both leftover classes are also looked up
-   on the backup roots by file name and date, and set beside the uncatalogued files of the same folder tree. The
-   date test (file time equals capture time, whole-hour offsets allowed) is a lower bound and is labelled so.
+   on a library root"; each recorded root folder and whether it exists. A photo is one file of the catalog,
+   known by the catalog's own file id; a record stored before 0.1.7 has no id and stands alone. Both leftover
+   classes are also looked up on the backup roots by file name and date, and set beside the uncatalogued files of
+   the same folder tree. The date test (file time equals capture time, whole-hour offsets allowed) is a lower
+   bound and is labelled so.
    Only photo and sidecar file types are checked here and in section 8; a record of another type (video, TIFF,
    PNG) is never called missing, and the section says those types were not checked.
 3. **Safe candidates.** An unrecorded file with an identical twin that is recorded and present. This file holds
@@ -222,7 +282,8 @@ Each rule gets one test that names it.
    sidecar", "catalogued as its own photo" and "uncatalogued". While catalog coverage is incomplete (rule 5),
    every row says that a catalog that could not be read, or that changed, may record these files.
 7. **Large and unreferenced.** Folders of files that no catalog records and that duplicate nothing, largest first.
-8. **Missing.** Records of the live catalog with no file; "drive not connected" kept apart from "missing".
+8. **Missing.** Files of the live catalog, each known by its own file id (section 2), with no file at any path the
+   catalog records for them; "drive not connected" kept apart from "missing".
 9. **Containers.** Each `.lrdata` container: type, size, state of the catalog beside it. Only preview caches
    count toward reclaimable space.
 10. **Loose photos.** Raw and camera JPEG files on a library root outside the photo root. Application, program
@@ -276,9 +337,13 @@ The key is optional for the phase A subcommands and required by the three below.
   files scans record raw and JPEG files only), and reads the latest complete files scan of each library root
   only to count the raws outside `photo_root`. It refuses, exit 2, naming the root, when an archive root is a link or
   its drive is not connected, before the work database is opened and before anything is written.
+  Each file is first written whole beside its target, with `.tmp` after its name, and then replaces it. The
+  old summary is removed before the first replace and the new one comes last. A run that stops leaves every
+  manifest whole, and a folder without `backup-summary.md` holds no finished plan.
   - A folder is selected when it lies under `photo_root` and a photo or video file sits directly in it: its
-    extension, ignoring case, is a raw one (`paths.RAW_EXTS`); `jpg` or `jpeg`; `heic`, `heif`, `png`, `tif`,
-    `tiff`, `psd`, `psb`, `gif`, `webp` or `bmp`; or `mp4`, `mov`, `m4v`, `avi`, `mts`, `m2ts`, `3gp` or `mkv`.
+    type, read as the `ext` of the `file` table, is a raw one (`paths.RAW_EXTS`); `jpg` or `jpeg`; `heic`,
+    `heif`, `png`, `tif`, `tiff`, `psd`, `psb`, `gif`, `webp` or `bmp`; or `mp4`, `mov`, `m4v`, `avi`, `mts`,
+    `m2ts`, `3gp` or `mkv`.
     The owner named JPEG, HEIC, PNG and videos (R23); the other types are the controller's reading, shown to the
     owner with the manifest. Selection is by the folder's content.
   - The listing reads names only, never a file's content, and keeps its own stack (no depth limit). It follows
@@ -290,13 +355,15 @@ The key is optional for the phase A subcommands and required by the three below.
     preview cache holds no photo file, so walking it costs time and selects nothing). A folder that cannot be
     listed is counted as not read and named in the summary, which then opens with that: such a plan is not one
     to approve until the folder is listed or the owner accepts its absence.
+  - Two selected folders whose normalised paths (rule 3) are equal are refused with exit 2, and both are named: the plan
+    would hold only one of them. Windows keeps two such folders apart when their names differ in how an accent is
+    stored.
   - Each selected folder is listed afresh. Every regular file directly in it becomes a row, whatever its type,
     except a Lightroom catalog file (a name ending in `.lrcat`, `.lrcat-wal`, `.lrcat-shm`, `.lrcat.lock` or
-    `.lrcat-journal`, ignoring case): it is never a row, and the summary counts it. Catalogs are archived by their
-    own rule (R5, R23).
-    Subfolders are not descended: one that holds a photo or a video is selected by itself, any other is
-    counted in the summary as left out. Links and junctions are not followed. The tool's own folder is never
-    selected.
+    `.lrcat-journal`, ignoring case and any dots or spaces after it): it is never a row, and the summary counts it.
+    Catalogs are archived by their own rule (R5, R23). Subfolders are not descended: one that holds a photo or a video
+    is selected by itself, any other is counted in the summary as left out. Links and junctions are not followed. The
+    tool's own folder is never selected.
   - A plan is made afresh and holds every selected folder, those an earlier backup copied included. A rerun of
     `backup-run` then copies only what is not there yet (rules 18 and 20), and `backup-verify` reads every row
     again, so the verified list is not older than its manifest, as rule 27 of the reject check asks. Before a
@@ -304,19 +371,26 @@ The key is optional for the phase A subcommands and required by the three below.
     the new plan until `backup-verify` has run on every new manifest, rule 27 holds every archive row, and the
     reject check is not run.
   - A placeholder (rule 7) becomes a row with action `skip_placeholder` and is never opened.
-  - The destination is the archive root joined with the file's path relative to `photo_root`.
+  - The destination is the archive root joined with the file's path relative to `photo_root`. Each name in it keeps
+    its exact spelling, a dot or a space at its end included.
+  - A `photo_root` whose files rule 16 would refuse, such as a volume path (`\\?\Volume{...}`), is refused with exit 2
+    before the work database is opened. A path with a drive letter or a share is accepted, also in the extended form
+    `\\?\C:\...` or `\\?\UNC\server\share\...`, written with backslashes and with `UNC` in capitals. Another
+    spelling of the prefix, such as `//?/C:/...`, is refused.
   - Columns: `source`, `dest`, `bytes`, `mtime_ns`, `action` (`copy` or `skip_placeholder`), `reason`.
   - The summary gives, per archive root: folders, files, bytes, placeholders skipped, subfolders left out,
     catalog files left out, and the free space of the destination volume. Once for the plan it gives the
-    extensions that select a folder, the folders not read (named), the links and junctions not followed, and the
-    folders under `photo_root` that hold
+    extensions that select a folder, the folders and files not read (named), the links and junctions not followed, and
+    the folders under `photo_root` that hold
     files but were not selected, with a tally of those files' extensions, so a missing type is seen before the
     owner approves the manifest. Raws on a library root outside
-    `photo_root` are counted and left to phase D. The manifest is the list the owner approves; nothing is copied
-    by this subcommand.
+    `photo_root` are counted and left to phase D. When a file in a manifest, or a folder above it below `photo_root`,
+    has a name that ends in a dot or a space, one line gives the number of those files. The manifest is the list the
+    owner approves; nothing is copied by this subcommand.
 - `backup-run <manifest>` is a dry run that prints what it would do; with `--apply` it copies.
 - `backup-verify <manifest>` reads every source and destination of the manifest in full, writes
-  `out/backup-verified-<n>.csv` (`source`, `dest`, `bytes`, `sha256`, `state`), and writes nothing else.
+  `out/backup-verified-<n>.csv` (`source`, `dest`, `bytes`, `sha256`, `state`) through a `.tmp` file
+  beside it, and writes nothing else. It refuses a manifest that names either file (exit 2).
 
 ### Rules the code must hold
 
@@ -324,15 +398,16 @@ Each rule gets one test that names it.
 
 16. **Approved destinations only.** `backup-run` refuses the whole manifest, before any write, when a `dest` is
     not inside a configured archive root, is inside a library root, or when two rows share a `dest`; and when
-    the bytes to copy exceed the free space of the destination volume. It also refuses when the last component
-    of a `dest` ends in `.lrclean-part` (in any letter case), ends in a dot or a space, or holds a colon: Windows
-    opens each of those as another file, among them the part file of rule 19, whose cleanup would then delete a
-    destination. It also refuses a `dest` whose last component plus `.lrclean-part` is longer than 255 UTF-16 code
-    units (a name of 243 units or more; a character outside the Basic Multilingual Plane counts 2): the part file
-    of rule 19 could not be created. The planner still lists every file but a catalog file (a folder is copied
-    whole), so such a file must be renamed in the library before its manifest can run. `backup-run` also refuses
-    a `dest` that, with links resolved (a junction or a symbolic link followed in the part of the path that
-    exists, the `dest` itself included), is not inside its archive root or is inside a library root, both also
+    the bytes to copy exceed the free space of the destination volume. It also refuses a `source` or a `dest` that is
+    not an absolute file path, or that holds a stream (a colon), a device name space or a `.` or `..` part. A name
+    that ends in a dot or a space is kept as it is spelled. It also refuses when the last component of a `dest` ends
+    in `.lrclean-part`, in any letter case and also before dots or spaces: it could be the part file of rule 19, whose
+    cleanup would then delete a destination. It also refuses a `dest` whose last component plus `.lrclean-part` is
+    longer than 255 UTF-16 code units (a name of 243 units or more; a character outside the Basic Multilingual Plane
+    counts 2): the part file of rule 19 could not be created. The planner still lists every file but a catalog file (a
+    folder is copied whole), so such a file must be renamed in the library before its manifest can run. `backup-run`
+    also refuses a `dest` that, with links resolved (a junction or a symbolic link followed in the part of the path
+    that exists, the `dest` itself included), is not inside its archive root or is inside a library root, both also
     with links resolved: the copy would be written where the link leads, and an existing `dest` that is a link
     would have its modification time set on the file the link leads to. A `dest` that, so resolved, is its archive
     root itself (a junction inside the root that leads back to it) is refused too: a copy is a file below the root,
@@ -371,8 +446,11 @@ Each rule gets one test that names it.
     it copies that row. `--stall-seconds` takes only a finite number greater than 0; anything else is a usage
     error before the manifest is read.
 23. **Exit codes.** `0` every row is verified, already there or a skipped placeholder; `2` configuration or
-    manifest refused; `5` stalled; `6` finished with a `conflict`, `changed`, `failed` or `dest_placeholder`
-    row. `backup-verify` exits `0` only when every `copy` row is identical on both sides.
+    manifest refused; `5` stalled; `6` finished with a `conflict`, `changed`, `failed` or `dest_placeholder` row. An
+    error in the copy of a row fails the row and not the run; each `failed` row is named on stderr with its cause.
+    `backup-verify`
+    refuses a manifest with an unsafe path as rule 16 does (exit 2), and exits `0` only when every `copy` row is
+    identical on both sides.
 
 ### Verification
 
@@ -431,7 +509,7 @@ Found by an outside read of the copy engine on 2026-11-17, each reproduced by ru
 
 The owner culls in Lightroom: rejects are flagged there, by hand, with Lightroom's own tools or through the model's
 plug-in. The tool never uses the plug-in. After culling the owner closes Lightroom, `catalogs` runs again, and the
-new subcommand `rejects` (module `lrdup/rejects.py`) reads the flags from the fresh snapshots of the live catalog
+new subcommand `rejects` (module `lrclean/rejects.py`) reads the flags from the fresh snapshots of the live catalog
 and of every shoot catalog (R17). It writes evidence and a removal list and changes nothing anywhere. Removing a
 file from the disk is a later phase with its own plan and the owner's word.
 
@@ -487,6 +565,8 @@ role. No configuration key is added.
     with exit 4, naming the entry, a `live_catalog` or `old_states` entry that matches no catalog of the latest
     `catalogs` scans (paths compared as in rule 3, as roles are); the message says to remove the entry of a catalog
     deleted on purpose. `copies`, `report` and `stage` (rule 34) refuse it the same way.
+    After these tests, `rejects` and `copies` refuse, with exit 4, a files scan of a library root without device
+    numbers (rule 10).
 26. **Kept (R13, R17).** A reject is kept while a catalog with status `ok` or `partial`, not in `excluded_catalogs`
     and not in `old_states`, keeps it (rule 24, paths compared as in rule 3). It is also kept, as work (R18), while
     any catalog read with status `ok` or `partial` and not in `excluded_catalogs`, whatever its role and the
@@ -504,13 +584,14 @@ role. No configuration key is added.
        equal. The path's row is its `file` row in the latest `files` scan of the configured library root that holds
        it; that scan must be `complete` (rule 1), so a path whose root's latest scan is not, or that has no row in
        it, has no counted full hash. A `hash` row counts for the path when its `full` is non-empty, its `file` row
-       has the path (paths compared as in rule 3) and the volume of the path's row, and the `hash` row's own size,
-       modification time and file index equal those of the path's row. The path has the counted full hash `H` when
-       at least one `hash` row counts, every one that counts holds `H`, and the file's `stat` now gives the path
-       row's size, modification time and file index. A `hash` row belongs to the `files` scan it
-       was made on, so a later scan may hold none; the hash is carried by path. The reject and the twin are two
-       files: their `stat` now gives a different (`st_dev`, `st_ino`), so a junction or a hard link that gives one
-       file two paths keeps the reject. Phase B2 hashes the reject and its twin again before anything leaves.
+       has the path (paths compared as in rule 3) and the volume (the stored drive letter) of the path's row, and
+       the `hash` row's own size, modification time and file index equal those of the path's row. The path has the
+       counted full hash `H` when at least one `hash` row counts, every one that counts holds `H`, and the file's
+       `stat` now gives the path row's size, modification time and file index. A `hash` row belongs to the `files`
+       scan it was made on, so a later scan may hold none; the hash is carried by path. The reject and the twin
+       are two files: their `stat` now gives a different (`st_dev`, `st_ino`), so a junction or a hard link that
+       gives one file two paths keeps the reject. Phase B2 hashes the reject and its twin again before anything
+       leaves.
     2. *The twin stays.* The twin exists, is not an online-only placeholder (R4), and is recorded as a photo (not
        only as a sidecar) by a catalog read with role `shoot` and by the live catalog, where an image of it has
        `developed` `1` and the `settings` condition 5 compares. These records and that image count only through
@@ -534,6 +615,18 @@ role. No configuration key is added.
     The twin named is the first by `path_norm` among the paths for which all five hold. The rule lifts only the
     develop hold on the reject itself: coverage (rule 5), archive evidence (rule 27) and its sidecars (rule 29,
     whose own develop work or pick still holds the row) are tested as for any reject.
+26b. **Work at an old path (#117).** Lightroom corrects a renamed or moved folder only in the open catalog. So another
+    catalog can hold develop work or a pick (rule 26, the same catalogs read, those in `old_states` included) on the
+    same photo at a path where the file no longer is. Such work keeps the reject too. *The same photo* is one with the
+    same file name (compared as in rule 3) and the same capture time, which is not empty, at another path; both paths
+    count only in the absolute form (rule 2), because the relative form of a moved catalog names a path that never held
+    the photo. Another file found at the old path ends the hold: the catalog protects that file. A path that leads to
+    the reject itself (the same volume and file index, through a junction, a mapped letter or a share) does not end it,
+    and a path that cannot be looked at, on a drive that is not connected for example, counts as one without a file.
+    Rule 26a does not lift this hold.
+    A photo that a catalog only records at its old path, without develop work or a pick, does not keep the reject.
+    The same work on a sidecar of the reject keeps the reject, because the sidecar leaves with it: a JPEG can be a
+    sidecar in one catalog and a photo in another. The capture time of a sidecar is the one recorded for its photo.
 27. **Archive evidence.** `rejects` refuses with exit 2 unless `archive_roots` names at least two roots. A reject
     has a verified copy on root `n` (its position in `archive_roots`) when: its path is a `source` of
     `out/backup-manifest-<n>.csv` (compared as in rule 3) with action `copy` and a `dest` inside root `n`;
@@ -545,19 +638,23 @@ role. No configuration key is added.
     from `stat` holds the row, never passes it.
 28. **Develop work and picks.** For each reject, every catalog that has an image of that path with `developed` `1`
     or empty, or with pick `1`, is named with its role and which of the two it holds, the live catalog included.
+    The same holds for work at an old path (rule 26b), on the reject or on a sidecar, named with that path.
     Either keeps the reject (rule 26), except develop work that rule 26a lifts; such a reject also names its twin and
     the shared `settings`.
 29. **The removal list.** A reject goes on `out/reject-removal-list.csv` only when catalog coverage is complete
-    (rule 5), no catalog keeps it (rule 26: develop work and picks included, except as rule 26a lifts develop work),
+    (rule 5), no catalog keeps it (rules 26 and 26b: develop work and picks, except as rule 26a lifts develop work),
     it exists and is not a placeholder (R4), and it has a verified copy on every archive root (rule 27). Its
     sidecars are the sidecar records (`is_sidecar` 1, either path form) of each catalog that rejects the reject, in
     the same folder with the same base name as the reject. A sidecar named after a whole photo name has two base
     names, its own and the photo's (`IMG_0001.ARW.xmp` has the base names `IMG_0001.ARW` and `IMG_0001`), so it is
     a sidecar of both photos and is kept when either is kept. Its sidecars also include the file
     `<the reject's name>.xmp` or `.acr` of the latest complete files scan of the library roots, which no catalog
-    need record (its spelling is the files scan's); only that exact name is read from the files scan. A sidecar
-    that does not exist is ignored. Each existing sidecar must pass the same tests as the reject (not kept, rule
-    26 included, so no develop work or pick on the sidecar's own path; not a placeholder; archive evidence), and
+    need record (its spelling is the files scan's), and each `.xmp` or `.acr` file of that scan in the reject's folder
+    with the reject's base name whose own name ends in a dot or a space; no other name is read from the files scan. A
+    sidecar with such an ending, when it exists, holds the row (`sidecar_name`): no catalog records it, and the photo
+    would leave without it. A sidecar that does not exist is ignored. Each existing sidecar must pass the same tests as
+    the reject (not kept, rules 26 and 26b included, so no develop work or pick on the sidecar's own path or at an old
+    one; not a placeholder; archive evidence), and
     one that fails holds the whole row with its reason: a sidecar path that a catalog records as a photo it does
     not reject is kept. A raw and its sidecars
     leave together or not at all: a reject that is also an existing sidecar of a reject that is held, by any reason
@@ -578,9 +675,10 @@ role. No configuration key is added.
     (rule 5 does not hold), `kept_in_live` (the live catalog keeps it), `kept` (another catalog keeps it, rule 24
     and the first sentence of rule 26, or a sidecar as in rule 29), `kept_for_work` (no catalog keeps it so, but
     some catalog holds develop work that rule 26a does not lift or a pick, the second sentence of rule 26, on the
-    reject or on a sidecar),
+    reject or on a sidecar), `kept_at_old_path` (rule 26b),
     `missing` (the file does not exist),
-    `placeholder` (R4), `outside_backup` (on some root no manifest row with action `copy` and a `dest` inside that
+    `placeholder` (R4), `sidecar_name` (a sidecar's own name ends in a dot or a space),
+    `outside_backup` (on some root no manifest row with action `copy` and a `dest` inside that
     root), `changed_since_backup` (on some root the size or modification time differs from the manifest row),
     `no_archive_copy` (on some root the verified row is absent, not `identical`, or older than its manifest, or the
     destination is absent, of another size or an online-only placeholder). The removal list has one row per reject
@@ -662,7 +760,8 @@ role. No configuration key is added.
 
 Removing, staging or moving any file; removing photos from a catalog (done in Lightroom after the files leave
 the disk, R17); any use of the plug-in by the tool. Two known limits of rule 26a: a drive letter reassigned
-between `hash` and `rejects` is not detected (the tool stores no device identity; phase B2 hashes both copies
+between `hash` and `rejects` is not detected (rule 26a does not compare `file.device`, and `hash` rows store no
+device column; phase B2 hashes both copies
 again, and the controller identifies the drives by label and serial before the real run); and the tool reads no
 Lightroom stack, so a raw stacked with its JPEG export is tied only through byte identity, which an export never
 has.
@@ -729,11 +828,11 @@ to 27, 29 and 30) are not repeated here; B2 checks their result again but does n
     `n` the number of `archive_roots` (at least two); any other header, an unreadable row or a negative size is
     refused with exit 2. A list in which one path (compared as in rule 35) appears twice as a `source`, or as the
     `source` of one row and a sidecar of another, is refused the same way. A sidecar that two rows both list holds
-    both rows (`shared_sidecar`, rule 36); the other rows go on. A name ending in a dot or a space, or holding a
-    colon, cannot reach the list (B1 rule 16 gives it no archive copy); if one does, the list is refused. B2 never
-    edits, sorts or extends the list, and never moves a path the list does not name (a file or a sidecar of a row,
-    nothing else). Rule 52 admits one more list, `out/copy-removal-list.csv`, and rule 53 one more refusal. A list
-    of no row stages nothing and exits 0.
+    both rows (`shared_sidecar`, rule 36); the other rows go on. A name may end in a dot or a space. A list with a
+    path that holds a stream (a colon), a device name space or a `.` or `..` part is refused. B2 never edits, sorts or
+    extends the list, and never moves a path the list does not name (a file or a sidecar of a row, nothing else). Rule
+    52 admits one more list, `out/copy-removal-list.csv`, and rule 53 one more refusal. A list of no row stages
+    nothing and exits 0.
 33. **Refusals of the whole run.** `stage` and `purge` refuse the whole run, before they read a file's content or
     write anything, in this order, with the exit code named: the list is not `out/reject-removal-list.csv` or its
     SHA-256 is not the approved one (2, rule 32, before any other read; the message prints the SHA-256 computed, so
@@ -754,13 +853,24 @@ to 27, 29 and 30) are not repeated here; B2 checks their result again but does n
     approved SHA-256 of its purge set with `--apply` (2), Lightroom (3), the work database missing or older (4), a
     `.lock` (3) and incomplete coverage (4, read from the latest `catalogs` scan as `stage` reads it); it
     skips the freshness test of rule 34 and nothing else of it, and its sources for the path tests are the original
-    paths its journal records. `undo` makes none of the whole-run ones and checks no configured root so a staged batch
-    can always go back, keeping only the link test of rule 38 (rule 40). A
-    refusal changes nothing, in `out/` included, and says what to run. The configuration refusals, with the link
-    check of the four required roots, run before the tool-folder link test of rule 38, which comes before every
-    refusal above (a linked `archive_roots` is refused with the archive roots), and, for `stage` and `purge`,
-    every refusal that needs no database (approval, archive roots, configuration, Lightroom) runs before the work
-    database is opened.
+    paths its journal records. `undo` makes none of the whole-run ones. It loads the configuration, so a root spelled
+    wrongly is refused (exit 2) until the spelling is corrected. It does not refuse a linked root at the start. It still
+    refuses a row with a link on the way from `photo_root` down, `photo_root` included (`parent_link`, rule 40). It
+    keeps the link test of rule 38 and, for `undo --apply`, the reservation below, which refuses it while another
+    mover apply runs in the tool folder. A refusal changes nothing, in `out/` included, and says what to run. The
+    configuration refusals, with the link check of the four required roots, run before the tool-folder link test of
+    rule 38, which comes before every refusal above (a linked `archive_roots` is refused with the archive roots), and,
+    for `stage` and `purge`, every refusal that needs no database (approval, archive roots, configuration, Lightroom)
+    runs before the work database is opened. After those configuration and link checks, and before a mover command
+    reads its list or journal or decides from either, an `--apply` run of `stage`, `undo` or `purge` reserves the tool
+    folder's `work` directory (rule 38). The reservation spans the whole command, including the last journal and
+    results writes, pruning and error recovery, and is released on return, error or process termination, except while
+    a worker started by `watch` still runs (rule 38). Contention is exit 6, names the command and advises letting the
+    other mover finish and checking the batch before retrying, and changes nothing; it takes precedence over an
+    invalid approval or a missing journal, which are refused with exit 2 only once the reservation is held. Inability
+    to establish the guard (the work directory cannot be stat-ed, its file index is zero, or the system gives no
+    mutex) is exit 6 naming the cause and has no command effects. A dry run bypasses the reservation and may
+    see a changing state.
 34. **Fresh evidence (rule 25 again).** A run is stale when the removal list was made from scans that are not the
     latest ones. `stage` therefore requires `out/rejects-summary.md` to exist (the reject check removes it before it
     replaces the list, so a run that stopped half way leaves none) and the scans it names (kind, id) to be exactly
@@ -831,14 +941,24 @@ to 27, 29 and 30) are not repeated here; B2 checks their result again but does n
     volume of the staging folder (R1). It never writes to an archive root, a backup root or the unreliable drive
     (R11): every other file is opened for reading only, and `undo` refuses to write outside the folders above even
     for a journal that names one. Every path B2 writes is tested against these folders before the call, so a wrong
-    path is a refusal, not a write. That test reads the spelling of a path, so the folders themselves must be what
-    they say: when the tool's folder, `work`, `work/staging`, `work/journal` or `out` exists and is a junction or a
-    symbolic link, `stage`, `undo` and `purge` refuse the run, exit 2, before anything is written; `stage` and
-    `purge` do so before the work database is opened (`undo` never opens it; `catalogs` checks for a link and for
-    Lightroom before it opens or creates it, rule 6).
-    The six folders (these five and `work/catalogs`, rule 6) are tested for a link before `work/catalogs` is
-    listed, so a link is named as a link even when its target cannot be listed; a folder that is no link and
-    cannot be listed is refused as in rule 6.
+    path is a refusal, not a write. That test compares each name as it is spelled, so `staging.` is another folder
+    than `staging`, and it refuses a stream, a device name space and a `.` or `..` part. It does not follow links, so
+    the folders themselves must be what they say: when the tool's folder, `work`, `work/staging`, `work/journal` or
+    `out` exists and is a junction or a symbolic link, `stage`, `undo` and `purge` refuse the run, exit 2, before
+    anything is written; `stage` and `purge` do so before the work database is opened (`undo` never opens it;
+    `catalogs` checks for a link and for Lightroom before it opens or creates it, rule 6). The six folders (these five
+    and `work/catalogs`, rule 6) are tested for a link before `work/catalogs` is listed, so a link is named as a link
+    even when its target cannot be listed; a folder that is no link and cannot be listed is refused as in rule 6.
+    B2 creates no lock file: the reservation of rule 33 is a Windows named mutex
+    `Global\lrclean-mover-<volume>-<file index>` for the existing `work` directory, identified by its `st_dev` and
+    full `st_ino` as plain decimal integers and never by path spelling, batch, user or command. Only the creator
+    proceeds; an existing name is refused after closing the contender's handle, and a third party holding the name
+    can cause a refusal. The command and every worker `watch` starts share the reservation: a worker retains its
+    reference before its thread starts and releases it in its `finally`; a `RuntimeError` from thread start means
+    no thread runs and releases that reference, while any other launch error keeps it, preferring refusal through
+    process exit to releasing early. The last release closes the handle once, including on early returns and
+    exceptions. A stalled watcher that returns or unwinds does not admit a contender while its worker could still
+    write; rule 43 still aborts at once and no stalled thread is joined indefinitely.
 39. **Journal.** `work/journal/mover-<batch>.jsonl` is created when `stage --apply` starts, never rewritten, only
     appended, and each line is flushed to disk before the step it announces (the writer of rule 21). Its first line
     records the batch, the list's SHA-256 and the approved one, the scan ids of rule 34 and the start time. Per file
@@ -858,7 +978,9 @@ to 27, 29 and 30) are not repeated here; B2 checks their result again but does n
     any other invalid line, and any line whose event is unknown, stops the command that reads it, exit 2. That is
     the only journal fault that ends a command: a `begin` with no `end` that cannot be placed (rule 40) holds or
     refuses its row (`unplaced`, exit 6, rule 44) and the command goes on with the other rows. `purge` and `undo`
-    read the journal and nothing else of `stage`: they trust no earlier output.
+    read the journal and nothing else of `stage`: they trust no earlier output. An apply run holds the reservation of
+    rule 33 before it reads or appends a journal, so two such runs cannot interleave lines; dry runs, older versions
+    and other computers are not covered (rule 33 gives the order and the advice).
 40. **Undo.** `undo <batch>` reads the journal and replays it backwards, newest file first, row by row. A row is
     restored only when every one of its files is still staged: the staged file exists with the journal's size, time
     and file index, and its original path does not exist (nothing is ever overwritten); otherwise the whole row is
@@ -871,9 +993,10 @@ to 27, 29 and 30) are not repeated here; B2 checks their result again but does n
     reparse attribute alone, which a sync client's folders may carry), which would send the file to a folder that
     rule 38 never allowed. A file already restored is skipped (a second `undo` finds nothing to do and exits 0). A
     `begin` of `stage` with no `end` (a crash between the journal line and the rename) is placed by looking: the
-    original exists and the staged does not (nothing happened: skipped), the staged exists and the original does not
-    (it moved: restored as any staged file, with the journal's size and time), both or neither (its row is refused,
-    `unplaced`, reported, exit 6; `undo` goes on with the other rows). A `begin` of `purge` or `restore` with no
+    original exists and the staged does not (nothing happened: skipped, reason `never_moved`), the staged exists and
+    the original does not (it moved: restored as any staged file, with the journal's size and time), both or neither
+    (its row is refused, `unplaced`, reported, exit 6; `undo` goes on with the other rows). A `begin` of `purge` or
+    `restore` with no
     `end` is placed the same way: for `purge`, the file is gone (done) or present (not done); for `restore`, the
     file is at the original path (done) or at the staged path (not done). A purged file is gone: `undo` refuses
     every row of a family any file of which was purged (`purged`) and leaves its staged files staged; the owner
@@ -886,8 +1009,8 @@ to 27, 29 and 30) are not repeated here; B2 checks their result again but does n
     that a crash left partly purged: it lists what is still staged, the owner approves that set's SHA-256 as before,
     and every check below runs again for the files left. Every file of the family that is left is checked first, in
     full: the staged file exists with the journal's size, time and file index and is not an online-only placeholder
-    (R4), its SHA-256 is the journal's, every
-    destination named by the journal is a file inside its archive root, now of that size and hashing to the same
+    (R4), its SHA-256 is the journal's, every destination named by the journal, and the twin, is a path that rule 38
+    could compare; each destination is a file inside its archive root, now of that size and hashing to the same
     SHA-256, and the twin, when the row has one, still exists with that hash. The staged file, each destination and
     the twin are pairwise different files (`st_dev`, `st_ino`), and each destination lies on another volume than the
     staged file and than every other destination, as at `stage` (rule 35). The first `begin` of a row (rule 39) gave
@@ -908,10 +1031,11 @@ to 27, 29 and 30) are not repeated here; B2 checks their result again but does n
     when it was hashed; otherwise the row is held with that file's reason and nothing of it is deleted. Then, per
     row, the sidecars are deleted first and the reject last, each as a `begin` line, `os.remove`, an `end` line: the
     deletion is permanent, not a trip to the Recycle Bin (which would free no space). Empty folders below
-    `work/staging/<batch>/` are then removed, and nothing else. The purge set's SHA-256 is that of the sorted lines
-    `<staged path>\t<sha256>\n` of the files the dry run lists; `--apply` refuses (exit 2) when it differs from
-    `--approved-sha256`, so what is deleted is what the owner read. Each command places each journal entry once
-    (rule 40); the files listed, the SHA-256 and the deletions all use those same placements.
+    `work/staging/<batch>/` are then removed under their exact names, and nothing else; a link is not entered, the
+    batch folder itself included. The purge set's SHA-256 is that of the sorted lines `<staged path>\t<sha256>\n` of
+    the files the dry run lists; `--apply` refuses (exit 2) when it differs from `--approved-sha256`, so what is
+    deleted is what the owner read. Each command places each journal entry once (rule 40); the files listed, the
+    SHA-256 and the deletions all use those same placements.
 42. **A dry run changes nothing.** Without `--apply`, B2 creates no file or folder anywhere, opens the work
     database read-only without creating, migrating or checkpointing it, and renames and removes nothing (known limit:
     when a crash left a `-wal`, SQLite rewrites the `-shm` index, or creates it when it is missing; the database and
@@ -938,8 +1062,10 @@ to 27, 29 and 30) are not repeated here; B2 checks their result again but does n
     CSV write, and announces the results file only when created), or stopped on a file-system error during `--apply`
     (a rename, a removal or a journal
     line that fails: the output names the journal that holds the state, or says that none was written and nothing
-    moved; the next `undo` or `purge` places an open step by looking, rule 40). A held row is expected and is not
-    a fault of the tool: the owner reads it before the next step.
+    moved; the next `undo` or `purge` places an open step by looking, rule 40). The reservation's contention and
+    acquisition refusals are exit 6 as rule 33 says; a close error is exit 6 after a command that returned, while
+    when the command raised, its own exit code stands. A command error is never reported as a lock error. A held
+    row is expected and is not a fault of the tool: the owner reads it before the next step.
 45. **Paired JPEGs (R7) are not in this phase.** B2 moves only the rows of the reject check's list and their
     sidecars (a JPEG that Lightroom records as a raw's sidecar travels with that raw only through rule 29). It
     infers no pairing, and the paired-JPEG list that R7's note asks for is a separate list, with its own plan,
@@ -994,7 +1120,7 @@ to 27, 29 and 30) are not repeated here; B2 checks their result again but does n
   test that builds a path outside its temporary tree fails. The temporary tree lies on one volume, so the tests
   give the injected `stat` its own `st_dev` to each archive root, and another to the source (rule 35's volume
   test would otherwise hold every row); the reviewer's end-to-end run does the same.
-- The mover (`lrdup/mover_*.py`, split by the plan) decides what leaves the disk, so it ships a planted-defect
+- The mover (`lrclean/mover_*.py`, split by the plan) decides what leaves the disk, so it ships a planted-defect
   gate (`tests/mutants/mover.json`, run by `C:/ssw/tools/mutate.py`). It covers at the least these decisions:
   hash equality (source against each archive copy, and `purge`'s hash tests), the same-file test, the list
   approval, the purge-set approval, journal-before-step, and `undo`'s refusal of an existing original. The plan
@@ -1054,8 +1180,17 @@ to 27, 29 and 30) are not repeated here; B2 checks their result again but does n
   that sets the time back, is not seen; the staged file is hashed again by `purge`, which is where it is seen.
 - **Time of check at `purge`.** A change made between the `stat` taken right before a row's deletions (rule 41)
   and a deletion is not seen.
-- **Several runs.** Two runs on one list are safe by construction (a rename and a delete of a file already gone are
-  refused, never repeated), but they are not meant to run together; each batch is started by hand, once.
+- **Several runs.** On one Windows computer, at most one cooperating `stage --apply`, `undo --apply` or
+  `purge --apply` may run in a given work directory at a time, across batches, command names and sessions. The
+  directory is identified by volume and file index (rules 33 and 38), and the guard spans the decision and the work,
+  including publication of the results. A contender is refused immediately with exit 6 and no file change; let the
+  active run finish and check the batch before trying again. If the watcher unwinds first, the guard stays until its
+  last writer finishes or the process exits; rule 43 still aborts a stalled process immediately. There is no
+  persistent lock file, and the handling of invalid journals is unchanged. Dry runs do not reserve the folder and
+  may see a changing state. This protection does not coordinate older versions of `lrclean`, other computers, the
+  same tool folder reached under two volume numbers (for example directly and through a share that reports another
+  number), replacement of the work directory during a run, separate work folders on the same library, or external
+  programs.
 - **No record of who flagged.** B2 reads the list and nothing of the flags (rule 24): the owner's approval is of
   the file.
 
@@ -1078,10 +1213,10 @@ and opened in Lightroom first; the live catalog moves last, and the owner re-ope
 Phase D1 is the first of the larger levers (R24 to R28). An *unrecorded copy* is a raw or camera JPEG file under
 `photo_root` that no live or shoot catalog records and that is byte-identical to another file. The owner keeps the
 copy the live catalog records, so no path a catalog records ever changes, and a copy of a reject leaves as the
-reject does. A new read-only subcommand `copies` (module `lrdup/copies.py`) writes a removal list in the reject
+reject does. A new read-only subcommand `copies` (module `lrclean/copies.py`) writes a removal list in the reject
 list's format, `out/copy-removal-list.csv`, and its summary, `out/copies-summary.md`. B2's `stage`, `undo` and
 `purge` move that list as they move the reject list (rules 52 and 53), with the same pilot and the same two owner
-approvals. Nothing is built or run until the plan is reviewed, read from outside and the owner says so (H5, R28).
+approvals. `copies` and its mover support are implemented; real runs wait for review, the pilot and approval (H5, R28).
 The design is the controller's, from the rulings of 2026-11-23. An unrecorded copy lies under `photo_root`; a file
 outside it is another matter (report section 10, phase D).
 
@@ -1134,9 +1269,10 @@ rule it could not reuse.
     (the records of rule 24, not its `keeps` alone; the copies of the live catalog in `old_states` keep nothing,
     R13). `work`: any catalog read, the catalogs in `old_states` included, has an image of it with a pick of 1,
     with develop work, or with a develop state that cannot be read (rule 26, second sentence; rule 26a is not
-    applied). `sidecar`: a file with extension `xmp` or `acr`, in its folder with its base name, or named after
-    its whole file name plus that extension, is in the same complete `files` scan or recorded as a sidecar by any
-    catalog read (either form). `twin_rejected` (rule 46).
+    applied). `sidecar`: a file of type `xmp` or `acr` (the `ext` of the `file` table), in its folder with its
+    base name, or named after its whole file name plus that extension, dots and spaces at the end of the name left
+    out, is in the same complete `files` scan or recorded as a sidecar by any catalog read (either form).
+    `twin_rejected` (rule 46).
     `changed`: its `stat` now differs from its `files` row (size, time, file index) or its file is gone.
     `no_archive_copy`: it lacks a verified copy on every archive root (rule 27, read by
     `reject_archive.archive_state` with that `stat`, all its states under this one name). Last, `no_keeper`: it
@@ -1160,14 +1296,16 @@ rule it could not reuse.
     `## Removal list` and the one line `- SHA-256: <hex>` of the list as written (rule 34). Between them it
     gives, apart for class (a) and class (b), the files and bytes on the list per folder of the copy (the folder,
     then the class totals); the examined files per reason of rule 47 with their bytes; the purge results read and
-    the number of purged rejects they hold; and every catalog and root not checked, or `- none`, as rule 30
-    does. The summary is written last and removed first (rule 34), so a run that stopped half way leaves none.
+    the number of purged rejects they hold; and every catalog and root not checked (plus any photos under
+    `photo_root` not covered by `hash`, reported as `- <n> files not covered by hash: run hash`), or `- none`, as
+    rule 30 does. The summary is written last and removed first (rule 34), so a run that stopped half way leaves none.
     `copies` writes `.tmp` files and replaces them as `write_outputs` does. Not rule 30: the reject check's
     `rejects.csv`, verdicts and sidecar columns have no counterpart here.
 50. **Refusals and exit codes of `copies`.** Exit 4 (naming a cure that can work for the cause, rule 5), with nothing in `out/` changed and the
     message of rule 25 about older lists, naming `out/copies-summary.md`, when rule 25 holds (no fresh live
     catalog, a changed source, a changed role) or when catalog coverage is incomplete (rule 5, built as `rejects`
-    builds it), because no copy can be called unrecorded then. Exit 2 when `archive_roots` names fewer than two
+    builds it), because no copy can be called unrecorded then, or when the files scan of a library root has no device
+    numbers (rule 10). Exit 2 when `archive_roots` names fewer than two
     roots, `live_catalog` is in `excluded_catalogs`, or a manifest, a verified list or a `purge-<batch>.csv` is
     unreadable or lacks a column of its header (rule 27: an absent manifest or verified list holds every row it
     would decide; an absent purge result means no purged reject). Exit 0 when the files were written, also with an

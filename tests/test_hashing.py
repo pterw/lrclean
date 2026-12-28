@@ -1,18 +1,16 @@
 import hashlib
 import io
 import os
-import tempfile
 import unittest
 import unittest.mock
 
+import synth
 from lrclean import backups, classify, hashing, paths, store
 
 
 class Fixture(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.dir = self.tmp.name
+        self.dir = synth.long_tree(self)
         self.conn = store.connect(os.path.join(self.dir, "work.db"))
         self.addCleanup(self.conn.close)
         self.opened = []

@@ -2,19 +2,17 @@ import builtins
 import contextlib
 import os
 import subprocess
-import tempfile
 import unittest
 from unittest import mock
 
-from lrclean import backup_plan, inventory, paths, store
+import synth
+from lrclean import backup_plan, config, inventory, paths, store
 from lrclean.backup_plan import ManifestError, plan_manifests
 
 
 class Base(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.tmp = os.path.realpath(tmp.name)
+        self.tmp = os.path.realpath(synth.long_tree(self))
         self.lib = os.path.join(self.tmp, "lib")
         self.photos = os.path.join(self.lib, "photos")
         self.own = os.path.join(self.lib, "tool")
@@ -26,8 +24,8 @@ class Base(unittest.TestCase):
 
     def make(self, *parts, data=b"x"):
         path = os.path.join(self.photos, *parts)
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "wb") as handle:
+        os.makedirs(paths.fs_path(os.path.dirname(path)), exist_ok=True)
+        with open(paths.fs_path(path), "wb") as handle:
             handle.write(data)
         return path
 
@@ -117,6 +115,28 @@ class SelectionTest(Base):
         self.assertEqual(photos_in_own.unlisted, 0)
         self.assertEqual(photos_in_own.not_selected, 0)
 
+    def test_two_photo_folders_that_count_as_one_are_refused_and_both_are_named(self):
+        """GIVEN two folders side by side whose names differ only in how an accent is stored, or only in the case of a
+        letter above U+FFFF,
+        WHEN plan_manifests runs,
+        THEN it raises ConfigError for photo_root and names both when both hold a photo, because the plan would hold
+        only one of them; when one holds no photo, the other is planned (Phase B1 backup-plan)."""
+        pairs = {"accent": ("caf\u00e9", "cafe\u0301"), "astral letter": ("\U00010400", "\U00010428")}
+        for label, (first, second) in pairs.items():
+            with self.subTest(label):
+                self.make(label, first, "IMG_0001.ARW")
+                self.make(label, second, "notes.txt")
+                self.scan()
+                root = os.path.join(self.photos, label)
+                self.assertEqual(sorted(os.listdir(paths.fs_path(root))), sorted([first, second]))
+                self.assertEqual(self.plan(photo_root=root).roots[0].files, 1)
+                self.make(label, second, "IMG_0002.ARW")
+                with self.assertRaises(config.ConfigError) as caught:
+                    self.plan(photo_root=root)
+                self.assertEqual(caught.exception.key, "photo_root")
+                for name in (first, second):
+                    self.assertIn(ascii(name)[1:-1], str(caught.exception))
+
 
 class ListingTest(Base):
     def test_folders_are_listed_afresh_with_any_file_type(self):
@@ -169,7 +189,8 @@ class ListingTest(Base):
     def test_an_unlistable_folder_and_an_unstatable_file_are_counted_and_yield_no_row(self):
         """GIVEN an unlistable folder and an unstatable file under photo_root
         WHEN plan_manifests runs
-        THEN both increment unlisted, the folder is named in unread_folders, and neither yields a row (Phase B1 backup-plan)."""
+        THEN both increment unlisted, the folder is named in unread_folders, the file is named in unread_files, and
+        neither yields a row (Phase B1 backup-plan)."""
         good = self.make("shoot-a", "IMG_0001.ARW")
         self.make("shoot-b", "IMG_0002.ARW")
         bad = self.make("shoot-a", "bad.txt")
@@ -189,6 +210,7 @@ class ListingTest(Base):
         plan = self.plan(scandir=scandir, stat=stat)
         self.assertEqual(plan.unlisted, 2)
         self.assertEqual(plan.unread_folders, (os.path.join(self.photos, "shoot-b"),))
+        self.assertEqual(plan.unread_files, (bad,))
         self.assertEqual(plan.roots[0].folders, 1)
         self.assertEqual([r.source for r in plan.roots[0].rows], [good])
         self.assertNotIn(bad, [r.source for r in plan.roots[0].rows])
@@ -223,6 +245,17 @@ class ExtensionTest(Base):
         self.assertIn("upper/IMG_0002.JPG", found)
         self.assertEqual(plan.roots[0].folders, len(DESIGN_EXTS) + 1)
         self.assertEqual(plan.not_selected, 0)
+
+    def test_issue32_a_raw_whose_name_ends_in_a_space_selects_its_folder(self):
+        """GIVEN a folder holding only a raw whose name ends in a space,
+        WHEN plan_manifests runs,
+        THEN the folder is selected, the row keeps the name with its space, and nothing is tallied as not
+        selected (#32)."""
+        self.make("shoot-a", "IMG_0001.ARW ")
+        self.scan()
+        plan = self.plan()
+        self.assertEqual([os.path.basename(r.source) for r in plan.roots[0].rows], ["IMG_0001.ARW "])
+        self.assertEqual((plan.roots[0].folders, plan.not_selected), (1, 0))
 
     def test_an_off_list_extension_selects_nothing_and_is_tallied(self):
         """GIVEN a folder holding only an off-list extension file
@@ -265,16 +298,18 @@ class NotSelectedTest(Base):
 
 class CatalogFileTest(Base):
     def test_each_catalog_suffix_is_no_row_and_is_counted_for_every_root(self):
-        """GIVEN a selected folder containing all five Lightroom catalog suffixes and two archive roots
+        """GIVEN a selected folder containing all five Lightroom catalog suffixes, two of them also before a dot or a
+        space at the end of the name, and two archive roots
         WHEN plan_manifests runs
         THEN none becomes a row and catalog_files is counted on every root (Phase B1 backup-plan)."""
         self.make("shoot-a", "IMG_0001.ARW")
-        for name in ("a.lrcat", "a.lrcat-wal", "a.lrcat-shm", "a.lrcat.lock", "a.LRCAT-journal"):
+        for name in ("a.lrcat", "a.lrcat-wal", "a.lrcat-shm", "a.lrcat.lock", "a.LRCAT-journal", "b.lrcat.",
+                     "b.lrcat-wal "):
             self.make("shoot-a", name)
         self.scan()
         plan = self.plan(archive_roots=[self.arc, os.path.join(self.tmp, "arc-b")])
         self.assertEqual(self.sources(plan), ["shoot-a/IMG_0001.ARW"])
-        self.assertEqual([root.catalog_files for root in plan.roots], [5, 5])
+        self.assertEqual([root.catalog_files for root in plan.roots], [7, 7])
 
     def test_a_name_that_only_contains_or_begins_with_a_suffix_is_a_row(self):
         """GIVEN files whose names only contain or begin with a catalog suffix inside a selected folder
@@ -429,6 +464,21 @@ class UnreadTest(Base):
         self.assertEqual(plan.unread_folders, (os.path.join(self.photos, "shoot-a"),))
         self.assertEqual(plan.unlisted, 1)
         self.assertEqual(self.sources(plan), ["shoot-b/IMG_0002.ARW"])
+
+
+class OddNameTest(Base):
+    def test_files_below_a_name_that_ends_in_a_dot_or_a_space_are_counted_once_and_planned(self):
+        """GIVEN two ordinary raws, a raw whose name ends in a dot and a raw in a folder that ends in a space
+        WHEN plan_manifests runs for two archive roots
+        THEN each root gets all four under their exact names, and odd_names counts the two odd ones once, whatever
+        the number of roots (Phase B1 backup-plan)."""
+        made = [self.make("shoot-a", "IMG_0001.ARW"), self.make("shoot-a", "IMG_0002.ARW"),
+                self.make("shoot-a", "IMG_0003.ARW."), self.make("b ", "IMG_0004.ARW")]
+        self.scan()
+        plan = self.plan([self.arc, os.path.join(self.tmp, "arc-b")])
+        for root in plan.roots:
+            self.assertEqual(sorted(row.source for row in root.rows), sorted(made))
+        self.assertEqual(plan.odd_names, 2)
 
 
 class PlaceholderAndDestTest(Base):

@@ -38,25 +38,27 @@ def check_manifest(
     free_bytes=backup_plan.free_space,
     exists=os.path.exists,
 ) -> None:
-    """Validate manifest destination paths, uniqueness, and free space (rule 16); raise ManifestError on failure."""
-    real_root = os.path.realpath(archive_roots[n - 1])
-    real_libraries = [os.path.realpath(library) for library in library_roots]
+    """Validate manifest paths, uniqueness, and free space (rule 16); raise ManifestError on failure.
+
+    Source and destination must be absolute file paths. All disk checks use their literal names."""
+    real_root = os.path.realpath(paths.fs_path(archive_roots[n - 1]))
+    real_libraries = [os.path.realpath(paths.fs_path(library)) for library in library_roots]
     seen: set[str] = set()
     needed = 0
     for row in rows:
-        if any(backup_plan.is_inside(row.dest, library) for library in library_roots):
+        backup_plan.check_row_paths(row)
+        if any(paths.is_inside(row.dest, library) for library in library_roots):
             raise ManifestError(f"dest is in a library root: {row.dest}")
         name = os.path.basename(os.path.normpath(row.dest))
-        # Windows drops a final dot or space and reads a colon as a stream: each can open the part file.
-        if name.endswith((".", " ")) or ":" in name or name.casefold().endswith(PART_SUFFIX):
+        if name.rstrip(". ").casefold().endswith(PART_SUFFIX):
             raise ManifestError(f"dest has the name of a part file: {row.dest} (source {row.source})")
         if paths.name_units(name + PART_SUFFIX) > paths.NAME_LIMIT:
             raise ManifestError(f"dest name too long for its part file: {row.dest} (source {row.source})")
         # Non-strict `realpath` resolves the part that exists and keeps the rest,
         # so a file or folder `backup-run` creates later still counts as below its root.
         real_dest = os.path.realpath(paths.fs_path(os.path.normpath(row.dest)))
-        if not backup_plan.is_inside(real_dest, real_root) or any(backup_plan.is_inside(real_dest, library) for library in real_libraries):
-            raise ManifestError(f"dest leads through a link out of its archive root or into a library root: {row.dest} (resolves to {real_dest})")
+        if not paths.is_inside(real_dest, real_root) or any(paths.is_inside(real_dest, library) for library in real_libraries):
+            raise ManifestError(f"dest leads through a link out of its archive root or into a library root: {row.dest} (resolves to {paths.strip_prefix(real_dest)})")
         if paths.norm(real_dest) == paths.norm(real_root):
             raise ManifestError(f"dest resolves to its archive root: {row.dest}")
         if row.bytes < 0:
@@ -131,6 +133,13 @@ def _remove_part(part: str) -> None:
         os.remove(paths.fs_path(part))
 
 
+def _failed(row: Row, exc: Exception) -> tuple[str, str]:
+    """Name on stderr the copy that failed and its cause (rule 23), and return the row's `(FAILED, "")`."""
+    print(f"backup could not finish the copy of {row.source!r} to {row.dest!r}: "
+          f"{type(exc).__name__}: {paths.error_text(exc)}", file=sys.stderr)
+    return FAILED, ""
+
+
 def copy_row(
     row: Row,
     *,
@@ -154,7 +163,7 @@ def copy_row(
         except OSError:
             pass  # the part may stay; the next run removes it
         if isinstance(exc, OSError):
-            return FAILED, ""
+            return _failed(row, exc)
         raise
 
 
@@ -177,7 +186,8 @@ def _copy(row, part, tick, stat, attrs_of, open_, writer, rename, utime) -> tupl
                     raise OSError("it has other hard links")
                 utime(paths.fs_path(row.dest), ns=(row.mtime_ns, row.mtime_ns))
             except OSError as exc:
-                print(f"the modification time of {row.dest} could not be set: {exc}", file=sys.stderr)
+                print(f"the modification time of {row.dest} could not be set: {paths.error_text(exc)}",
+                      file=sys.stderr)
         return ALREADY_THERE, src_sha
     os.makedirs(paths.fs_path(os.path.dirname(row.dest)), exist_ok=True)
     digest = hashlib.sha256()
@@ -191,8 +201,7 @@ def _copy(row, part, tick, stat, attrs_of, open_, writer, rename, utime) -> tupl
         tick()
     sha = digest.hexdigest()
     if hashing.full_hash(part, open_) != sha:
-        _remove_part(part)
-        return FAILED, ""
+        raise OSError("the copy differs from its source")
     if source_changed(row, stat=stat, attrs_of=attrs_of):
         _remove_part(part)
         return CHANGED, ""
@@ -305,11 +314,11 @@ def _journal_sha(row: Row, verified, stat, attrs_of) -> str:
 
 
 def _run_copy(row: Row, **copy_args) -> tuple[str, str]:
-    """Call `copy_row` and convert unexpected exceptions to `(FAILED, '')`."""
+    """Call `copy_row`; an unexpected error fails its row and not the run (rule 23)."""
     try:
         return copy_row(row, **copy_args)
-    except Exception:
-        return FAILED, ""
+    except Exception as exc:
+        return _failed(row, exc)
 
 
 def run_manifest(
@@ -354,7 +363,8 @@ def run_manifest(
         try:
             _remove_part(row.dest + PART_SUFFIX)
             skip_sha = _journal_sha(row, verified, stat, attrs_of)
-        except Exception:
+        except Exception as exc:
+            _failed(row, exc)
             skip_sha = None  # the row fails below, with its start and end lines
         if skip_sha:
             return Result(i, row.source, row.dest, VERIFIED, skip_sha)

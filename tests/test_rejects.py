@@ -123,13 +123,16 @@ class KeptTest(unittest.TestCase):
         self.assertTrue(is_kept(view(picks={P: [0]}, sidecars=[SIDE]), SIDE))
 
     def test_sidecar_named_after_the_whole_photo_name_keeps_only_for_a_photo_not_rejected(self):
-        """GIVEN a whole-name sidecar beside a rejected raw and a kept JPEG sharing its base name
+        """GIVEN a whole-name sidecar, which may end in a space or a dot, beside a rejected raw and a kept JPEG
+        sharing its base name
         WHEN is_kept runs
         THEN the sidecar is kept only when at least one matching photo is not rejected (Rule 29)."""
-        double = P + ".xmp"
-        self.assertNotEqual(double, SIDE)
-        self.assertFalse(is_kept(view(picks={P: [-1]}, sidecars=[double]), double))
-        self.assertTrue(is_kept(view(picks={P: [-1], "d:/lib/shoot-a/img_0001.jpg": [0]}, sidecars=[double]), double))
+        for end in ("", " ", "."):
+            with self.subTest(end=end):
+                double = P + ".xmp" + end
+                self.assertNotEqual(double, SIDE)
+                self.assertFalse(is_kept(view(picks={P: [-1]}, sidecars=[double]), double))
+                self.assertTrue(is_kept(view(picks={P: [-1], "d:/lib/shoot-a/img_0001.jpg": [0]}, sidecars=[double]), double))
 
     def test_sidecar_named_after_the_whole_photo_name_is_kept_by_either_photo_it_names(self):
         """GIVEN a whole-name sidecar matching both a shorter and a longer photo name where one is kept and one is rejected

@@ -1,8 +1,8 @@
 """Backup manifest format and archive-root checks (phase B1).
 
-The only write is `write_manifest`. Paths compare through `paths.norm`, not
-the real path (a junction or link inside an archive root is resolved by
-`backup.check_manifest`, rule 17).
+The writes are `write_plan` and `write_manifest`. Paths compare through
+`paths.norm`, not the real path (a junction or link inside an archive root is
+resolved by `backup.check_manifest`, rule 17).
 """
 
 from __future__ import annotations
@@ -13,10 +13,11 @@ import re
 import shutil
 from collections import Counter
 from collections.abc import Sequence
+from pathlib import PureWindowsPath
 from types import SimpleNamespace
 from typing import NamedTuple
 
-from lrclean import classify, inventory, paths, store
+from lrclean import classify, config, inventory, outputs, paths, store
 
 BACKUP_EXTS = frozenset(
     paths.RAW_EXTS | paths.JPEG_EXTS
@@ -25,6 +26,7 @@ BACKUP_EXTS = frozenset(
 CATALOG_SUFFIXES = (".lrcat", ".lrcat-wal", ".lrcat-shm", ".lrcat.lock", ".lrcat-journal")
 COLUMNS = ("source", "dest", "bytes", "mtime_ns", "action", "reason")
 VERIFIED_COLUMNS = ("source", "dest", "bytes", "sha256", "state")
+SUMMARY = "backup-summary.md"
 ACTIONS = ("copy", "skip_placeholder")
 _DIGITS = re.compile(r"[0-9]+")
 _MANIFEST_NAME = re.compile(r"backup-manifest-([0-9]+)\.csv")
@@ -46,13 +48,7 @@ class ManifestError(ValueError):
 
 def write_manifest(path: str, rows: Sequence[Row]) -> None:
     """Write manifest `rows` as UTF-8 CSV with header `COLUMNS` to `path` and return None."""
-    folder = os.path.dirname(path)
-    if folder:
-        os.makedirs(paths.fs_path(folder), exist_ok=True)
-    with open(paths.fs_path(path), "w", encoding="utf-8-sig", newline="") as handle:
-        writer = csv.writer(handle)
-        writer.writerow(COLUMNS)
-        writer.writerows(rows)
+    outputs.replace_all(os.path.dirname(path), {os.path.basename(path): outputs.csv_bytes(COLUMNS, rows)})
 
 
 def _parse_row(record: list[str], number: int) -> Row:
@@ -77,7 +73,7 @@ def read_manifest(path: str) -> list[Row]:
         with open(paths.fs_path(path), encoding="utf-8-sig", newline="") as handle:
             records = list(csv.reader(handle))
     except (OSError, UnicodeError, csv.Error) as error:
-        raise ManifestError(f"cannot read manifest {path}: {error}") from error
+        raise ManifestError(f"cannot read manifest {path}: {paths.error_text(error)}") from error
     if not records or tuple(records[0]) != COLUMNS:
         raise ManifestError(f"manifest {path}: header differs from {','.join(COLUMNS)}")
     return [_parse_row(record, number) for number, record in enumerate(records[1:], start=2)]
@@ -86,14 +82,6 @@ def read_manifest(path: str) -> list[Row]:
 def _key(path: str) -> str:
     """Return the normalized comparison key for `path`."""
     return paths.norm(os.path.normpath(path))
-
-
-def is_inside(path: str, root: str, *, below_only: bool = False) -> bool:
-    """Return True if `path` is inside `root` (or strictly below when `below_only` is True)."""
-    inner, outer = _key(path), _key(root)
-    if inner == outer:
-        return not below_only
-    return inner.startswith(outer.rstrip("/") + "/")
 
 
 def check_archive_roots(
@@ -114,12 +102,20 @@ def check_archive_roots(
         if any(part.endswith((".", " ")) for part in _SEPARATORS.split(os.path.normpath(root))):
             raise ValueError(f"archive root has a segment ending in a dot or space: {root}")
         for protected in (*library_roots, own_dir):
-            if is_inside(root, protected) or is_inside(protected, root):
+            if paths.is_inside(root, protected) or paths.is_inside(protected, root):
                 raise ValueError(f"archive root is, holds or is in a protected folder: {root}")
         volume = volume_of(os.path.abspath(root))
         if not volume or volume in seen:
             raise ValueError(f"archive root shares a volume or has none: {root}")
         seen[volume] = root
+
+
+def check_row_paths(row: Row) -> None:
+    """Require one absolute file path per endpoint, free of stream syntax and traversal (rule 16)."""
+    for side, path in (("source", row.source), ("dest", row.dest)):
+        if not paths.file_key(path):
+            raise ManifestError(f"{side} is not an absolute file path without streams or traversal: {path}"
+                                f" (source {row.source})")
 
 
 def archive_index(rows: Sequence[Row], archive_roots: list[str]) -> int:
@@ -132,7 +128,7 @@ def archive_index(rows: Sequence[Row], archive_roots: list[str]) -> int:
             raise ManifestError(f"dest is not absolute: {row.dest}")
         holders = [
             n for n, root in enumerate(archive_roots, start=1)
-            if is_inside(row.dest, root, below_only=True)
+            if paths.is_inside(row.dest, root, below_only=True)
         ]
         if not holders:
             raise ManifestError(f"dest is in no archive root: {row.dest}")
@@ -174,6 +170,8 @@ class BackupPlan(NamedTuple):
     links: int = 0
     not_selected: int = 0
     not_selected_exts: tuple[tuple[str, int], ...] = ()
+    unread_files: tuple[str, ...] = ()
+    odd_names: int = 0
 
 
 class _Listing(NamedTuple):
@@ -182,7 +180,7 @@ class _Listing(NamedTuple):
     left_out: int
     catalog_files: int
     unread: list[str]
-    unstatted: int
+    unstatted: list[str]
 
 
 class _Walk(NamedTuple):
@@ -202,7 +200,9 @@ def _is_cache(name: str, path: str, records) -> bool:
 
 
 def _walk_photo_root(photo_root: str, pruned, records, scandir) -> _Walk:
-    """Names only: select each folder that holds a BACKUP_EXTS file directly."""
+    """Names only: select each folder that holds a BACKUP_EXTS file directly.
+
+    Raises `ConfigError` when two selected folders have one key, because the plan would leave one of them out."""
     selected: dict[str, str] = {}
     unread: list[str] = []
     tally: Counter[str] = Counter()
@@ -226,9 +226,16 @@ def _walk_photo_root(photo_root: str, pruned, records, scandir) -> _Walk:
                 if _key(path) not in pruned and not _is_cache(entry.name, path, records):
                     subfolders.append(path)
             elif entry.is_file(follow_symlinks=False):
-                exts.append(os.path.splitext(entry.name)[1][1:].casefold())
+                exts.append(paths.file_type(entry.name))
         if any(ext in BACKUP_EXTS for ext in exts):
-            selected[_key(folder)] = folder
+            key = _key(folder)
+            if key in selected:
+                raise config.ConfigError(
+                    "photo_root", f"the folders {selected[key]!a} and {folder!a} count as one, because their paths "
+                                  "differ only in letter case or in how a letter is stored; rename one of them in "
+                                  "Lightroom or, if Lightroom does not show it, in Explorer, then run "
+                                  "`inventory` and `backup-plan` again")
+            selected[key] = folder
         elif exts:
             not_selected += 1
             tally.update(exts)
@@ -252,7 +259,8 @@ def _list_folders(selected: dict[str, str], pruned, scandir, stat, attrs_of) -> 
     """List non-catalog files in each selected folder and return a `_Listing`."""
     rows: list[Row] = []
     unread: list[str] = []
-    listed = left_out = catalog_files = unstatted = 0
+    unstatted: list[str] = []
+    listed = left_out = catalog_files = 0
     for folder in selected.values():
         try:
             with scandir(paths.fs_path(folder)) as it:
@@ -269,21 +277,24 @@ def _list_folders(selected: dict[str, str], pruned, scandir, stat, attrs_of) -> 
                 key = _key(path)
                 left_out += key not in selected and key not in pruned
             elif entry.is_file(follow_symlinks=False):
-                if entry.name.casefold().endswith(CATALOG_SUFFIXES):
+                if entry.name.rstrip(". ").casefold().endswith(CATALOG_SUFFIXES):
                     catalog_files += 1
                     continue
                 row = _source_row(path, stat, attrs_of)
-                unstatted += row is None
-                if row:
+                if row is None:
+                    unstatted.append(path)
+                else:
                     rows.append(row)
     rows.sort(key=lambda row: paths.norm(row.source))
     return _Listing(rows, listed, left_out, catalog_files, unread, unstatted)
 
 
 def _root_plan(archive_root: str, listing: _Listing, photo_root: str, free_bytes) -> RootPlan:
-    """Build a `RootPlan` mapping `listing.rows` into `archive_root` relative to `photo_root`."""
+    """Build a `RootPlan` mapping `listing.rows` into `archive_root` relative to `photo_root`.
+
+    The path below `photo_root` is cut as it is spelled: `os.path.relpath` would drop a dot or a space at its end."""
     rows = [
-        row._replace(dest=os.path.join(archive_root, os.path.relpath(row.source, photo_root)))
+        row._replace(dest=os.path.join(archive_root, PureWindowsPath(row.source).relative_to(photo_root)))
         for row in listing.rows
     ]
     return RootPlan(
@@ -316,7 +327,7 @@ def plan_manifests(
         r for r in classify.inventoried_files(conn, read, photos_only=True)
         if r["ext"] in paths.RAW_EXTS
     ]
-    outside = sum(not is_inside(r["path_orig"], photo_root) for r in raws)
+    outside = sum(not paths.is_inside(r["path_orig"], photo_root) for r in raws)
     pruned = frozenset(_key(p) for p in (own_dir, *exclude, *archive_roots))
     cataloged = store.latest_scans(conn, "catalogs")
     records = inventory._lrdata_records(conn, [s["id"] for s in cataloged]) if cataloged else None
@@ -326,8 +337,9 @@ def plan_manifests(
     unread_folders = (*walk.unread, *listing.unread)
     tally = tuple(sorted(walk.not_selected_exts.items(), key=lambda item: (-item[1], item[0])))
     return BackupPlan(
-        roots, outside, unread, len(unread_folders) + listing.unstatted, unread_folders,
-        walk.links, walk.not_selected, tally)
+        roots, outside, unread, len(unread_folders) + len(listing.unstatted), unread_folders,
+        walk.links, walk.not_selected, tally, unread_files=tuple(sorted(listing.unstatted, key=paths.norm)),
+        odd_names=sum(bool(paths.bad_part(row.source)) for row in listing.rows))
 
 
 def _summary_text(plan: BackupPlan) -> str:
@@ -359,32 +371,31 @@ def _summary_text(plan: BackupPlan) -> str:
         f"- extensions that select a folder: {', '.join(sorted(BACKUP_EXTS))}",
         f"- links and junctions not followed: {plan.links}",
         f"- folders not selected: {plan.not_selected}",
-        *(f"  - {ext or '(none)'}: {count}" for ext, count in plan.not_selected_exts), "",
+        *(f"  - {ext or '(none)'}: {count}" for ext, count in plan.not_selected_exts),
+        *([f"- files under a name that ends in a dot or a space: {plan.odd_names}. Each copy keeps that exact name. "
+           "Windows Explorer does not support such names."] if plan.odd_names else []), "",
         "## Outside the photo folder", "",
         f"- raw files left to phase D: {plan.outside_raws}", "",
         "## Not read", "",
         f"- library roots without a complete files scan: {len(plan.unread_roots)}",
         *(f"  - {root}" for root in plan.unread_roots),
-        f"- unlisted folders or files: {plan.unlisted}", "",
+        f"- unlisted folders or files: {plan.unlisted}",
+        *(f"  - {path}" for path in plan.unread_files), "",
     ]
     return "\n".join(lines)
 
 
 def write_plan(out_dir: str, plan: BackupPlan) -> list[str]:
     """Write per-root manifest CSVs and `backup-summary.md` to `out_dir`, returning written file paths."""
-    os.makedirs(paths.fs_path(out_dir), exist_ok=True)
-    written = []
-    for n, root in enumerate(plan.roots, start=1):
-        path = os.path.join(out_dir, f"backup-manifest-{n}.csv")
-        write_manifest(path, root.rows)
-        written.append(path)
+    files = {
+        f"backup-manifest-{n}.csv": outputs.csv_bytes(COLUMNS, root.rows)
+        for n, root in enumerate(plan.roots, start=1)
+    }
+    files[SUMMARY] = _summary_text(plan).encode("utf-8")
+    written = outputs.replace_all(out_dir, files, last=SUMMARY)
     # A manifest of an earlier plan with more roots must not stay beside the new ones.
     for name in os.listdir(paths.fs_path(out_dir)):
         match = _MANIFEST_NAME.fullmatch(name)
         if match and int(match[1]) > len(plan.roots):
             os.remove(paths.fs_path(os.path.join(out_dir, name)))
-    summary = os.path.join(out_dir, "backup-summary.md")
-    with open(paths.fs_path(summary), "w", encoding="utf-8", newline="\n") as handle:
-        handle.write(_summary_text(plan))
-    written.append(summary)
     return written

@@ -161,9 +161,11 @@ class RejectsRefusalTests(RejectsCase):
                 self.assertIn(name, err)
 
     def test_steps_that_are_missing_or_stale_exit_four_and_change_nothing(self):
-        """GIVEN missing or stale catalog prerequisites or unmatched catalog role entries
+        """GIVEN missing or stale catalog prerequisites, unmatched catalog role entries or a files scan without
+        device numbers
         WHEN rejects or copies runs
-        THEN it exits 4 warning not to act on old reports (Rules 34, 46)."""
+        THEN it exits 4 warning not to act on old reports, and inventory alone cures the files scan without device
+        numbers (Rules 10, 34, 46)."""
         def live_none(): self.write_config({**self.config, "live_catalog": None})
         def grown(): self.append(self.live, b"x")
         def locked(): self.append(self.live + ".lock", b"")
@@ -227,6 +229,53 @@ class RejectsRefusalTests(RejectsCase):
                     self.assertIn("must not be acted on", err)
                     self.assertIn(f"{want_key} names {want_entry}", err)
                     self.write_config(self.config)
+        # A files scan of 0.1.6 holds no device numbers, and no sidecar whose name ends in a dot or a space.
+        for cmd in ("rejects", "copies"):
+            with self.subTest(cmd=cmd, case="files scan of 0.1.6"):
+                self.steps()
+                self.assertEqual(self.run_cli("inventory")[0], 0)
+                self.assertEqual(self.run_cli(cmd, **vol)[0], 0)
+                self.edit_work_db('UPDATE "file" SET device = NULL WHERE scan_id IN '
+                                  "(SELECT id FROM scan WHERE root NOT LIKE '%lib')")
+                self.assertGreater(self.rows('SELECT COUNT(*) FROM "file" WHERE device IS NULL')[0][0], 0)
+                self.assertEqual(self.run_cli(cmd, **vol)[0], 0)  # neither command reads the scan of a backup root
+                before = self.snapshot()
+                self.edit_work_db('UPDATE "file" SET device = NULL')
+                code, err = self.run_cli(cmd, **vol)
+                self.assertEqual((code, self.snapshot()), (4, before), err)
+                self.assertIn("run inventory again", err)
+                self.assertIn(f"files scan of {self.lib} was stored", err)
+                self.assertIn("must not be acted on", err)
+                self.assertEqual(self.run_cli("inventory")[0], 0)
+                self.assertEqual(self.run_cli(cmd, **vol)[0], 0)
+
+    def test_a_stale_refusal_walks_no_catalog_root(self):
+        """GIVEN a live catalog changed after the catalogs scan,
+        WHEN rejects runs with a scandir spy,
+        THEN it exits 4 and the spy records no path, because check_fresh refuses before the catalog-root walk;
+        the unchanged case records at least one path, so the spy is wired (find_catalogs turns every OSError
+        into an unlisted folder, so the exit code alone cannot show the order; Rule 34)."""
+        def spy(seen):
+            def record(path):
+                seen.append(path)
+                return os.scandir(path)
+            return record
+
+        for name, change, want_code, want_walk in (
+            ("unchanged", lambda: None, 0, True),
+            ("live catalog changed", lambda: self.append(self.live, b"x"), 4, False),
+        ):
+            with self.subTest(name):
+                self.steps()
+                self.assertEqual(self.go()[0], 0)
+                seen = []
+                change()
+                code, err = self.go(scandir=spy(seen))
+                self.assertEqual(code, want_code, err)
+                if want_walk:
+                    self.assertTrue(seen)
+                else:
+                    self.assertEqual(seen, [])
 
     def test_a_first_run_without_a_database_exits_four_and_leaves_no_row(self):
         """GIVEN a fresh work directory with no prior scans

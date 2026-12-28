@@ -62,7 +62,7 @@ class StageCase(unittest.TestCase):
         real = self.ctx.seams.stat
 
         def stat(target):
-            if target != path:
+            if paths.norm(target) != paths.norm(path):
                 return real(target)
             if error:
                 raise error
@@ -74,7 +74,7 @@ class StageCase(unittest.TestCase):
         calls: list = []
 
         def rename(src, dst):
-            calls.append((src, dst))
+            calls.append((paths.strip_prefix(src), paths.strip_prefix(dst)))
             if len(calls) in fail:
                 raise OSError("rename refused")
             self.world.rename(src, dst)
@@ -87,7 +87,7 @@ class StageCase(unittest.TestCase):
         real = self.ctx.seams.opener
 
         def opener(path):
-            if path != self.journal_path():  # the journal reads its own file at its first line
+            if paths.norm(path) != paths.norm(self.journal_path()):  # the journal reads its own file at its first line
                 self.opened += 1
             on_open(path)
             return real(path)
@@ -524,7 +524,7 @@ class FailureTests(StageCase):
         broken = set()
 
         def unreadable(path):  # the staged file's `stat` fails right after the rename
-            broken.add(path)
+            broken.add(paths.norm(path))
 
         for name, change in (("size", resized), ("time", retimed), ("file_index", reindexed), ("stat", unreadable)):
             with self.subTest(field=name), tempfile.TemporaryDirectory() as tmp:
@@ -533,7 +533,7 @@ class FailureTests(StageCase):
                 real = self.ctx.seams.stat
 
                 def stat(path, real=real):
-                    if path in broken:
+                    if paths.norm(path) in broken:
                         raise OSError("gone")
                     return real(path)
                 self.with_seams(stat=stat)
@@ -625,7 +625,7 @@ class FailureTests(StageCase):
         edited = []
 
         def edit(path):
-            if path == row.sidecars[0] and not edited:
+            if paths.norm(path) == paths.norm(row.sidecars[0]) and not edited:
                 edited.append(True)
                 os.utime(row.source, ns=(MTIME, MTIME + 10**9))
         self.hook_opener(edit)
@@ -668,7 +668,7 @@ class DryRunAndStallTests(StageCase):
                 real = self.ctx.seams.stat
 
                 def stat(path, real=real, now=now, workers=workers, release=release, source=row.source):
-                    if path == source and not workers:
+                    if paths.norm(path) == paths.norm(source) and not workers:
                         workers.append(threading.current_thread())
                         now[0] += 100.0  # the call makes no progress for 100 s
                         release.wait(20)

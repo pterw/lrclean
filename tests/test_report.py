@@ -3,7 +3,8 @@ import os
 import tempfile
 import unittest
 
-from lrclean import report
+import synth
+from lrclean import paths, report
 
 COVERAGE = {
     "roots": [{"root": "D:/lib", "status": "complete"}, {"root": "E:/part-root", "status": "partial"}],
@@ -175,6 +176,19 @@ class ReportTest(unittest.TestCase):
         with open(path, "w", encoding="utf-8", newline="\n") as handle:
             handle.write("# Coverage\n\n## Roots\n")
         self.assertIsNone(report.read_generated(path))
+
+    def test_read_generated_reads_a_summary_in_a_folder_whose_name_ends_in_a_dot(self):
+        """GIVEN a summary.md with a Generated line in a folder whose name ends in a dot,
+        WHEN report.read_generated reads it,
+        THEN it returns the timestamp through the path rule (#21)."""
+        root = synth.long_tree(self)
+        folder = os.path.join(root, "w.")
+        path = os.path.join(folder, "summary.md")
+        os.makedirs(paths.fs_path(folder))
+        with open(paths.fs_path(path), "w", encoding="utf-8", newline="\n") as handle:
+            handle.write("# Coverage\n\nGenerated: 2026-02-03T04:05:06Z\n")
+        self.assertNotEqual(os.path.abspath(path), path)
+        self.assertEqual(report.read_generated(path), "2026-02-03T04:05:06Z")
 
     def test_totals_equal_row_sums(self):
         """GIVEN section 7 rows with byte sizes

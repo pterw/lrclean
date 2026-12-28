@@ -97,7 +97,7 @@ class Journal:
         """Ensure the journal folder exists and repair any trailing torn line with a marker."""
         folder = os.path.dirname(self.path)
         self._allow(event, folder)
-        self.ctx.seams.makedirs(folder, exist_ok=True)
+        self.ctx.seams.makedirs(paths.fs_path(folder), exist_ok=True)
         try:
             data = _read(self.path, self.ctx)
         except FileNotFoundError:

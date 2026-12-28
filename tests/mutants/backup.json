@@ -7,7 +7,7 @@
       "edits": [
         {
           "file": "lrclean/backup.py",
-          "old": "if any(backup_plan.is_inside(row.dest, library) for library in library_roots):",
+          "old": "if any(paths.is_inside(row.dest, library) for library in library_roots):",
           "new": "if False:"
         }
       ]
@@ -97,8 +97,18 @@
       "edits": [
         {
           "file": "lrclean/backup.py",
-          "old": "if name.endswith((\".\", \" \")) or \":\" in name or name.casefold().endswith(PART_SUFFIX):",
+          "old": "if name.rstrip(\". \").casefold().endswith(PART_SUFFIX):",
           "new": "if False:"
+        }
+      ]
+    },
+    {
+      "name": "unsafe manifest endpoint accepted",
+      "edits": [
+        {
+          "file": "lrclean/backup.py",
+          "old": "        backup_plan.check_row_paths(row)",
+          "new": "        pass"
         }
       ]
     },
@@ -147,7 +157,7 @@
       "edits": [
         {
           "file": "lrclean/backup.py",
-          "old": "if not backup_plan.is_inside(real_dest, real_root) or any(backup_plan.is_inside(real_dest, library) for library in real_libraries):",
+          "old": "if not paths.is_inside(real_dest, real_root) or any(paths.is_inside(real_dest, library) for library in real_libraries):",
           "new": "if False:"
         }
       ]
@@ -179,6 +189,86 @@
           "file": "lrclean/backup.py",
           "old": "if paths.norm(real_dest) == paths.norm(real_root):",
           "new": "if False:"
+        }
+      ]
+    },
+    {
+      "name": "device dropped from the own-copy test",
+      "edits": [
+        {
+          "file": "lrclean/backups.py",
+          "old": "if (row[\"device\"], row[\"file_index\"]) != same]",
+          "new": "if row[\"file_index\"] != same[1]]"
+        }
+      ]
+    },
+    {
+      "name": "plan summary not removed before the manifests",
+      "edits": [
+        {
+          "file": "lrclean/backup_plan.py",
+          "old": "written = outputs.replace_all(out_dir, files, last=SUMMARY)",
+          "new": "written = outputs.replace_all(out_dir, files)"
+        }
+      ]
+    },
+    {
+      "name": "verified list written in place",
+      "edits": [
+        {
+          "file": "lrclean/backup_verify.py",
+          "old": "outputs.replace_all(os.path.dirname(path), {os.path.basename(path): outputs.csv_bytes(VERIFIED_COLUMNS, items)})",
+          "new": "open(path, \"wb\").write(outputs.csv_bytes(VERIFIED_COLUMNS, items))"
+        }
+      ]
+    },
+    {
+      "name": "backup file that cannot be sampled not counted",
+      "edits": [
+        {
+          "file": "lrclean/backups.py",
+          "old": "counts[\"not_compared\"] = sum(status != \"hashed\" for status in statuses)",
+          "new": "counts[\"not_compared\"] = 0"
+        }
+      ]
+    },
+    {
+      "name": "odd names not counted",
+      "edits": [
+        {
+          "file": "lrclean/backup_plan.py",
+          "old": "sum(bool(paths.bad_part(row.source)) for row in listing.rows)",
+          "new": "0"
+        }
+      ]
+    },
+    {
+      "name": "a failed copy gives no cause",
+      "edits": [
+        {
+          "file": "lrclean/backup.py",
+          "old": "            return _failed(row, exc)",
+          "new": "            return FAILED, \"\""
+        }
+      ]
+    },
+    {
+      "name": "odd names line always written",
+      "edits": [
+        {
+          "file": "lrclean/backup_plan.py",
+          "old": "such names.\"] if plan.odd_names else []",
+          "new": "such names.\"] if True else []"
+        }
+      ]
+    },
+    {
+      "name": "two folders with one key accepted",
+      "edits": [
+        {
+          "file": "lrclean/backup_plan.py",
+          "old": "            if key in selected:",
+          "new": "            if False:"
         }
       ]
     }

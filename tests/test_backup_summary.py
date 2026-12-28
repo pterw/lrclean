@@ -1,8 +1,9 @@
 import os
 import tempfile
 import unittest
+from unittest import mock
 
-from lrclean import backup_plan
+from lrclean import backup_plan, outputs
 from lrclean.backup_plan import BackupPlan, RootPlan, Row
 
 
@@ -108,6 +109,18 @@ class WritePlanTest(unittest.TestCase):
             "- links and junctions not followed: 7373", "- folders not selected: 8484",
             "  - txt: 9", "  - (none): 5", "  - xmp: 5", "  - zip: 2"])
 
+    def test_names_that_end_in_a_dot_or_a_space_are_one_line_of_the_selection_and_no_line_without_them(self):
+        """GIVEN a plan with seven files under a name that ends in a dot or a space, and then one with none
+        WHEN write_plan writes backup-summary.md
+        THEN one line ends the Selection section with their number, and nothing is added without them: a user who
+        looks for the copy in Windows Explorer must know why it does not open (Phase B1 backup-plan)."""
+        backup_plan.write_plan(self.out, self.plan._replace(odd_names=7))
+        section = self._summary().split("## Selection\n")[1].split("\n\n## ")[0].splitlines()
+        self.assertEqual(section[-1], "- files under a name that ends in a dot or a space: 7. Each copy keeps that "
+                                      "exact name. Windows Explorer does not support such names.")
+        backup_plan.write_plan(self.out, self.plan)
+        self.assertNotIn("dot or a space", self._summary())
+
     def test_a_plan_with_unread_folders_opens_with_them_and_one_without_has_no_such_section(self):
         """GIVEN a backup plan with unread_folders followed by one without
         WHEN write_plan writes backup-summary.md
@@ -124,6 +137,21 @@ class WritePlanTest(unittest.TestCase):
         backup_plan.write_plan(self.out, self.plan)
         self.assertNotIn("NOT READ", self._summary())
 
+    def test_unread_files_are_named_under_the_unlisted_count_and_a_plan_without_them_adds_no_line(self):
+        """GIVEN a plan with two unread files and then one without
+        WHEN write_plan writes backup-summary.md
+        THEN each file is named under the unchanged count line, and nothing is added without them: a user can only
+        exclude or repair a file that the summary names (Phase B1 backup-plan)."""
+        files = ("C:/lib/shoot-a/IMG_0003.ARW", "C:/lib/shoot-b/IMG_0004.ARW")
+        self.assertEqual(len({*files, *self.plan.unread_roots}), 4)
+        count = "- unlisted folders or files: 3131"
+        for unread, named in ((files, [f"  - {path}" for path in files]), ((), [])):
+            with self.subTest(files=len(unread)):
+                backup_plan.write_plan(self.out, self.plan._replace(unread_files=unread))
+                lines = self._summary().split("\n")
+                self.assertEqual(lines[lines.index(count):], [count, *named, ""])
+                self.assertNotIn("NOT READ", self._summary())
+
     def test_manifest_of_a_root_missing_from_the_new_plan_is_removed_and_nothing_else(self):
         """GIVEN stale higher-numbered manifests and an unrelated file in out
         WHEN write_plan runs with fewer archive roots
@@ -135,6 +163,27 @@ class WritePlanTest(unittest.TestCase):
         backup_plan.write_plan(self.out, self.plan._replace(roots=self.plan.roots[:1]))
         self.assertEqual(sorted(os.listdir(self.out)),
                          ["backup-manifest-1.csv", "backup-summary.md", "notes.txt"])
+
+    def test_a_stop_before_the_first_replace_keeps_the_old_manifests_whole(self):
+        """GIVEN a written two-root plan and a second plan with one row per root
+        WHEN write_plan stops at its first replace
+        THEN both old manifests keep their bytes, the summary is gone, and a rerun leaves only the three
+        names, so a stopped run never leaves a cut manifest (Phase B1 backup-plan)."""
+        backup_plan.write_plan(self.out, self.plan)
+        old = {n: _read(os.path.join(self.out, f"backup-manifest-{n}.csv")) for n in (1, 2)}
+        second = self.plan._replace(
+            roots=[root._replace(rows=root.rows[:1]) for root in self.plan.roots])
+        for n, root in enumerate(second.roots, start=1):
+            self.assertNotEqual(old[n], outputs.csv_bytes(backup_plan.COLUMNS, root.rows))
+        with mock.patch("lrclean.outputs.os.replace", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                backup_plan.write_plan(self.out, second)
+        for n in (1, 2):
+            self.assertEqual(_read(os.path.join(self.out, f"backup-manifest-{n}.csv")), old[n])
+        self.assertFalse(os.path.exists(os.path.join(self.out, "backup-summary.md")))
+        backup_plan.write_plan(self.out, second)
+        self.assertEqual(sorted(os.listdir(self.out)),
+                         ["backup-manifest-1.csv", "backup-manifest-2.csv", "backup-summary.md"])
 
     def test_only_listed_files_are_created_and_nothing_under_an_archive_root(self):
         """GIVEN a backup plan for two archive roots

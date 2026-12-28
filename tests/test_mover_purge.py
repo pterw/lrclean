@@ -53,7 +53,7 @@ class Fixture:
         self.release.set()
 
     def _open(self, path):
-        self.opens.append(path)
+        self.opens.append(paths.strip_prefix(path))
         if self.on_open:
             self.on_open(path)
         return self.world.opener(path)
@@ -61,14 +61,14 @@ class Fixture:
     def _remove(self, path) -> None:
         if self.on_remove:
             self.on_remove(path)
-        self.removed.append(path)
+        self.removed.append(paths.strip_prefix(path))
         self.world.remove(path)
 
     def deny_stat(self, path: str) -> None:
         real = self.ctx.seams.stat
 
         def stat(target):
-            if os.path.normcase(target) == os.path.normcase(path):
+            if paths.norm(target) == paths.norm(path):
                 raise PermissionError(target)
             return real(target)
         self.use(stat=stat)
@@ -219,7 +219,7 @@ class PurgeRowsTests(unittest.TestCase):
         def unreadable(path_of):
             def edit(fx, e):
                 def on_open(path):
-                    if os.path.normcase(path) == os.path.normcase(path_of(e)):
+                    if paths.norm(path) == paths.norm(path_of(e)):
                         raise PermissionError(path)
                 fx.on_open = on_open
             return edit
@@ -230,7 +230,7 @@ class PurgeRowsTests(unittest.TestCase):
 
                 def opener(path):
                     handle = real(path)
-                    return FailingRead(handle) if os.path.normcase(path) == os.path.normcase(path_of(e)) else handle
+                    return FailingRead(handle) if paths.norm(path) == paths.norm(path_of(e)) else handle
                 fx.use(opener=opener)
             return edit
 
@@ -341,7 +341,7 @@ class PurgeRowsTests(unittest.TestCase):
                     real, calls = fx.ctx.seams.stat, []
 
                     def stat(target, real=real, calls=calls, change=change, twin=reject.twin):
-                        if os.path.normcase(target) == os.path.normcase(twin):
+                        if paths.norm(target) == paths.norm(twin):
                             calls.append(target)
                             if len(calls) == 2:
                                 change(fx, victim)
@@ -350,7 +350,7 @@ class PurgeRowsTests(unittest.TestCase):
                 else:
                     trigger = {"copy": reject.dests[0][0], "copy2": reject.dests[1][0], "own": reject.staged}[when]
                     fx.on_open = lambda path, change=change, trigger=trigger: (
-                        change(fx, victim) if path == trigger else None)
+                        change(fx, victim) if paths.norm(path) == paths.norm(trigger) else None)
                 result, = fx.purge(items)
                 self.assertEqual((result.state, result.reason, result.files), ("held", reason, (failing,)))
                 held, = [line for line in fx.lines() if line["event"] == "held"]
@@ -539,7 +539,7 @@ class PurgeFamilyTests(unittest.TestCase):
                 real_append = fx.ctx.seams.append
 
                 def crash(path):
-                    if path == items[0].staged and crash_at == "reject_remove":
+                    if paths.norm(path) == paths.norm(items[0].staged) and crash_at == "reject_remove":
                         raise OSError("the drive went away")
 
                 def append(path, data):
@@ -574,7 +574,8 @@ class PurgeJournalTests(unittest.TestCase):
 
             def inside(path):
                 last = fx.lines()[-1]
-                seen.append((path, last["event"], last["op"], last["original"], last["staged"], last["row"]))
+                seen.append((paths.strip_prefix(path), last["event"], last["op"], last["original"], last["staged"],
+                             last["row"]))
             fx.on_remove = inside
             fx.purge(items)
             self.assertEqual(seen, [(e.staged, "begin", "purge", e.original, e.staged, 3)
@@ -681,7 +682,7 @@ class PurgeDryRunTests(unittest.TestCase):
             real, calls = fx.ctx.seams.stat, []
 
             def stat(path):  # the first look at the open entry's original cannot tell; a second one could
-                if path == open_one.original:
+                if paths.norm(path) == paths.norm(open_one.original):
                     calls.append(path)
                     if len(calls) == 1:
                         raise PermissionError(path)
@@ -714,7 +715,7 @@ class PurgeFoldersTests(unittest.TestCase):
 
                 def stat(path):
                     if not pruning:  # the prune of empty folders afterwards looks at every file
-                        statted.append(path)
+                        statted.append(paths.strip_prefix(path))
                     return real(path)
 
                 def listdir(path):
@@ -738,6 +739,35 @@ class PurgeFoldersTests(unittest.TestCase):
                                                   rows[2][1].staged, rows[2][2].staged, rows[2][0].staged])
                 else:
                     self.assertEqual((held, fx.removed, fx.opens), ([], [], []))
+
+    def test_purge_refuses_stream_spellings_of_archive_and_twin_evidence_before_stat(self):
+        """GIVEN a journal that names a stream as an archive copy or as the twin,
+        WHEN purged,
+        THEN the row is held, the stream is never looked at and nothing is removed, because a stream is no copy of the
+        photo (Rule 41)."""
+        def stream_dest(entry):
+            return entry._replace(dests=((entry.dests[0][0] + ":x", entry.sha256), *entry.dests[1:]))
+
+        def stream_twin(entry):
+            return entry._replace(twin=entry.twin + ":x")
+
+        for reason, edit, failing in (("archive_mismatch", stream_dest, lambda e: e.dests[0][0]),
+                                      ("twin_mismatch", stream_twin, lambda e: e.twin)):
+            with self.subTest(reason), fixture() as fx:
+                items = fx.family(0)
+                items[0] = edit(items[0])
+                real, statted = fx.ctx.seams.stat, []
+
+                def stat(path):
+                    statted.append(paths.strip_prefix(path))
+                    return real(path)
+                fx.use(stat=stat)
+                result, = fx.purge(items)
+                self.assertEqual((result.state, result.reason, result.files), ("held", reason, (failing(items[0]),)))
+                self.assertIn(items[0].staged, statted)
+                self.assertFalse([path for path in statted if path.endswith(":x")])
+                self.assertEqual(fx.removed, [])
+                self.assertTrue(fx.untouched(items))
 
     def test_rule_41_empty_folders_below_the_batch_folder_go_and_the_batch_folder_and_others_stay(self):
         """GIVEN a purged family and another batch's folder,
@@ -770,17 +800,19 @@ class PurgeFoldersTests(unittest.TestCase):
             self.assertTrue(fx.untouched(held))
             self.assertTrue(os.path.isdir(os.path.dirname(held[2].staged)))
 
-    def test_rule_41_a_link_inside_the_batch_folder_is_not_entered(self):
-        """GIVEN a linked folder containing a subfolder inside the batch folder,
+    def test_rule_41_a_linked_batch_folder_or_a_link_inside_it_is_not_entered(self):
+        """GIVEN an empty subfolder in a linked folder, which is the batch folder itself or a folder inside it,
         WHEN purged,
-        THEN Rule 41 does not enter or prune inside the link."""
-        with fixture() as fx:
-            batch = os.path.join(fx.world.base, "work", "staging", BATCH)
-            linked = os.path.join(batch, "c", "linked")
-            os.makedirs(os.path.join(linked, "inner"))
-            fx.world.links.add(linked)
-            fx.purge(fx.family(0))
-            self.assertTrue(os.path.isdir(os.path.join(linked, "inner")))
+        THEN the staged files go and the subfolder stays, because it lies where the link leads (Rules 38 and 41)."""
+        for linked in ((), ("c", "linked")):
+            with self.subTest(linked=linked), fixture() as fx:
+                folder = os.path.join(fx.world.base, "work", "staging", BATCH, *linked)
+                os.makedirs(os.path.join(folder, "inner"))
+                fx.world.links.add(folder)
+                items = fx.family(0)
+                self.assertEqual([result.state for result in fx.purge(items)], ["purged"])
+                self.assertTrue(all(fx.gone(entry) for entry in items))
+                self.assertTrue(os.path.isdir(os.path.join(folder, "inner")))
 
     def test_rule_41_a_dry_run_removes_no_folder(self):
         """GIVEN a sound family under apply=False,
@@ -799,7 +831,7 @@ class PurgeStallTests(unittest.TestCase):
         returned = threading.Event()
 
         def on_open(path):
-            if path == target:
+            if paths.norm(path) == paths.norm(target):
                 fx.release.wait(WAIT)
                 returned.set()
         fx.on_open = on_open

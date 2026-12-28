@@ -3,6 +3,7 @@ import os
 import tempfile
 import unittest
 
+from lrclean import paths
 from lrclean.mover_files import staged_path
 from lrclean.mover_journal import Entry, Journal, entries, read_journal
 from lrclean.mover_seams import Stopped
@@ -26,7 +27,7 @@ class Fixture:
         def rename(src, dst):
             if inside:
                 inside()
-            self.renames.append((src, dst))
+            self.renames.append((paths.strip_prefix(src), paths.strip_prefix(dst)))
             self.world.rename(src, dst)
         self.ctx = self.ctx._replace(seams=self.ctx.seams._replace(rename=rename))
 
@@ -34,7 +35,7 @@ class Fixture:
         real = self.ctx.seams.stat
 
         def stat(target):
-            if os.path.normcase(target) == os.path.normcase(path):
+            if paths.norm(target) == paths.norm(path):
                 raise PermissionError(target)
             return real(target)
         self.ctx = self.ctx._replace(seams=self.ctx.seams._replace(stat=stat))
@@ -220,7 +221,7 @@ class UndoRestoreTests(unittest.TestCase):
         THEN Rule 40 allows restoring into it."""
         with fixture() as fx:
             reject = fx.stage("shoot-a/IMG_0001.ARW", 0)
-            fx.world.attrs[os.path.normcase(os.path.dirname(reject.original))] = REPARSE
+            fx.world.attrs[paths.norm(os.path.dirname(reject.original))] = REPARSE
             result, = fx.undo([reject])
             self.assertEqual(result.state, "restored")
             self.assertTrue(fx.moved(reject))

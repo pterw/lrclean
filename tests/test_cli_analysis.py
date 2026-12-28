@@ -3,12 +3,29 @@ import os
 import pathlib
 import re
 import shutil
+import sqlite3
 import unittest
 from unittest import mock
 
 import synth
-from lrclean import cli_common, paths, store
-from test_cli import NOW, CliCase
+from lrclean import cli_analysis, cli_common, paths, store
+from test_cli import NOW, CliCase, fresh_cli
+
+
+def set_scan_device(fx, root, value):
+    """Set `device` to `value` on every row of the latest `files` scan of `root`."""
+    conn = store.connect(os.path.join(fx.base, "work", "lrclean.sqlite"))
+    try:
+        row = conn.execute(
+            'SELECT id FROM "scan" WHERE kind = ? AND root = ? ORDER BY id DESC LIMIT 1', ("files", root)
+        ).fetchone()
+        if row is None:
+            raise AssertionError(f"no files scan of {root} in the work database")
+        conn.execute('UPDATE "file" SET device = ? WHERE scan_id = ?', (value, row["id"]))
+        conn.commit()
+    finally:
+        conn.close()
+
 
 class MixedInventoryTests(CliCase):
     """`report` compares the latest files scans in walk order: library roots, then backup roots."""
@@ -71,6 +88,22 @@ class MixedInventoryTests(CliCase):
         self.assertEqual(code, 4)
         self.assertTrue(err.startswith("run inventory again:"), err)
         self.assertIn(self.backup, err)
+        self.assertFalse(os.path.exists(self.out_dir()))
+
+    def test_report_refuses_a_files_scan_without_device_numbers_that_no_newer_catalogs_scan_reveals(self):
+        """GIVEN a backup files scan without device numbers and an empty catalog_roots,
+        WHEN report runs,
+        THEN it exits 4 naming the backup root without writing output (Rule 10)."""
+        self.fresh_inventory()
+        self.assertNotIn(paths.norm(self.backup), {paths.norm(self.lib), paths.norm(self.lib2)})
+        set_scan_device(self, self.backup, None)
+        self.assertTrue(self.rows('SELECT 1 FROM "file" WHERE device IS NULL LIMIT 1'))
+        self.write_config({**self.config, "catalog_roots": []})
+        code, err = self.run_cli("report")
+        self.assertEqual(code, 4)
+        self.assertTrue(err.startswith("run inventory again, then hash:"), err)
+        self.assertIn(self.backup, err)
+        self.assertNotIn(self.lib, err)
         self.assertFalse(os.path.exists(self.out_dir()))
 
     def test_report_lists_every_latest_catalogs_scan_and_only_the_files_scans_of_configured_roots(self):
@@ -439,6 +472,159 @@ class VerifyFolderTests(CliCase):
                 code, err = self.run_cli("verify", os.path.join(self.lib, name))
                 self.assertEqual(code, 4)
                 self.assertIn(os.path.join(self.lib, name), err)
+
+    def test_verify_counts_the_exact_dot_or_space_folder_separately_from_its_neighbour(self):
+        """GIVEN a folder whose raw has a copy, and beside it folders of the same name with a dot or a space at the end
+        whose raws have none,
+        WHEN verify runs on each folder by its absolute, relative and extended spelling,
+        THEN a folder that does not exist exits 4, a text that names no exact folder exits 2, and each other one gets
+        the counts of its own raw, never those of its neighbour (Rule 38)."""
+        for step in ("catalogs", "inventory", "hash"):
+            self.assertEqual(self.run_cli(step)[0], 0)
+        self.assertEqual(self.run_cli("verify", os.path.join(self.lib, "shoot-a")), (0, ""))
+        self.assertIn("verified=1", self.stdout)
+        names = {"shoot-a.": b"c" * 100, "shoot-a ": b"d" * 100}
+        for name in names:
+            with self.subTest(missing=name):
+                self.assertEqual(self.run_cli("verify", os.path.join(self.lib, name))[0], 4)
+        for inexact in ("Q:shoot-a.", "\\\\server\\share.", "shoot*"):  # another drive, a share, a wildcard
+            with self.subTest(inexact=inexact):
+                code, err = self.run_cli("verify", inexact)
+                self.assertEqual((code, repr(inexact) in err), (2, True))
+        for name, data in names.items():
+            folder = "\\\\?\\" + os.path.join(self.lib, name)
+            os.mkdir(folder)
+            self.addCleanup(shutil.rmtree, folder)
+            with open(os.path.join(folder, "IMG_0003.ARW"), "wb") as handle:
+                handle.write(data)
+        self.assertEqual(self.run_cli("inventory"), (0, ""))
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.lib)
+        for name in names:
+            full = os.path.join(self.lib, name)
+            for spelling in (full, name, "\\\\?\\" + full):
+                with self.subTest(spelling=spelling):
+                    self.assertEqual(self.run_cli("verify", spelling), (0, ""))
+                    self.assertIn("verified=0", self.stdout)
+                    self.assertIn("no_copy=1", self.stdout)
+
+    def verify_observing_hash_reads(self, fx, folder):
+        """Run verify on `folder` with a SQLite authorizer on the opened connection; return (code, err, hash_reads)."""
+        reads, opened = [], []
+        real_open = store.open_existing
+
+        def open_observing(path, *, read_only):
+            opened.append(path)
+            conn = real_open(path, read_only=read_only)
+
+            def authorizer(action, arg1, arg2, dbname, source):
+                if action == sqlite3.SQLITE_READ and arg1 == "hash":
+                    reads.append((arg1, arg2))
+                return sqlite3.SQLITE_OK
+
+            conn.set_authorizer(authorizer)
+            return conn
+
+        with mock.patch.object(cli_common.store, "open_existing", side_effect=open_observing):
+            code, err = fx.run_cli("verify", folder)
+        self.assertEqual(len(opened), 1)  # precondition: the observer watched the real connection
+        return code, err, reads
+
+    def test_a_files_scan_without_device_numbers_is_refused_and_cured_by_inventory_alone(self):
+        """GIVEN a files scan stored without device numbers on one or both roots,
+        WHEN verify runs,
+        THEN it exits 4 naming the first such root before reading any hash row and is cured by inventory
+        alone, while a later hash leaves the verify count unchanged (Rule 10)."""
+        cases = (("only the library root", ("lib",), "lib", "backup"),
+                 ("only the backup root", ("backup",), "backup", "lib"),
+                 ("both roots", ("lib", "backup"), "lib", "backup"))
+        for name, lacking, first, other in cases:
+            with self.subTest(name), fresh_cli() as fx:
+                self.assertNotEqual(paths.norm(fx.lib), paths.norm(fx.backup))
+                for step in ("catalogs", "inventory", "hash"):
+                    self.assertEqual(fx.run_cli(step)[0], 0)
+                for attr in lacking:
+                    set_scan_device(fx, getattr(fx, attr), None)
+                before_hashes = fx.rows('SELECT * FROM "hash" ORDER BY file_id')
+                self.assertTrue(before_hashes)  # precondition: the refusal would come before reading these rows
+                code, err, reads = self.verify_observing_hash_reads(fx, os.path.join(fx.lib, "shoot-a"))
+                self.assertEqual(code, 4)
+                self.assertTrue(err.startswith("run inventory again, then hash:"), err)
+                self.assertIn(getattr(fx, first), err)
+                self.assertNotIn(getattr(fx, other), err)
+                self.assertEqual(reads, [])
+                self.assertEqual(fx.rows('SELECT * FROM "hash" ORDER BY file_id'), before_hashes)
+                self.assertEqual(fx.run_cli("inventory"), (0, ""))
+                self.assertEqual(fx.run_cli("verify", os.path.join(fx.lib, "shoot-a")), (0, ""))
+                self.assertIn("verified=1", fx.stdout)
+                inventory_only = fx.stdout
+                self.assertEqual(fx.run_cli("hash"), (0, ""))
+                self.assertEqual(fx.run_cli("verify", os.path.join(fx.lib, "shoot-a")), (0, ""))
+                self.assertEqual(fx.stdout, inventory_only)
+
+    def test_devices_stored_as_zero_are_not_empty(self):
+        """GIVEN files scans whose device numbers are all stored as 0,
+        WHEN verify runs,
+        THEN it succeeds with verified=1 because 0 is not an empty device (Rule 10)."""
+        with fresh_cli() as fx:
+            self.assertNotEqual(paths.norm(fx.lib), paths.norm(fx.backup))
+            for step in ("catalogs", "inventory", "hash"):
+                self.assertEqual(fx.run_cli(step)[0], 0)
+            for root in (fx.lib, fx.backup):
+                set_scan_device(fx, root, 0)
+            self.assertEqual(
+                fx.rows('SELECT COUNT(*) FROM "file" WHERE device IS NULL OR device <> 0'), [(0,)]
+            )  # precondition: every device is 0, which is not empty
+            self.assertEqual(fx.run_cli("verify", os.path.join(fx.lib, "shoot-a")), (0, ""))
+            self.assertIn("verified=1", fx.stdout)
+
+    def test_a_missing_files_scan_refuses_before_a_scan_without_device_numbers(self):
+        """GIVEN a library root with no files scan beside a root whose scan lacks device numbers,
+        WHEN verify runs,
+        THEN it exits 4 prompting to run inventory first, names the missing root without naming device
+        numbers, and reads no hash row (Rule 10)."""
+        with fresh_cli() as fx:
+            lib2 = os.path.join(fx.top, "lib2")
+            synth.make_tree(lib2, {"shoot-c/IMG_0010.ARW": b"c" * 100})
+            self.assertNotEqual(paths.norm(lib2), paths.norm(fx.lib))
+            for step in ("catalogs", "inventory", "hash"):
+                self.assertEqual(fx.run_cli(step)[0], 0)
+            set_scan_device(fx, fx.lib, None)
+            self.assertTrue(fx.rows('SELECT 1 FROM "file" WHERE device IS NULL LIMIT 1'))
+            fx.write_config({**fx.config, "library_roots": [fx.lib, lib2]})
+            code, err, reads = self.verify_observing_hash_reads(fx, os.path.join(fx.lib, "shoot-a"))
+            self.assertEqual(code, 4)
+            self.assertTrue(err.startswith("run inventory first:"), err)
+            self.assertIn(lib2, err)
+            self.assertNotIn("device numbers", err)
+            self.assertEqual(reads, [])
+
+
+class OldNoteTests(unittest.TestCase):
+    def test_old_report_and_rejects_notes_reach_a_dotted_out_folder_and_name_it_plain(self):
+        """GIVEN a tool folder whose name ends in a dot and an out folder holding each summary with a Generated line,
+        WHEN cli_analysis._old_report_note and _old_rejects_note format the note,
+        THEN each note is not empty, holds the generation time, and names the plain out folder (#21)."""
+        root = synth.long_tree(self)
+        base = os.path.join(root, "w.")
+        out = os.path.join(base, "out")
+        os.makedirs(paths.fs_path(out))
+        self.assertNotEqual(paths.fs_path(out), out)
+        cases = (
+            ("report", "summary.md", "2026-01-02T03:04:05Z",
+             lambda base: cli_analysis._old_report_note(base)),
+            ("rejects", "rejects-summary.md", "2026-01-03T04:05:06Z",
+             lambda base: cli_analysis._old_rejects_note(base, "rejects-summary.md")),
+        )
+        for label, name, generated, note_of in cases:
+            with self.subTest(label):
+                summary = os.path.join(out, name)
+                with open(paths.fs_path(summary), "w", encoding="utf-8", newline="\n") as handle:
+                    handle.write(f"# Summary\n\nGenerated: {generated}\n")
+                note = note_of(base)
+                self.assertTrue(note, label)
+                self.assertIn(generated, note)
+                self.assertIn(out, note)
 
 
 if __name__ == "__main__":

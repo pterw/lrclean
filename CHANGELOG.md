@@ -1,5 +1,58 @@
 # Changelog
 
+## 0.1.7 - 2026-12-28
+
+- Added: `lrclean --version` prints the version.
+- Added: the backup summary gives the number of files under a name that ends in a dot or a space.
+- Changed: the work database gains columns. After the upgrade, run `catalogs`, `inventory` and `hash` before
+  `verify`, `report`, `rejects` or `copies`; until `catalogs` has run, a command that opens the database stops with
+  exit 4.
+- Changed: `verify`, `report`, `rejects` and `copies` refuse a files scan made by 0.1.6 or earlier with exit 4, because
+  it holds no device numbers and lists no sidecar whose name ends in a dot or a space; run `inventory` and `hash`
+  again (#31).
+- Changed: `verify` ends its line with a new count, `not_compared`: the backup files of a matching size that it
+  could not sample. The file of such a copy was counted in `no_copy` without a word.
+- Changed: `backup-plan` refuses a `photo_root` below which no manifest can name a file (exit 2): a
+  `\\?\Volume{...}` path (give the drive a letter), or an extended prefix spelled another way than `\\?\` and
+  `\\?\UNC\`, such as `//?/C:/...`. `backup-run` and `backup-verify` refuse a manifest (exit 2) that holds such a
+  path, a relative path, a colon in a name, or a `.` or `..` part.
+- Fixed: the report lists a missing photo also when another folder of the same name holds a photo with the same
+  file name and capture time (#26).
+- Fixed: `verify` after a new `inventory` no longer counts a real backup copy as `no_copy`: it samples the copies
+  `hash` has not read yet (#113).
+- Fixed: a file reached through two spellings of one folder (a `subst` or mapped letter, a share) no longer becomes
+  a safe candidate of itself or its own verified backup copy in `report` and `verify` (#31).
+- Fixed: the backup summary names each file it could not read, under the count of unlisted folders or files.
+- Fixed: `backup-plan` left out a photo folder without a word when the path of another one differed from its path only
+  in how an accent is stored. It now refuses (exit 2) and names both folders.
+- Fixed: `backup-run --apply` says why a copy failed. Before, the output gave only `failed`.
+- Fixed: `backup-plan` and `backup-verify` replace their files only when the new ones are written whole. A
+  stopped run no longer leaves a cut manifest that `backup-run` accepts.
+- Fixed: a file or folder whose name ends in a dot or a space, or is a device name such as `NUL`, is opened under its
+  own name, not as its neighbour or the device; a path is measured in UTF-16 units (#32).
+- Fixed: photos and sidecars whose name ends in a dot or a space are now inventoried by their type, and a folder
+  that holds only such photos is selected for the backup. A sidecar holds its photo, and the report pairs a raw
+  with its JPEG, past the same ends (#32).
+- Fixed: photos and folders whose names end in a dot or a space are backed up, staged, restored and purged under those
+  exact names. Before, the backup left them out or stopped (#32).
+- Fixed: `rejects` holds a photo that another catalog picked or edited under an old path, after its folder was renamed
+  or moved (`kept_at_old_path`). Before, it could come on the removal list without a warning (#117).
+- Fixed: `rejects` holds a photo whose sidecar file has a name that ends in a dot or a space. Before, the photo left
+  without its sidecar.
+- Fixed: a configured root or `--base` with a folder name ending in a dot or a space is refused (exit 2) instead of
+  naming another folder.
+- Fixed: `verify` answers for the folder as it is spelled and no longer for a neighbour without the dot or the space at
+  the end. A text that names no exact folder, such as one with a wildcard, is refused with exit 2, no longer exit 4.
+- Fixed: when the batch folder itself is a link, `purge` no longer removes empty folders in the place that the link
+  leads to.
+- Fixed: a second mover apply (`stage --apply`, `undo --apply` or `purge --apply`) in the same work folder on this
+  computer is refused with exit 6 until the first finishes; dry runs are not guarded, and older versions, other
+  computers and separate work folders are not coordinated.
+- Fixed: `report`, `undo` and the mover gate now reach the tool's own files in a tool folder with a long path (#21).
+  CI now runs the suite with Windows long paths off, as most users have them.
+- Fixed: an error message no longer shows the `\\?\` prefix that the tool puts before a long path.
+- Fixed: the logo and the links of the README work on its PyPI page. They were relative, which PyPI does not resolve.
+
 ## 0.1.6 - 2026-12-10
 
 - Fixed: if the work database vanishes during an existing-database open, the command reports it missing

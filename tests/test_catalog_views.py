@@ -26,6 +26,7 @@ class Base(unittest.TestCase):
         self.cat_scan = store.begin_scan(self.conn, "C:/catalogs", "catalogs")
         store.finish_scan(self.conn, self.cat_scan, "complete")
         self.scans = {}
+        self._next_file_id = 500
 
     def scan(self, root, status="complete"):
         sid = store.begin_scan(self.conn, root, "files")
@@ -42,11 +43,14 @@ class Base(unittest.TestCase):
         self.conn.commit()
         return cid
 
-    def record(self, cid, path, capture=T1, via="absolute"):
+    def record(self, cid, path, capture=T1, via="absolute", file_id="new"):
         ext = path.rsplit(".", 1)[-1].lower()
+        if file_id == "new":
+            file_id = self._next_file_id
+            self._next_file_id += 1
         store.insert_row(self.conn, "record", catalog_id=cid, path_norm=paths.norm(path),
                          path_orig=path, via=via, ext=ext, capture_time=capture,
-                         is_sidecar=int(ext in paths.SIDECAR_EXTS))
+                         is_sidecar=int(ext in paths.SIDECAR_EXTS), catalog_file_id=file_id)
         self.conn.commit()
 
     def file(self, root, path, mtime_ns=0, ext=None):
@@ -168,11 +172,17 @@ class ShootTest(Base):
         """GIVEN records sharing filename and capture time in two folders with only one on disk,
         WHEN shoot_catalog_rows counts them,
         THEN they count separately as one present and one missing (Section 2)."""
-        self.record(self.s, f"{LIB}/day-1/IMG_0001.ARW")
-        self.record(self.s, f"{LIB}/day-2/IMG_0001.ARW")
-        self.file(LIB, f"{LIB}/day-1/IMG_0001.ARW")
-        row = self.shoot()["C:/c/shoot.lrcat"]
-        self.assertEqual((row["records_present"], row["missing_same_name_only"]), (1, 1))
+        for first, second, same_parent, catalog, filename in (
+                ("day-1", "day-2", False, "C:/c/day.lrcat", "IMG_0001.ARW"),
+                ("2023/RAW", "2024/RAW", True, "C:/c/raw.lrcat", "IMG_0002.ARW")):
+            with self.subTest(folders=(first, second)):
+                self.assertEqual(first.rsplit("/", 1)[-1] == second.rsplit("/", 1)[-1], same_parent)
+                cid = self.catalog(catalog)
+                self.record(cid, f"{LIB}/{first}/{filename}")
+                self.record(cid, f"{LIB}/{second}/{filename}")
+                self.file(LIB, f"{LIB}/{first}/{filename}")
+                row = self.shoot()[catalog]
+                self.assertEqual((row["records_present"], row["missing_same_name_only"]), (1, 1))
 
     def test_moved_needs_a_readable_non_excluded_catalog_with_an_inventoried_file(self):
         """GIVEN a missing record matched only in excluded, unreadable, or file-absent catalogs,
@@ -291,8 +301,8 @@ class MissingTest(Base):
         WHEN missing_rows runs,
         THEN only missing photo and sidecar records appear (Rule 2, Section 8)."""
         self.record(self.live, f"{LIB}/a/IMG_0001.ARW")
-        self.record(self.live, f"{LIB}/b/x/IMG_0002.ARW", via="absolute")
-        self.record(self.live, f"{LIB}/c/x/IMG_0002.ARW", via="relative")
+        self.record(self.live, f"{LIB}/b/x/IMG_0002.ARW", via="absolute", file_id=600)
+        self.record(self.live, f"{LIB}/c/x/IMG_0002.ARW", via="relative", file_id=600)
         self.record(self.live, f"{LIB}/a/IMG_0003.xmp")
         self.record(self.live, f"{LIB}/a/clip.mp4")
         self.record(self.live, f"{LIB}/a/scan.tif")
@@ -335,9 +345,9 @@ class MissingTest(Base):
         self.scan("C:/part", "partial")
         for path, via in (("C:/off/x/IMG_0001.ARW", "absolute"), ("C:/part/x/IMG_0001.ARW", "relative"),
                           (f"{LIB}/x/IMG_0001.ARW", "relative")):
-            self.record(self.live, path, via=via)
+            self.record(self.live, path, via=via, file_id=600)
         for path, via in (("C:/part/x/IMG_0002.ARW", "absolute"), (f"{LIB}/x/IMG_0002.ARW", "relative")):
-            self.record(self.live, path, via=via)
+            self.record(self.live, path, via=via, file_id=601)
         states = {r["path"].rsplit("/", 1)[1]: r["state"] for r in self.rows().values()}
         self.assertEqual(states, {"IMG_0001.ARW": "drive_not_connected", "IMG_0002.ARW": "not_read"})
 
@@ -345,10 +355,44 @@ class MissingTest(Base):
         """GIVEN live records with the same name in two folders where one file is absent,
         WHEN missing_rows runs,
         THEN only the absent path is reported missing (Section 8)."""
-        self.record(self.live, f"{LIB}/day-1/IMG_0001.ARW")
-        self.record(self.live, f"{LIB}/day-2/IMG_0001.ARW")
-        self.file(LIB, f"{LIB}/day-1/IMG_0001.ARW")
-        self.assertEqual(list(self.rows()), [f"{LIB}/day-2/IMG_0001.ARW"])
+        for first, second, same_parent, catalog, filename in (
+                ("day-1", "day-2", False, "C:/c/day.lrcat", "IMG_0001.ARW"),
+                ("2023/RAW", "2024/RAW", True, "C:/c/raw.lrcat", "IMG_0002.ARW")):
+            with self.subTest(folders=(first, second)):
+                self.assertEqual(first.rsplit("/", 1)[-1] == second.rsplit("/", 1)[-1], same_parent)
+                cid = self.catalog(catalog, role="main")
+                self.record(cid, f"{LIB}/{first}/{filename}")
+                self.record(cid, f"{LIB}/{second}/{filename}")
+                self.file(LIB, f"{LIB}/{first}/{filename}")
+                self.assertEqual(list(self.rows(live=catalog)), [f"{LIB}/{second}/{filename}"])
+
+    def test_one_file_with_two_path_forms_in_folders_of_other_names_is_one_photo(self):
+        """GIVEN a live photo recorded by absolute and relative paths in differently named folders,
+        WHEN missing_rows runs,
+        THEN a shared file_id keeps one photo, NULL ids stand alone, and a sidecar stays apart
+        (Section 2, Section 8)."""
+        absolute, relative = f"{LIB}/day-1/IMG_0001.ARW", f"{LIB}/moved/IMG_0001.ARW"
+        self.assertNotEqual(absolute.rsplit("/", 2)[-2], relative.rsplit("/", 2)[-2])
+        raw, sidecar = f"{LIB}/day-1/IMG_0002.ARW", f"{LIB}/day-1/IMG_0002.xmp"
+        for name, records, files, expected in (
+                ("same-id",
+                 ((absolute, "absolute", 700), (relative, "relative", 700)),
+                 (relative,), {}),
+                ("null-ids",
+                 ((absolute, "absolute", None), (relative, "relative", None)),
+                 (relative,), {absolute: ("missing", "photo")}),
+                ("sidecar-gone",
+                 ((raw, "absolute", 701), (sidecar, "absolute", 701)),
+                 (raw,), {sidecar: ("missing", "sidecar")})):
+            with self.subTest(name):
+                live = f"C:/c/{name}.lrcat"
+                cid = self.catalog(live, role="main")
+                for path, via, file_id in records:
+                    self.record(cid, path, via=via, file_id=file_id)
+                for path in files:
+                    self.file(LIB, path)
+                rows = self.rows(live=live)
+                self.assertEqual({p: (r["state"], r["kind"]) for p, r in rows.items()}, expected)
 
     def test_backup_root_counts_as_scanned_and_other_catalogs_are_not_listed(self):
         """GIVEN a missing live record on a scanned backup root alongside a shoot record and live=None,

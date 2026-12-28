@@ -24,19 +24,7 @@ KEPT_FOR_WORK, ON_LIST, KEPT = "kept_for_work", "on_list", "kept"
 
 
 class LiftWorld(World):
-    """`World` whose `stat` also gives a device and one file index per path (the hash rows carry it)."""
-
-    def __init__(self):
-        super().__init__()
-        self.inos = {}
-
-    def ino(self, path):
-        return self.inos.setdefault(paths.norm(path), len(self.inos) + 1)
-
-    def stat(self, path):
-        st = super().stat(path)
-        st.st_dev, st.st_ino = 1, self.ino(path)
-        return st
+    """`World` with the stored hashes: each row carries the file index that `stat` gives."""
 
     def index(self, *groups):
         """A `HashIndex` whose groups each hold the (path_norm, path_orig) pairs that share one hash."""
@@ -136,6 +124,18 @@ class LiftTest(unittest.TestCase):
                 got = scene.decide()[P]
                 self.assertEqual((got.verdict, got.twin, got.twin_settings, got.developed_in),
                                  (verdict, T_ORIG, S, [(LIVE, "live", "develop")]))
+
+    def test_work_at_an_old_path_holds_a_lifted_reject_rule_26b(self):
+        """GIVEN a reject whose develop hold lifts, and another catalog that picked the photo at an old path
+        WHEN decide runs
+        THEN it is kept_at_old_path: the twin has the develop work, but not that pick (Rule 26b)."""
+        gone, taken = "d:/lib/before/img_0001.arw", "2024-05-01T10:00:00"
+        scene = Scene()
+        scene.live["taken"] = {P: taken}
+        scene.extra.append(dict(source=OLD, role="old_state", picks={gone: [1]}, taken={gone: taken}))
+        got = scene.decide()[P]
+        self.assertEqual((got.verdict, got.twin, got.developed_in), (
+            "kept_at_old_path", T_ORIG, [(LIVE, "live", "develop"), (OLD, "old_state", f"pick at {gone}")]))
 
     def test_a_missing_reject_has_no_counted_hash_so_its_develop_work_still_keeps_it(self):
         """GIVEN a developed reject missing from disk
