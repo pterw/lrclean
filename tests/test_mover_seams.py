@@ -788,9 +788,11 @@ class ReservationTests(unittest.TestCase):
 
     def test_one_mover_writer_retain_keeps_the_handle_open_until_the_last_release(self):
         """GIVEN a reservation with two extra retained users and a recorded handle close
-        WHEN one user releases and then the remaining two users release one after the other
+        WHEN one user releases, then the remaining two users release one after the other, and then retain and release
+        are each called once more
         THEN the handle stays open after the first of those releases and closes exactly once on the last, so a
-        worker's release never closes the mutex under another user (One mover writer)."""
+        worker's release never closes the mutex under another user, and a later retain or release raises
+        RuntimeError and closes nothing more (One mover writer)."""
         base = self.make_base()
         closed = []
         with mock.patch.object(mover_seams, "_folder_stat", return_value=SimpleNamespace(st_dev=11, st_ino=22)), \
@@ -805,6 +807,11 @@ class ReservationTests(unittest.TestCase):
             reservation.release()
             self.assertEqual(closed, [])
             reservation.release()
+            self.assertEqual(closed, [41])
+            with self.assertRaises(RuntimeError):
+                reservation.retain()
+            with self.assertRaises(RuntimeError):
+                reservation.release()
             self.assertEqual(closed, [41])
 
     def test_one_mover_writer_mutex_name_uses_both_integers_as_plain_decimals(self):

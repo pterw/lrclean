@@ -78,11 +78,11 @@ class FsPathTests(unittest.TestCase):
 
     def test_issue32_the_prefix_is_added_where_windows_would_refuse_the_path_or_open_another_name(self):
         """GIVEN ordinary, long, trailing-dot, trailing-space, dotted, UNC, astral, prefixed, device-name-folder,
-        drive-relative and device Windows paths,
+        drive-relative and device Windows paths, and a path that starts with a digit and a colon,
         WHEN paths.fs_path formats each one,
         THEN it adds the extended prefix exactly where Windows would shorten or refuse the path, cleaning a path
         before adding the prefix and leaving an already prefixed one as it is; the drive-relative, already prefixed
-        and device paths come back unchanged (Rule 4, #32)."""
+        and device paths come back unchanged, and so does the digit path, because `1:` is no drive (Rule 4, #32)."""
         pre = "\\\\?\\"
         long_part = "d" * 250
         astral = "\U0001F4F7" * 123
@@ -113,6 +113,7 @@ class FsPathTests(unittest.TestCase):
             ("C:IMG_0001.ARW.", "C:IMG_0001.ARW."),
             (pre + "C:\\shoot-a.\\..\\IMG_0001.ARW", pre + "C:\\shoot-a.\\..\\IMG_0001.ARW"),
             ("\\\\.\\C:\\shoot-a.\\IMG_0001.ARW", "\\\\.\\C:\\shoot-a.\\IMG_0001.ARW"),
+            ("1:\\a.", "1:\\a."),
         ]
         for path, expected in cases:
             with self.subTest(path=path):
@@ -220,8 +221,8 @@ class FileKeyTests(unittest.TestCase):
             "a Deseret capital and its small letter": ("C:\\\U00010400\\x", "C:\\\U00010428\\x"),
         }
         no_key = ("", "a\\b", "C:a", "C:", "\\a", "C:\\a\\..\\b", "C:\\a\\.\\b", "C:\\a:s", "C:\\a::$DATA",
-                  "\\\\.\\C:\\a", "//?/C:/a", "\\\\?\\C:/a", "\\\\?\\C:\\a\\\\b", "C:\\a*b", "C:\\a\x1fb",
-                  "\\\\srv\\sh:s\\a")
+                  "\\\\.\\C:\\a", "\\\\.\\PhysicalDrive0\\x", "//?/C:/a", "\\\\?\\C:/a", "\\\\?\\C:\\a\\\\b",
+                  "C:\\a*b", "C:\\a\x1fb", "\\\\srv\\sh:s\\a")
         kelvin, plain = apart["the Kelvin sign and the letter k"]
         self.assertEqual(paths.norm(kelvin), paths.norm(plain))
         for name, (first, second) in same.items():
