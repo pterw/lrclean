@@ -105,7 +105,8 @@ Each is its own phase; the step-by-step is in [the guide](docs/guide.md#the-proc
    what each file is.
 2. **Backup.** Copies every photo and video folder under `photo_root` to two archive drives from a list you approve, and
    verifies every copy.
-   `backup-plan` refuses if any archive drive is missing. `backup-run` refuses if its manifest's drive is missing.
+   `backup-plan` refuses if any archive drive is missing, or if two photo folders count as one (see the guide).
+   `backup-run` refuses if its manifest's drive is missing.
 3. **Reject check.** After you cull in Lightroom, decides which rejects can safely leave and writes a removal list.
 4. **Unrecorded copies.** Lists byte-identical copies that no catalog records: a second removal list, in the same format.
 5. **Offload.** `stage` (a reversible move into a staging folder, with `undo`), then `purge` (a permanent delete, after everything is checked again).

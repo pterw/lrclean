@@ -143,16 +143,18 @@ again; see [Limits](#limits) for one example.
 2. **Backup.** `backup-plan`, then read each manifest and approve it by reading it: `backup-run` refuses a manifest that
    breaks its rules but takes no SHA-256 of it. `backup-run <manifest>` as a dry run, then with `--apply`; then
    `backup-verify <manifest>`. A rerun copies only what is missing. Planning needs at least one complete library scan
-   and walks `photo_root` directly. `backup-plan` refuses if any archive drive is missing. The summary counts each file
-   in a manifest if the file, or a folder above it, has a name that ends in a dot or a space. The summary's
-   `## Not read` section names each file it could not read. Such a file is in no manifest: make it readable and run
-   `backup-plan` again. `backup-run` refuses if its manifest's drive is missing. It copies and checks a file or a folder
-   whose name ends in a dot or a space under that exact name. For each copy that failed, `backup-run --apply` names the
-   file and the cause, for example a full drive, and ends with exit 6. Cure the cause and run it again: until each
-   archive drive holds a verified copy, the photo stays off both removal lists. If an archive drive cannot hold a name
-   that ends in a dot or a space, no rerun cures it. `backup-run` and `backup-verify` refuse the whole manifest (exit 2)
-   when a row holds a relative path, a colon in a name, or a `.` or `..` part. If `out/backup-summary.md` is missing,
-   the last `backup-plan` did not finish: run it again before you approve a manifest.
+   and walks `photo_root` directly. `backup-plan` refuses if any archive drive is missing. It also refuses (exit 2) if
+   two folders with photos have paths that look the same and differ only in how an accent is stored. It names both:
+   rename one of them in Lightroom or, if Lightroom does not show it, in Explorer. The summary counts each file in a
+   manifest if the file, or a folder above it, has a name that ends in a dot or a space. The summary's `## Not read`
+   section names each file it could not read. Such a file is in no manifest: make it readable and run `backup-plan`
+   again. `backup-run` refuses if its manifest's drive is missing. It copies and checks a file or a folder whose name
+   ends in a dot or a space under that exact name. For each copy that failed, `backup-run --apply` names the file and
+   the cause, for example a full drive, and ends with exit 6. Cure the cause and run it again: until each archive drive
+   holds a verified copy, the photo stays off both removal lists. If an archive drive cannot hold a name that ends in a
+   dot or a space, no rerun cures it. `backup-run` and `backup-verify` refuse the whole manifest (exit 2) when a row
+   holds a relative path, a colon in a name, or a `.` or `..` part. If `out/backup-summary.md` is missing, the last
+   `backup-plan` did not finish: run it again before you approve a manifest.
 3. **Cull.** In Lightroom, flag the photos you want gone as rejected, in the live catalog or in any shoot catalog.
    Then close Lightroom. Do not use "Delete Rejected Photos" and do not move or rename files yourself.
 4. **Reject check.** `catalogs`, then `rejects`. Read `out/rejects-summary.md`: the count per verdict, what each

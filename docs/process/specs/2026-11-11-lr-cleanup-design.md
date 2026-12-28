@@ -352,6 +352,9 @@ The key is optional for the phase A subcommands and required by the three below.
     preview cache holds no photo file, so walking it costs time and selects nothing). A folder that cannot be
     listed is counted as not read and named in the summary, which then opens with that: such a plan is not one
     to approve until the folder is listed or the owner accepts its absence.
+  - Two selected folders whose normalised paths (rule 3) are equal are refused with exit 2, and both are named: the plan
+    would hold only one of them. Windows keeps two such folders apart when their names differ in how an accent is
+    stored.
   - Each selected folder is listed afresh. Every regular file directly in it becomes a row, whatever its type,
     except a Lightroom catalog file (a name ending in `.lrcat`, `.lrcat-wal`, `.lrcat-shm`, `.lrcat.lock` or
     `.lrcat-journal`, ignoring case and any dots or spaces after it): it is never a row, and the summary counts it.

@@ -17,7 +17,7 @@ from pathlib import PureWindowsPath
 from types import SimpleNamespace
 from typing import NamedTuple
 
-from lrclean import classify, inventory, outputs, paths, store
+from lrclean import classify, config, inventory, outputs, paths, store
 
 BACKUP_EXTS = frozenset(
     paths.RAW_EXTS | paths.JPEG_EXTS
@@ -200,7 +200,9 @@ def _is_cache(name: str, path: str, records) -> bool:
 
 
 def _walk_photo_root(photo_root: str, pruned, records, scandir) -> _Walk:
-    """Names only: select each folder that holds a BACKUP_EXTS file directly."""
+    """Names only: select each folder that holds a BACKUP_EXTS file directly.
+
+    Raises `ConfigError` when two selected folders have one key, because the plan would leave one of them out."""
     selected: dict[str, str] = {}
     unread: list[str] = []
     tally: Counter[str] = Counter()
@@ -226,7 +228,14 @@ def _walk_photo_root(photo_root: str, pruned, records, scandir) -> _Walk:
             elif entry.is_file(follow_symlinks=False):
                 exts.append(paths.file_type(entry.name))
         if any(ext in BACKUP_EXTS for ext in exts):
-            selected[_key(folder)] = folder
+            key = _key(folder)
+            if key in selected:
+                raise config.ConfigError(
+                    "photo_root", f"the folders {selected[key]!a} and {folder!a} count as one, because their paths "
+                                  "differ only in letter case or in how a letter is stored; rename one of them in "
+                                  "Lightroom or, if Lightroom does not show it, in Explorer, then run "
+                                  "`inventory` and `backup-plan` again")
+            selected[key] = folder
         elif exts:
             not_selected += 1
             tally.update(exts)

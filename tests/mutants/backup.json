@@ -261,6 +261,16 @@
           "new": "such names.\"] if True else []"
         }
       ]
+    },
+    {
+      "name": "two folders with one key accepted",
+      "edits": [
+        {
+          "file": "lrclean/backup_plan.py",
+          "old": "            if key in selected:",
+          "new": "            if False:"
+        }
+      ]
     }
   ]
 }

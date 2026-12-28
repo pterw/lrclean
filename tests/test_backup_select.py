@@ -6,7 +6,7 @@ import unittest
 from unittest import mock
 
 import synth
-from lrclean import backup_plan, inventory, paths, store
+from lrclean import backup_plan, config, inventory, paths, store
 from lrclean.backup_plan import ManifestError, plan_manifests
 
 
@@ -114,6 +114,28 @@ class SelectionTest(Base):
         self.assertEqual(photos_in_own.roots[0].folders, 1)
         self.assertEqual(photos_in_own.unlisted, 0)
         self.assertEqual(photos_in_own.not_selected, 0)
+
+    def test_two_photo_folders_that_count_as_one_are_refused_and_both_are_named(self):
+        """GIVEN two folders side by side whose names differ only in how an accent is stored, or only in the case of a
+        letter above U+FFFF,
+        WHEN plan_manifests runs,
+        THEN it raises ConfigError for photo_root and names both when both hold a photo, because the plan would hold
+        only one of them; when one holds no photo, the other is planned (Phase B1 backup-plan)."""
+        pairs = {"accent": ("caf\u00e9", "cafe\u0301"), "astral letter": ("\U00010400", "\U00010428")}
+        for label, (first, second) in pairs.items():
+            with self.subTest(label):
+                self.make(label, first, "IMG_0001.ARW")
+                self.make(label, second, "notes.txt")
+                self.scan()
+                root = os.path.join(self.photos, label)
+                self.assertEqual(sorted(os.listdir(paths.fs_path(root))), sorted([first, second]))
+                self.assertEqual(self.plan(photo_root=root).roots[0].files, 1)
+                self.make(label, second, "IMG_0002.ARW")
+                with self.assertRaises(config.ConfigError) as caught:
+                    self.plan(photo_root=root)
+                self.assertEqual(caught.exception.key, "photo_root")
+                for name in (first, second):
+                    self.assertIn(ascii(name)[1:-1], str(caught.exception))
 
 
 class ListingTest(Base):
