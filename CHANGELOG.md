@@ -51,6 +51,7 @@
 - Fixed: `report`, `undo` and the mover gate now reach the tool's own files in a tool folder with a long path (#21).
   CI now runs the suite with Windows long paths off, as most users have them.
 - Fixed: an error message no longer shows the `\\?\` prefix that the tool puts before a long path.
+- Fixed: the logo and the links of the README work on its PyPI page. They were relative, which PyPI does not resolve.
 
 ## 0.1.6 - 2026-12-10
 

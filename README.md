@@ -1,17 +1,17 @@
 <p align="center"><picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/lrclean-logo-dark.svg">
-  <img src="docs/assets/lrclean-logo-light.svg" alt="LrClean" width="420">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/pterw/lrclean/main/docs/assets/lrclean-logo-dark.svg">
+  <img src="https://raw.githubusercontent.com/pterw/lrclean/main/docs/assets/lrclean-logo-light.svg" alt="LrClean" width="420">
 </picture></p>
 
 <p align="center"><strong>Free a full photo drive without losing a photo or breaking a Lightroom Classic catalog.</strong></p>
 
 <p align="center">
 <a href="https://github.com/pterw/lrclean/actions/workflows/ci.yml"><img src="https://github.com/pterw/lrclean/actions/workflows/ci.yml/badge.svg" alt="CI"></a> <a href="https://github.com/pterw/lrclean/releases/latest"><img src="https://img.shields.io/github/v/release/pterw/lrclean" alt="Latest release"></a> <img src="https://img.shields.io/badge/python-3.13-blue" alt="Python 3.13">
-<img src="https://img.shields.io/badge/platform-Windows-blue" alt="Windows"> <img src="https://img.shields.io/badge/dependencies-none-brightgreen" alt="No dependencies"> <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT"></a>
+<img src="https://img.shields.io/badge/platform-Windows-blue" alt="Windows"> <img src="https://img.shields.io/badge/dependencies-none-brightgreen" alt="No dependencies"> <a href="https://github.com/pterw/lrclean/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT"></a>
 </p>
 
 <p align="center">
-<a href="#what-it-is">What it is</a> · <a href="#how-it-keeps-your-photos-safe">Safety</a> · <a href="#quick-start">Quick start</a> · <a href="#the-phases">Phases</a> · <a href="#before-a-real-run">Before a real run</a> · <a href="#tested-with">Tested with</a> · <a href="#limits-and-the-rest">Limits</a> · <a href="docs/guide.md">Guide</a>
+<a href="#what-it-is">What it is</a> · <a href="#how-it-keeps-your-photos-safe">Safety</a> · <a href="#quick-start">Quick start</a> · <a href="#the-phases">Phases</a> · <a href="#before-a-real-run">Before a real run</a> · <a href="#tested-with">Tested with</a> · <a href="#limits-and-the-rest">Limits</a> · <a href="https://github.com/pterw/lrclean/blob/main/docs/guide.md">Guide</a>
 </p>
 
 ## What it is
@@ -38,7 +38,7 @@ full drive.
 - **Every removal is staged first, and `undo` works until the `purge`.**
 - **Online-only placeholders are never opened.**
 
-The rules in full are in [the guide](docs/guide.md#the-rules-in-detail).
+The rules in full are in [the guide](https://github.com/pterw/lrclean/blob/main/docs/guide.md#the-rules-in-detail).
 
 ## Quick start
 
@@ -91,15 +91,15 @@ lrclean report
 ```
 
 Read `out/summary.md` first. It gives counts per section. The numbered CSV files beside it hold the details.
-[The guide](docs/guide.md#report-files) says what each one lists. Every key and command is in
-[the guide](docs/guide.md#configuration-workconfigjson) too.
+[The guide](https://github.com/pterw/lrclean/blob/main/docs/guide.md#report-files) says what each one lists. Every key and command is in
+[the guide](https://github.com/pterw/lrclean/blob/main/docs/guide.md#configuration-workconfigjson) too.
 
-To upgrade, read [the upgrade steps](docs/guide.md#upgrading-to-017) first. Then run `pipx upgrade lrclean` and follow
+To upgrade, read [the upgrade steps](https://github.com/pterw/lrclean/blob/main/docs/guide.md#upgrading-to-017) first. Then run `pipx upgrade lrclean` and follow
 them.
 
 ## The phases
 
-Each is its own phase; the step-by-step is in [the guide](docs/guide.md#the-process-end-to-end).
+Each is its own phase; the step-by-step is in [the guide](https://github.com/pterw/lrclean/blob/main/docs/guide.md#the-process-end-to-end).
 
 1. **Report.** Reads every catalog under `catalog_roots` (from copies), walks the photo drive, hashes files and reports
    what each file is.
@@ -136,7 +136,7 @@ to fail.
 
 ## Working with an AI assistant and the Lightroom plug-in
 
-[`AGENTS.md`](AGENTS.md) holds the rules for an AI assistant that works on the code.
+[`AGENTS.md`](https://github.com/pterw/lrclean/blob/main/AGENTS.md) holds the rules for an AI assistant that works on the code.
 
 On the first library, a third-party Lightroom plug-in (an MCP server; MIT) was used for work that is otherwise done
 by hand, photo by photo: flagging duplicates as rejects only after every catalog had been checked for develop work
@@ -163,6 +163,6 @@ from the per-shoot catalogs by id, each write proved by counts before and after.
 - Lightroom's catalog format is private; a future version could change the tables the tool reads.
 
 How long a pass takes depends on the drives and on how much is read again; the guide's
-[Limits](docs/guide.md#limits) gives one example. Roadmap: the [milestones](https://github.com/pterw/lrclean/milestones).
-How it was built: [`docs/process/README.md`](docs/process/README.md). Licence: [MIT](LICENSE).
+[Limits](https://github.com/pterw/lrclean/blob/main/docs/guide.md#limits) gives one example. Roadmap: the [milestones](https://github.com/pterw/lrclean/milestones).
+How it was built: [`docs/process/README.md`](https://github.com/pterw/lrclean/blob/main/docs/process/README.md). Licence: [MIT](https://github.com/pterw/lrclean/blob/main/LICENSE).
 `lrclean` is an independent project, not made or endorsed by Adobe.
