@@ -378,9 +378,9 @@ The key is optional for the phase A subcommands and required by the three below.
     the folders under `photo_root` that hold
     files but were not selected, with a tally of those files' extensions, so a missing type is seen before the
     owner approves the manifest. Raws on a library root outside
-    `photo_root` are counted and left to phase D. When a file's own name or the name of a folder below `photo_root` ends
-    in a dot or a space, one line gives the number of those files. The manifest is the list the owner approves; nothing
-    is copied by this subcommand.
+    `photo_root` are counted and left to phase D. When a file in a manifest, or a folder above it below `photo_root`,
+    has a name that ends in a dot or a space, one line gives the number of those files. The manifest is the list the
+    owner approves; nothing is copied by this subcommand.
 - `backup-run <manifest>` is a dry run that prints what it would do; with `--apply` it copies.
 - `backup-verify <manifest>` reads every source and destination of the manifest in full, writes
   `out/backup-verified-<n>.csv` (`source`, `dest`, `bytes`, `sha256`, `state`) through a `.tmp` file
