@@ -324,7 +324,11 @@ This version adds two columns to the work database. Close Lightroom, then do the
 
 1. Run `catalogs`. Until you do, each command that reads the work database stops with exit 4. `undo`, `backup-run` and
    `backup-verify` do not read it and work at once.
-2. Run `inventory`. Until you do, `verify` and `report` stop with exit 4.
+2. Run `inventory`. Until you do, `verify`, `report`, `rejects` and `copies` stop with exit 4.
+   If `inventory` did not finish, run it again. If it reports a root as partial, do what it prints and run `inventory`
+   again: `rejects` can miss a sidecar when a library root's scan is partial. Make an unreadable file or folder readable
+   if you can: in a folder you `exclude`, `rejects` does not find the two kinds of sidecar named in step 4 of
+   [The process, end to end](#the-process-end-to-end).
 3. Run `hash`. After a new `inventory` it reads the files again, which takes hours on a large library.
 4. If you approved a removal list and did not stage it, run `rejects` or `copies` again and approve the new list. Each
    run of `catalogs` makes an earlier list too old to stage.

@@ -173,6 +173,9 @@ def _prologue(run: cli_common._Run, roots: list[str]) -> _Prologue:
                             live_stale_kind=live_kind)
     except rejects.StaleFlags as exc:
         raise cli_common.StepMissing(str(exc)) from exc
+    no_device = scan_state.scan_without_device(run.conn, cfg.library_roots)
+    if no_device:  # such a scan lacks the sidecars that hold a photo by their name
+        raise cli_common.StepMissing(scan_state.NO_DEVICE.format(root=no_device))
     cov = scan_state.coverage_now(
         run.conn, catalog_roots=cfg.catalog_roots, excluded_catalogs=cfg.excluded_catalogs,
         own_dir=run.base, exclude=cli_common._exclude(run), stale=stale,

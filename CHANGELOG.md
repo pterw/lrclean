@@ -5,9 +5,11 @@
 - Added: `lrclean --version` prints the version.
 - Added: the backup summary gives the number of files under a name that ends in a dot or a space.
 - Changed: the work database gains columns. After the upgrade, run `catalogs`, `inventory` and `hash` before
-  `report` or `verify`; until `catalogs` has run, a command that opens the database stops with exit 4.
-- Changed: `verify` and `report` refuse a files scan made by 0.1.6 or earlier with exit 4, because it holds no
-  device numbers; run `inventory` and `hash` again (#31).
+  `verify`, `report`, `rejects` or `copies`; until `catalogs` has run, a command that opens the database stops with
+  exit 4.
+- Changed: `verify`, `report`, `rejects` and `copies` refuse a files scan made by 0.1.6 or earlier with exit 4, because
+  it holds no device numbers and lists no sidecar whose name ends in a dot or a space; run `inventory` and `hash`
+  again (#31).
 - Changed: `verify` ends its line with a new count, `not_compared`: the backup files of a matching size that it
   could not sample. The file of such a copy was counted in `no_copy` without a word.
 - Changed: `backup-plan` refuses a `photo_root` below which no manifest can name a file (exit 2): a

@@ -226,7 +226,10 @@ Each rule gets one test that names it.
     however the paths are spelled: a drive letter, a `subst` or mapped letter, or a share. They are reported as
     such and never as duplicates. `file_index`, `nlink` and `device` come from `os.stat`, because
     `os.DirEntry.stat` returns zero for them on Windows. A files scan stored before 0.1.7 has no device numbers:
-    `verify` and `report` refuse it with exit 4, naming the root, until `inventory` runs again.
+    `verify` and `report` refuse it with exit 4 for a library or a backup root, and `rejects` and `copies` for a
+    library root, naming the root, until `inventory` runs again. A scan that holds no row is not refused. A scan
+    stored before 0.1.7 also lists no sidecar whose name ends in a dot or a space, so `rejects` and `copies` could
+    not hold its photo.
 11. **`.lrdata` containers** are entered like any folder and typed by evidence. `Mobile Downloads.lrdata`, and any
     container in which a catalog records a file, is photo storage: its photos are inventoried. A folder whose name
     ends in `previews.lrdata` (ignoring case) in which no catalog records a file is a preview cache: its size is
@@ -562,6 +565,8 @@ role. No configuration key is added.
     with exit 4, naming the entry, a `live_catalog` or `old_states` entry that matches no catalog of the latest
     `catalogs` scans (paths compared as in rule 3, as roles are); the message says to remove the entry of a catalog
     deleted on purpose. `copies`, `report` and `stage` (rule 34) refuse it the same way.
+    After these tests, `rejects` and `copies` refuse, with exit 4, a files scan of a library root without device
+    numbers (rule 10).
 26. **Kept (R13, R17).** A reject is kept while a catalog with status `ok` or `partial`, not in `excluded_catalogs`
     and not in `old_states`, keeps it (rule 24, paths compared as in rule 3). It is also kept, as work (R18), while
     any catalog read with status `ok` or `partial` and not in `excluded_catalogs`, whatever its role and the
@@ -1299,7 +1304,8 @@ rule it could not reuse.
 50. **Refusals and exit codes of `copies`.** Exit 4 (naming a cure that can work for the cause, rule 5), with nothing in `out/` changed and the
     message of rule 25 about older lists, naming `out/copies-summary.md`, when rule 25 holds (no fresh live
     catalog, a changed source, a changed role) or when catalog coverage is incomplete (rule 5, built as `rejects`
-    builds it), because no copy can be called unrecorded then. Exit 2 when `archive_roots` names fewer than two
+    builds it), because no copy can be called unrecorded then, or when the files scan of a library root has no device
+    numbers (rule 10). Exit 2 when `archive_roots` names fewer than two
     roots, `live_catalog` is in `excluded_catalogs`, or a manifest, a verified list or a `purge-<batch>.csv` is
     unreadable or lacks a column of its header (rule 27: an absent manifest or verified list holds every row it
     would decide; an absent purge result means no purged reject). Exit 0 when the files were written, also with an
