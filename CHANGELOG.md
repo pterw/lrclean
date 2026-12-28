@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.7 - 2026-12-28
 
 - Added: `lrclean --version` prints the version.
 - Added: the backup summary gives the number of files under a name that ends in a dot or a space.
