@@ -367,6 +367,10 @@ The key is optional for the phase A subcommands and required by the three below.
   - A placeholder (rule 7) becomes a row with action `skip_placeholder` and is never opened.
   - The destination is the archive root joined with the file's path relative to `photo_root`. Each name in it keeps
     its exact spelling, a dot or a space at its end included.
+  - A `photo_root` whose files rule 16 would refuse, such as a volume path (`\\?\Volume{...}`), is refused with exit 2
+    before the work database is opened. A path with a drive letter or a share is accepted, also in the extended form
+    `\\?\C:\...` or `\\?\UNC\server\share\...`, written with backslashes and with `UNC` in capitals. Another
+    spelling of the prefix, such as `//?/C:/...`, is refused.
   - Columns: `source`, `dest`, `bytes`, `mtime_ns`, `action` (`copy` or `skip_placeholder`), `reason`.
   - The summary gives, per archive root: folders, files, bytes, placeholders skipped, subfolders left out,
     catalog files left out, and the free space of the destination volume. Once for the plan it gives the

@@ -83,6 +83,9 @@ and backup roots must be separate. A catalog root inside a library root is fine 
 folder can sit inside a root. Place `library_roots`, `backup_roots`, `catalog_roots` and `photo_root` outside the tool folder.
 
 Use a drive-letter path for `photo_root` when running `stage` or `purge`.
+`backup-plan` also accepts a share. It refuses (exit 2) a `photo_root` of the form `\\?\Volume{...}`: give the drive a
+letter, and use the path with that letter. It also refuses an extended prefix spelled another way than `\\?\` or
+`\\?\UNC\`, such as `//?/C:/Photos`: write that path as `C:\Photos`.
 The tool folder must be on the same drive as the files `stage` moves: a file on another drive is held
 `other_volume` and stays where it is.
 

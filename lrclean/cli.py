@@ -151,6 +151,7 @@ def main(argv: list[str] | None = None, *, processes=catalogs.running_processes,
         if args.command in ("stage", "undo", "purge"):
             cli_common._refuse(mover_gate.link_refusal(base, is_link, listdir))
         if args.command == "backup-plan":
+            cli_backup._require_nameable_photo_root(run)
             cli_backup._require_connected(run)
         return _dispatch(run)
     except _HANDLED_ERRORS as exc:

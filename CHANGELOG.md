@@ -10,6 +10,10 @@
   device numbers; run `inventory` and `hash` again (#31).
 - Changed: `verify` ends its line with a new count, `not_compared`: the backup files of a matching size that it
   could not sample. The file of such a copy was counted in `no_copy` without a word.
+- Changed: `backup-plan` refuses a `photo_root` below which no manifest can name a file (exit 2): a
+  `\\?\Volume{...}` path (give the drive a letter), or an extended prefix spelled another way than `\\?\` and
+  `\\?\UNC\`, such as `//?/C:/...`. `backup-run` and `backup-verify` refuse a manifest (exit 2) that holds such a
+  path, a relative path, a colon in a name, or a `.` or `..` part.
 - Fixed: the report lists a missing photo also when another folder of the same name holds a photo with the same
   file name and capture time (#26).
 - Fixed: `verify` after a new `inventory` no longer counts a real backup copy as `no_copy`: it samples the copies

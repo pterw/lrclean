@@ -5,6 +5,16 @@ from collections import Counter
 
 from lrclean import backup, backup_plan, backup_verify, cli_common, config, paths
 
+def _require_nameable_photo_root(run: cli_common._Run) -> None:
+    """Refuse a `photo_root` whose files no manifest can name (rule 16), so that no plan is written that `backup-run`
+    refuses. The test takes a path below the root: a share without a folder has no key itself, but its files have
+    one."""
+    root = run.cfg.photo_root
+    if not paths.file_key(os.path.join(root, "photo")):
+        raise config.ConfigError("photo_root", f"no manifest can name a file below {root!r}; write it as C:\\Photos or "
+                                               "\\\\server\\share, and give a drive without a letter one first")
+
+
 def _require_connected_drive(run: cli_common._Run, root: str) -> None:
     """Raise `ConfigError` if the drive anchor of `root` does not exist; return None."""
     anchor = os.path.splitdrive(os.path.abspath(root))[0]

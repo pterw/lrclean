@@ -48,6 +48,31 @@ class BackupPlanTests(CliCase):
         self.assertFalse(os.path.exists(db))
         self.assertFalse(os.path.exists(self.out_dir()))
 
+    def test_rule16_a_photo_root_that_no_manifest_can_name_is_refused_before_the_database_opens(self):
+        """GIVEN a photo_root that is a volume path or has its extended prefix in forward slashes, with no archive drive
+        connected, or one that is a drive, a folder or a share, with or without the extended prefix,
+        WHEN backup-plan runs, and then report and backup-verify with the volume path,
+        THEN backup-plan refuses the first two with exit 2 before the database opens, because backup-run refuses each
+        path below them (Rule 16). It names photo_root, because this check comes before the one of the archive drives.
+        The others pass it and end with exit 4 at the missing scan: each file in them can be named. report and
+        backup-verify do not apply the check: report gets as far as the missing scan (exit 4), and backup-verify
+        does not name photo_root."""
+        volume = "\\\\?\\Volume{12345678-0000-0000-0000-000000000001}\\photos"
+        cases = (("a volume path", volume, 2), ("a drive with the prefix in forward slashes", "//?/C:/photos", 2),
+                 ("a drive", "C:\\", 4), ("a share without a folder", "\\\\server\\share", 4),
+                 ("a folder with the prefix", "\\\\?\\C:\\photos", 4),
+                 ("a share with the prefix", "\\\\?\\UNC\\server\\share\\photos", 4))
+        for name, root, want in cases:
+            with self.subTest(name):
+                self.write_config({**self.config, "photo_root": root, "archive_roots": [self.arch1, self.arch2]})
+                code, err = self.plan(is_link=lambda p: False, exists=lambda p: want == 4)
+                self.assertEqual((code, "photo_root" in err), (want, want == 2))
+                self.assertFalse(os.path.exists(self.out_dir()))
+        self.write_config({**self.config, "photo_root": volume, "archive_roots": [self.arch1, self.arch2]})
+        self.assertEqual(self.run_cli("report", is_link=lambda p: False)[0], 4)
+        err = self.run_cli("backup-verify", os.path.join(self.base, "missing.csv"), is_link=lambda p: False)[1]
+        self.assertNotIn("photo_root", err)
+
     def test_config_without_archive_roots_still_runs_phase_a(self):
         """GIVEN a config omitting archive_roots,
         WHEN catalogs runs,
